@@ -46,6 +46,10 @@ internal sealed class Win32InputRouter : IInputRouter, IDisposable
     public event Action<NavDirection>? NavigateHotkey;
     public event Action? ArrangeGridHotkey;
 
+    public event Action<int>? WorkspaceTeleport;
+    public event Action<int>? WorkspaceMoveWindow;
+    public event Action<int>? WorkspaceReassign;
+
     public event Action? EscPressed;
 
     public void EnableEscHotkey()
@@ -75,6 +79,10 @@ internal sealed class Win32InputRouter : IInputRouter, IDisposable
         _msgWindow.RegisterNavigationHandlers(
             onNavigate:    d => NavigateHotkey?.Invoke(d),
             onArrangeGrid: () => ArrangeGridHotkey?.Invoke());
+        _msgWindow.RegisterWorkspaceHandlers(
+            onTeleport:    slot => WorkspaceTeleport?.Invoke(slot),
+            onMoveWindow:  slot => WorkspaceMoveWindow?.Invoke(slot),
+            onReassign:    slot => WorkspaceReassign?.Invoke(slot));
         ApplyHotkeyConfig();
 
         config.Changed += OnConfigChanged;

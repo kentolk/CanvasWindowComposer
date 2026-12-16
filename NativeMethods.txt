@@ -53,6 +53,7 @@ FindWindow
 FindWindowEx
 WindowFromPoint
 SetForegroundWindow
+GetForegroundWindow
 GetParent
 GetWindow
 GET_WINDOW_CMD

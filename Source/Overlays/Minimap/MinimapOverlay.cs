@@ -51,6 +51,7 @@ internal sealed class MinimapOverlay : Form
         (a, b) => b.Rect.ZOrder.CompareTo(a.Rect.ZOrder);
 
     private readonly IconSlotCache _iconSlots;
+    private readonly WorkspaceManager? _workspaces;
 
 
     protected override CreateParams CreateParams
@@ -70,10 +71,11 @@ internal sealed class MinimapOverlay : Form
     }
 
     public MinimapOverlay(Canvas canvas, IInputRouter input, DesktopStateCache desktops,
-        IWindowApi win32, IScreens? screens = null)
+        IWindowApi win32, IScreens? screens = null, WorkspaceManager? workspaces = null)
     {
         _canvas = canvas;
         _win32 = win32;
+        _workspaces = workspaces;
         _iconSlots = new IconSlotCache(
             win32, MinimapRenderer.IconSlotCount, MinimapRenderer.IconPx, _renderer.SetIcon);
 
@@ -99,8 +101,8 @@ internal sealed class MinimapOverlay : Form
         input.DragStarted          += BringToFront;
         desktops.AfterStateLoaded  += NotifyCanvasChanged;
         canvas.WindowRemoved       += hWnd => _iconSlots.Forget(hWnd);
-
-
+        if (workspaces != null)
+            workspaces.ZonesChanged += NotifyCanvasChanged;
     }
 
     /// <summary>Called on canvas changes + by <see cref="DesktopStateCache"/> after restore.</summary>
@@ -155,11 +157,25 @@ internal sealed class MinimapOverlay : Form
             _snapshot.Add(new MinimapWindow(rect, _iconSlots.SlotFor(hWnd)));
 
         var primary = _screens.PrimaryBounds;
-        _renderer.UpdateSnapshot(
-            _snapshot,
+        var viewport = _canvas.GetViewport(primary.Width, primary.Height);
 
-            _canvas.GetWorldExtents(),
-            _canvas.GetViewport(primary.Width, primary.Height));
+        List<MinimapZone>? zones = null;
+        if (_workspaces != null)
+        {
+            // The zone holding the viewport center reads as "current".
+            double cx = viewport.x + viewport.w / 2;
+            double cy = viewport.y + viewport.h / 2;
+
+            zones = new List<MinimapZone>(WorkingSpaces.SlotCount);
+            for (int slot = 1; slot <= WorkingSpaces.SlotCount; slot++)
+            {
+                var z = _workspaces.Zone(slot);
+                bool active = cx >= z.X && cx < z.X + z.W && cy >= z.Y && cy < z.Y + z.H;
+                zones.Add(new MinimapZone(z.X, z.Y, z.W, z.H, active));
+            }
+        }
+
+        _renderer.UpdateSnapshot(_snapshot, zones, _canvas.GetWorldExtents(), viewport);
     }
 
     private void EnsureRendererInitialized()

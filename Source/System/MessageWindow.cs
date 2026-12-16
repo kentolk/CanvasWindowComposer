@@ -17,6 +17,15 @@ internal sealed class MessageWindow : NativeWindow, IDisposable
     private const int HOTKEY_NAV_DOWN = 7;
     private const int HOTKEY_ARRANGE_GRID = 8;
 
+    // Working spaces, three families of five (slots 1-5), ids contiguous:
+    // Shift+Alt+1-5 teleport the camera, Ctrl+Alt+1-5 moves the focused
+    // window, Shift+Ctrl+Alt+1-5 reassigns the zone to the current view.
+    private const int HOTKEY_WS_TELEPORT = 9;
+    private const int HOTKEY_WS_MOVE = 14;
+    private const int HOTKEY_WS_SAVE = 19;
+
+    private const uint VK_D1 = 0x31;
+
     private const uint VK_S = 0x53;
     private const uint VK_Q = 0x51;
     private const uint VK_ESCAPE = 0x1B;
@@ -34,6 +43,11 @@ internal sealed class MessageWindow : NativeWindow, IDisposable
     private Action<NavDirection>? _onNavigate;
     private Action? _onArrangeGrid;
     private bool _navRegistered;
+
+    private Action<int>? _onWorkspaceTeleport;
+    private Action<int>? _onWorkspaceMoveWindow;
+    private Action<int>? _onWorkspaceReassign;
+    private bool _wsRegistered;
 
     private bool _searchRegistered;
     private bool _overviewRegistered;
@@ -118,6 +132,54 @@ internal sealed class MessageWindow : NativeWindow, IDisposable
     }
 
     /// <summary>
+    /// Register the Working Space hotkeys: Shift+Alt+1-5 teleports the camera
+    /// to zone N, Ctrl+Alt+1-5 moves the focused window into zone N, and
+    /// Shift+Ctrl+Alt+1-5 reassigns zone N to the current camera position.
+    ///
+    /// RegisterHotKey matches on virtual-key codes, so the digit row works
+    /// regardless of what Alt+Shift maps to on the active keyboard layout.
+    /// </summary>
+    public void RegisterWorkspaceHandlers(
+        Action<int>? onTeleport, Action<int>? onMoveWindow, Action<int>? onReassign)
+    {
+        _onWorkspaceTeleport = onTeleport;
+        _onWorkspaceMoveWindow = onMoveWindow;
+        _onWorkspaceReassign = onReassign;
+
+        bool wanted = onTeleport != null || onMoveWindow != null || onReassign != null;
+        if (wanted == _wsRegistered) return;
+
+        if (!wanted)
+        {
+            for (int slot = 0; slot < WorkingSpaces.SlotCount; slot++)
+            {
+                PInvoke.UnregisterHotKey((HWND)Handle, HOTKEY_WS_TELEPORT + slot);
+                PInvoke.UnregisterHotKey((HWND)Handle, HOTKEY_WS_MOVE + slot);
+                PInvoke.UnregisterHotKey((HWND)Handle, HOTKEY_WS_SAVE + slot);
+            }
+            _wsRegistered = false;
+            return;
+        }
+
+        const HOT_KEY_MODIFIERS teleportMods =
+            HOT_KEY_MODIFIERS.MOD_SHIFT | HOT_KEY_MODIFIERS.MOD_ALT | HOT_KEY_MODIFIERS.MOD_NOREPEAT;
+        const HOT_KEY_MODIFIERS moveMods =
+            HOT_KEY_MODIFIERS.MOD_CONTROL | HOT_KEY_MODIFIERS.MOD_ALT | HOT_KEY_MODIFIERS.MOD_NOREPEAT;
+        const HOT_KEY_MODIFIERS saveMods =
+            HOT_KEY_MODIFIERS.MOD_CONTROL | HOT_KEY_MODIFIERS.MOD_SHIFT
+            | HOT_KEY_MODIFIERS.MOD_ALT | HOT_KEY_MODIFIERS.MOD_NOREPEAT;
+
+        for (int slot = 1; slot <= WorkingSpaces.SlotCount; slot++)
+        {
+            uint vk = VK_D1 + (uint)(slot - 1);
+            PInvoke.RegisterHotKey((HWND)Handle, HOTKEY_WS_TELEPORT + slot - 1, teleportMods, vk);
+            PInvoke.RegisterHotKey((HWND)Handle, HOTKEY_WS_MOVE + slot - 1, moveMods, vk);
+            PInvoke.RegisterHotKey((HWND)Handle, HOTKEY_WS_SAVE + slot - 1, saveMods, vk);
+        }
+        _wsRegistered = true;
+    }
+
+    /// <summary>
     /// Register Esc as a global hotkey. Caller is responsible for pairing this
     /// with <see cref="DisableEscHotkey"/> when the gate (e.g. overview open)
     /// closes — Esc is heavily used by other apps and we shouldn't hold it
@@ -171,7 +233,15 @@ internal sealed class MessageWindow : NativeWindow, IDisposable
                 case HOTKEY_ARRANGE_GRID:
                     _onArrangeGrid?.Invoke();
                     return;
-
+                case >= HOTKEY_WS_TELEPORT and <= HOTKEY_WS_TELEPORT + WorkingSpaces.SlotCount - 1:
+                    _onWorkspaceTeleport?.Invoke(m.WParam.ToInt32() - HOTKEY_WS_TELEPORT + 1);
+                    return;
+                case >= HOTKEY_WS_MOVE and <= HOTKEY_WS_MOVE + WorkingSpaces.SlotCount - 1:
+                    _onWorkspaceMoveWindow?.Invoke(m.WParam.ToInt32() - HOTKEY_WS_MOVE + 1);
+                    return;
+                case >= HOTKEY_WS_SAVE and <= HOTKEY_WS_SAVE + WorkingSpaces.SlotCount - 1:
+                    _onWorkspaceReassign?.Invoke(m.WParam.ToInt32() - HOTKEY_WS_SAVE + 1);
+                    return;
             }
         }
 
@@ -188,6 +258,8 @@ internal sealed class MessageWindow : NativeWindow, IDisposable
             PInvoke.UnregisterHotKey((HWND)Handle, HOTKEY_ESCAPE);
         if (_navRegistered)
             RegisterNavigationHandlers(null, null);
+        if (_wsRegistered)
+            RegisterWorkspaceHandlers(null, null, null);
         DestroyHandle();
 
     }

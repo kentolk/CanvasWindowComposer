@@ -39,6 +39,15 @@ internal interface IInputRouter
     /// <summary>Ctrl+Alt+G: lay the canvas out in a grid.</summary>
     event Action? ArrangeGridHotkey;
 
+    /// <summary>Shift+Alt+1-5: teleport the camera to Working Space slot (1-5).</summary>
+    event Action<int>? WorkspaceTeleport;
+
+    /// <summary>Ctrl+Alt+1-5: move the focused window into Working Space slot (1-5).</summary>
+    event Action<int>? WorkspaceMoveWindow;
+
+    /// <summary>Shift+Ctrl+Alt+1-5: reassign Working Space slot (1-5) to the current camera position.</summary>
+    event Action<int>? WorkspaceReassign;
+
 
     /// <summary>
     /// Raised when the user presses Esc while the Esc hotkey is enabled.

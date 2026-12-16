@@ -20,6 +20,12 @@ namespace CanvasDesktop;
 /// </summary>
 internal readonly record struct MinimapWindow(WorldRect Rect, int IconSlot);
 
+/// <summary>
+/// One Working Space zone as the minimap needs it: a world-space rect drawn
+/// with a crisp 1px border, brighter when it holds the viewport center.
+/// </summary>
+internal readonly record struct MinimapZone(double X, double Y, double W, double H, bool Active);
+
 internal sealed class MinimapRenderer
  : IDisposable
 {
@@ -34,6 +40,12 @@ internal sealed class MinimapRenderer
     // float2 mn, float2 mx, float pinned, float iconSlot
     private const int WindowStructBytes = 24;
     private const int WindowStructFloats = WindowStructBytes / 4;
+
+    // Working Space zones: one 1px-bordered rect each.
+    private const int ZoneBufferCapacity = WorkingSpaces.SlotCount;
+    // float2 mn, float2 mx, float active
+    private const int ZoneStructBytes = 20;
+    private const int ZoneStructFloats = ZoneStructBytes / 4;
 
     /// <summary>Edge length of one icon in the atlas, in pixels.</summary>
     public const int IconPx = 16;
@@ -54,6 +66,8 @@ internal sealed class MinimapRenderer
     private ID3D11Buffer? _constantBuffer;
     private ID3D11Buffer? _windowsBuffer;
     private ID3D11ShaderResourceView? _windowsSrv;
+    private ID3D11Buffer? _zonesBuffer;
+    private ID3D11ShaderResourceView? _zonesSrv;
     private ID3D11Texture2D? _iconAtlas;
     private ID3D11ShaderResourceView? _iconAtlasSrv;
     private ID3D11SamplerState? _iconSampler;
@@ -68,6 +82,8 @@ internal sealed class MinimapRenderer
         public float MapW, MapH;
         public int WindowCount;
         public int _pad0;
+        public int ZoneCount;
+        public int _pad1;
         public float ViewportMinX, ViewportMinY, ViewportMaxX, ViewportMaxY;
     }
 
@@ -101,6 +117,8 @@ cbuffer MinimapCB : register(b0)
     float mapH;
     int windowCount;
     int _pad0;
+    int zoneCount;
+    int _pad1;
     float4 viewportRect; // minX, minY, maxX, maxY in map-local pixels
 };
 
@@ -112,7 +130,15 @@ struct MapRect
     float  iconSlot; // index into the icon atlas, negative when unknown
 };
 
+struct MapZone
+{
+    float2 mn;
+    float2 mx;
+    float  active; // 1 when this zone holds the viewport center
+};
+
 StructuredBuffer<MapRect> windows : register(t0);
+StructuredBuffer<MapZone> zones : register(t2);
 
 Texture2D iconAtlas : register(t1);
 SamplerState iconSampler : register(s0);
@@ -216,6 +242,19 @@ float4 PSMain(VSOut input) : SV_Target
 
         }
 
+        // Working Space zone borders: crisp 1px lines. The CPU snaps each
+        // rect's edges to half-pixel centers, so the |sd| < 0.5 band lands
+        // on exactly one pixel row/column with no anti-aliasing blur.
+        float3 zoneEdge = float3(0.30, 0.80, 0.40);
+        float3 zoneEdgeActive = float3(0.55, 1.00, 0.60);
+        for (int z = 0; z < zoneCount; z++)
+        {
+            MapZone zone = zones[z];
+            float sd = sdfRoundedRect(mapPos, zone.mn, zone.mx, 0.0);
+            if (abs(sd) < 0.5)
+                color = zone.active > 0.5 ? zoneEdgeActive : zoneEdge;
+        }
+
         // Viewport outline (sharp corners).
         float2 vmn = viewportRect.xy;
         float2 vmx = viewportRect.zw;
@@ -269,6 +308,7 @@ float4 PSMain(VSOut input) : SV_Target
         if (!CreateShaders()) return false;
         CreateConstantBuffer();
         CreateWindowsBuffer();
+        CreateZonesBuffer();
         CreateIconAtlas();
 
         return true;
@@ -318,6 +358,28 @@ float4 PSMain(VSOut input) : SV_Target
             Buffer = new BufferShaderResourceView { FirstElement = 0, NumElements = (uint)WindowBufferCapacity }
         };
         _windowsSrv = _device.CreateShaderResourceView(_windowsBuffer, srvDesc);
+    }
+
+    private void CreateZonesBuffer()
+    {
+        var desc = new BufferDescription
+        {
+            ByteWidth = (uint)(ZoneBufferCapacity * ZoneStructBytes),
+            BindFlags = BindFlags.ShaderResource,
+            Usage = ResourceUsage.Dynamic,
+            CPUAccessFlags = CpuAccessFlags.Write,
+            MiscFlags = ResourceOptionFlags.BufferStructured,
+            StructureByteStride = (uint)ZoneStructBytes
+        };
+        _zonesBuffer = _device!.CreateBuffer(desc);
+
+        var srvDesc = new ShaderResourceViewDescription
+        {
+            Format = Format.Unknown,
+            ViewDimension = ShaderResourceViewDimension.Buffer,
+            Buffer = new BufferShaderResourceView { FirstElement = 0, NumElements = (uint)ZoneBufferCapacity }
+        };
+        _zonesSrv = _device.CreateShaderResourceView(_zonesBuffer, srvDesc);
     }
 
     private void CreateIconAtlas()
@@ -403,6 +465,10 @@ float4 PSMain(VSOut input) : SV_Target
     private volatile int _windowCount;
     private readonly object _windowsLock = new();
 
+    private volatile int _zoneCount;
+    private readonly float[] _zoneRects = new float[ZoneBufferCapacity * ZoneStructFloats];
+    private readonly object _zonesLock = new();
+
     /// <summary>
     /// Project the canvas into map-pixel rects and hand them to the renderer.
     /// Called from the UI thread; the render thread picks up the new data on
@@ -411,7 +477,7 @@ float4 PSMain(VSOut input) : SV_Target
     /// </summary>
     public void UpdateSnapshot(
         IReadOnlyList<MinimapWindow> windows,
-
+        IReadOnlyList<MinimapZone>? zones,
         (double minX, double minY, double maxX, double maxY)? extents,
         (double x, double y, double w, double h) viewport,
         double extentsPadding = 0.10,
@@ -441,6 +507,7 @@ float4 PSMain(VSOut input) : SV_Target
         if (worldW < 1 || worldH < 1)
         {
             _windowCount = 0;
+            _zoneCount = 0;
             return;
         }
 
@@ -481,6 +548,30 @@ float4 PSMain(VSOut input) : SV_Target
 
             }
             _windowCount = count;
+        }
+
+        lock (_zonesLock)
+        {
+            int count = 0;
+            if (zones != null)
+            {
+                foreach (var z in zones)
+                {
+                    if (count >= ZoneBufferCapacity) break;
+
+                    // Snap edges to half-pixel centers: pixel centers sit at
+                    // integer+0.5, so a border snapped here renders as a crisp
+                    // 1px line instead of a blurred 2px one.
+                    int o = count * ZoneStructFloats;
+                    _zoneRects[o]     = (float)(Math.Floor(offX + (z.X - minX) * scale) + 0.5);
+                    _zoneRects[o + 1] = (float)(Math.Floor(offY + (z.Y - minY) * scale) + 0.5);
+                    _zoneRects[o + 2] = (float)(Math.Floor(offX + (z.X + z.W - minX) * scale) + 0.5);
+                    _zoneRects[o + 3] = (float)(Math.Floor(offY + (z.Y + z.H - minY) * scale) + 0.5);
+                    _zoneRects[o + 4] = z.Active ? 1f : 0f;
+                    count++;
+                }
+            }
+            _zoneCount = count;
         }
     }
 
@@ -560,6 +651,7 @@ float4 PSMain(VSOut input) : SV_Target
             MapW = _mapW,
             MapH = _mapH,
             WindowCount = _windowCount,
+            ZoneCount = _zoneCount,
             ViewportMinX = _vpMinX,
             ViewportMinY = _vpMinY,
             ViewportMaxX = _vpMaxX,
@@ -579,6 +671,16 @@ float4 PSMain(VSOut input) : SV_Target
             _context.Unmap(_windowsBuffer!);
         }
 
+        if (_zoneCount > 0)
+        {
+            var mapped = _context.Map(_zonesBuffer!, MapMode.WriteDiscard);
+            lock (_zonesLock)
+            {
+                Marshal.Copy(_zoneRects, 0, mapped.DataPointer, _zoneCount * ZoneStructFloats);
+            }
+            _context.Unmap(_zonesBuffer!);
+        }
+
         DrainIconUploads();
 
         _context.OMSetRenderTargets(_rtv!);
@@ -590,6 +692,7 @@ float4 PSMain(VSOut input) : SV_Target
         _context.PSSetConstantBuffer(0, _constantBuffer);
         _context.PSSetShaderResource(0, _windowsSrv!);
         _context.PSSetShaderResource(1, _iconAtlasSrv!);
+        _context.PSSetShaderResource(2, _zonesSrv!);
         _context.PSSetSampler(0, _iconSampler!);
 
         _context.IASetPrimitiveTopology(PrimitiveTopology.TriangleList);
@@ -620,6 +723,8 @@ float4 PSMain(VSOut input) : SV_Target
         _iconAtlas?.Dispose();
         _windowsSrv?.Dispose();
         _windowsBuffer?.Dispose();
+        _zonesSrv?.Dispose();
+        _zonesBuffer?.Dispose();
 
         _pixelShader?.Dispose();
         _vertexShader?.Dispose();

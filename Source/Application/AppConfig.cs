@@ -57,6 +57,16 @@ internal interface IAppConfig
     bool AutoGridNewWindows { get; }
 
     /// <summary>
+    /// World position (top-left) of a Working Space slot, when the user has
+    /// reassigned it at runtime (Shift+Ctrl+Alt+1-5). Returns false while the
+    /// slot still sits at its default cross-layout position.
+    /// </summary>
+    bool TryGetWorkspacePosition(int slot, out double x, out double y);
+
+    /// <summary>Persist a reassigned Working Space position (config.ini).</summary>
+    void SetWorkspacePosition(int slot, double x, double y);
+
+    /// <summary>
     /// Whether focusing a window with no pixels on any monitor brings the camera
     /// to it. On, a taskbar-icon click or Alt-Tab travels to a window parked
     /// elsewhere on the canvas, which would otherwise hold focus while the user
@@ -107,7 +117,9 @@ internal sealed class AppConfig : IAppConfig, IDisposable
     public bool AutoGridNewWindows { get; private set; } = true;
     public bool FollowFocusedWindows { get; private set; } = true;
 
-
+    // Reassigned Working Space positions, indexed by slot-1; null = default layout.
+    private readonly (double X, double Y)?[] _workspacePositions =
+        new (double, double)?[WorkingSpaces.SlotCount];
 
     public event Action? Changed;
 
@@ -147,10 +159,54 @@ internal sealed class AppConfig : IAppConfig, IDisposable
         AutoGridNewWindows = GetBool(values, "AutoGridNewWindows", defaultValue: true);
         FollowFocusedWindows = GetBool(values, "FollowFocusedWindows", defaultValue: true);
 
-
+        for (int slot = 1; slot <= WorkingSpaces.SlotCount; slot++)
+            _workspacePositions[slot - 1] = ParseWorkspacePosition(values, slot);
     }
 
+    private static (double X, double Y)? ParseWorkspacePosition(Dictionary<string, string> values, int slot)
+    {
+        if (!values.TryGetValue($"Workspace{slot}", out string? raw))
+            return null;
 
+        string[] parts = raw.Split(',', 2);
+        if (parts.Length != 2)
+            return null;
+
+        if (!double.TryParse(parts[0].Trim(), System.Globalization.NumberStyles.Float,
+                System.Globalization.CultureInfo.InvariantCulture, out double x))
+            return null;
+        if (!double.TryParse(parts[1].Trim(), System.Globalization.NumberStyles.Float,
+                System.Globalization.CultureInfo.InvariantCulture, out double y))
+            return null;
+
+        return (x, y);
+    }
+
+    public bool TryGetWorkspacePosition(int slot, out double x, out double y)
+    {
+        x = 0;
+        y = 0;
+        if (slot < 1 || slot > WorkingSpaces.SlotCount)
+            return false;
+
+        var pos = _workspacePositions[slot - 1];
+        if (pos is null)
+            return false;
+
+        x = pos.Value.X;
+        y = pos.Value.Y;
+        return true;
+    }
+
+    public void SetWorkspacePosition(int slot, double x, double y)
+    {
+        if (slot < 1 || slot > WorkingSpaces.SlotCount)
+            return;
+
+        _workspacePositions[slot - 1] = (x, y);
+        WriteValue($"Workspace{slot}",
+            $"{x.ToString(System.Globalization.CultureInfo.InvariantCulture)},{y.ToString(System.Globalization.CultureInfo.InvariantCulture)}");
+    }
 
     public void SetShowScreenFixedWindowsDuringPan(bool value)
     {
@@ -300,6 +356,15 @@ internal sealed class AppConfig : IAppConfig, IDisposable
 ; with anything at all on screen is never chased. Set false to stop the camera
 ; moving on its own; Ctrl+Alt+middle-click still works either way.
 ;FollowFocusedWindows=true
+
+; Working Spaces: five 1920x1080 zones the camera teleports to with
+; Shift+Alt+1-5. Shift+Ctrl+Alt+1-5 reassigns a zone to the current camera
+; position and writes it here; Ctrl+Alt+1-5 moves the focused window into a
+; zone. Slots 1-5, format Workspace{slot}=x,y in canvas world coordinates.
+; Default layout is a cross: 1=center, 2=left, 3=right, 4=above, 5=below.
+; Unset slots use the default layout, so these lines are written only after
+; a reassignment.
+;Workspace1=0,0
 ");
     }
 
@@ -355,15 +420,17 @@ internal sealed class AppConfig : IAppConfig, IDisposable
         return Math.Clamp(parsed, min, max);
     }
 
-    private static void WriteBool(string key, bool value)
+    private static void WriteBool(string key, bool value) =>
+        WriteValue(key, value.ToString().ToLowerInvariant());
 
+    private static void WriteValue(string key, string value)
     {
         Directory.CreateDirectory(ConfigDir);
         if (!File.Exists(ConfigPath))
             WriteDefault();
 
         string[] lines = File.ReadAllLines(ConfigPath);
-        string replacement = $"{key}={value.ToString().ToLowerInvariant()}";
+        string replacement = $"{key}={value}";
         bool replaced = false;
 
         for (int i = 0; i < lines.Length; i++)
