@@ -66,9 +66,11 @@ internal sealed class WorkspaceManager : IDisposable
     private void OnReassign(int slot) => Reassign(slot);
 
     /// <summary>
-    /// Snap the camera so zone <paramref name="slot"/> is centered in the
-    /// primary working area, zoomed to fit. Snap, not glide: the whole view
-    /// changes at once, so an eased camera would only muddy it.
+    /// Pan the camera so zone <paramref name="slot"/> is centered in the
+    /// primary working area. The current zoom is kept — teleporting used to
+    /// zoom-fit the zone, which shrank every window on screen. Snap, not
+    /// glide: the whole view changes at once, so an eased camera would only
+    /// muddy it.
     /// </summary>
     public void Teleport(int slot)
     {
@@ -77,15 +79,12 @@ internal sealed class WorkspaceManager : IDisposable
         var zone = Zone(slot);
         var view = _screens.PrimaryWorkingArea;
 
-        double zoom = Math.Clamp(
-            Math.Min(view.Width / zone.W, view.Height / zone.H),
-            OverviewCamera.ZoomMin, OverviewCamera.ZoomMax);
-
+        double zoom = _canvas.Zoom;
         double camX = zone.X + zone.W / 2 - view.Width / (2 * zoom);
         double camY = zone.Y + zone.H / 2 - view.Height / (2 * zoom);
 
-        // Zoom changed, so every window's projected screen size changed:
-        // ApplyLayout pushes position AND size, like the grid arrange does.
+        // ApplyLayout pushes position AND size, so the snap is immediate even
+        // though the camera-changed reproject is throttled.
         _wm.SuspendReconcile = true;
         _canvas.SetView(camX, camY, zoom);
         _wm.ApplyLayout();

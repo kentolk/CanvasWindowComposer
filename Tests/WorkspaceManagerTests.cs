@@ -73,15 +73,15 @@ public class WorkspaceManagerTests
     // ============ Teleport ============
 
     [Fact]
-    public void Teleport_OnAFullHdViewport_SnapsCameraToTheZone()
+    public void Teleport_KeepsTheCurrentZoom_AndCentersTheZone()
     {
         using var h = new Harness();
 
         h.Input.RaiseWorkspaceTeleport(1);
 
-        // A 5760-wide zone on a 1920-wide viewport: zoom fits the width (1/3),
-        // and the viewport is centred on the zone.
-        Assert.Equal(1.0 / 3.0, h.Canvas.Zoom);
+        // Teleport is pan-only: the zoom the user had stays untouched (it used
+        // to zoom-fit the zone, shrinking every window on screen).
+        Assert.Equal(1.0, h.Canvas.Zoom);
         var (vx, vy, vw, vh) = h.Canvas.GetViewport(1920, 1080);
         Assert.Equal(WorkingSpaces.ZoneW / 2, vx + vw / 2);
         Assert.Equal(WorkingSpaces.ZoneH / 2, vy + vh / 2);
@@ -101,20 +101,21 @@ public class WorkspaceManagerTests
     }
 
     [Fact]
-    public void Teleport_OnASmallViewport_ZoomsOutToFitTheZone()
+    public void Teleport_PreservesAUserZoomLevel()
     {
         using var h = new Harness();
         h.Screens.PrimaryWa = new ScreenRect(0, 0, 960, 540);
+        h.Canvas.SetView(0, 0, 0.5);
 
         h.Input.RaiseWorkspaceTeleport(1);
 
-        Assert.Equal(1.0 / 6.0, h.Canvas.Zoom);
-        // The viewport now covers the zone width exactly in world space.
+        // Whatever zoom the user had is kept; only the position changes.
+        Assert.Equal(0.5, h.Canvas.Zoom);
         var (vx, vy, vw, vh) = h.Canvas.GetViewport(960, 540);
-        Assert.Equal(0, vx);
-        Assert.Equal(-WorkingSpaces.ZoneH, vy);
-        Assert.Equal(5760, vw);
-        Assert.Equal(3240, vh);
+        Assert.Equal(960 / 0.5, vw);
+        Assert.Equal(540 / 0.5, vh);
+        Assert.Equal(WorkingSpaces.ZoneW / 2, vx + vw / 2);
+        Assert.Equal(WorkingSpaces.ZoneH / 2, vy + vh / 2);
     }
 
     [Fact]

@@ -84,6 +84,9 @@ internal sealed class MinimapRenderer
         public int _pad0;
         public int ZoneCount;
         public int _pad1;
+        // HLSL packs float4 viewportRect at offset 48 (16-byte alignment after
+        // 40 bytes of scalars); C# sequential layout would place it at 40.
+        public float _vpPad0, _vpPad1;
         public float ViewportMinX, ViewportMinY, ViewportMaxX, ViewportMaxY;
     }
 
