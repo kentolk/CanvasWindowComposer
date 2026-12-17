@@ -33,11 +33,26 @@ internal interface IInputRouter
     event Action? SearchHotkey;
     event Action? OverviewHotkey;
 
+    /// <summary>
+    /// F15: close the window targeted by the overview (hovered, else selected).
+    /// Registered globally; the consumer scopes it to overview-zoom mode.
+    /// </summary>
+    event Action? CloseWindowHotkey;
+
     /// <summary>Ctrl+Alt+Arrow: jump the camera to the neighbouring window.</summary>
     event Action<NavDirection>? NavigateHotkey;
 
     /// <summary>Ctrl+Alt+G: lay the canvas out in a grid.</summary>
     event Action? ArrangeGridHotkey;
+
+    /// <summary>Shift+Alt+1-5: teleport the camera to Working Space slot (1-5).</summary>
+    event Action<int>? WorkspaceTeleport;
+
+    /// <summary>Ctrl+Alt+1-5: move the focused window into Working Space slot (1-5).</summary>
+    event Action<int>? WorkspaceMoveWindow;
+
+    /// <summary>Shift+Ctrl+Alt+1-5: reassign Working Space slot (1-5) to the current camera position.</summary>
+    event Action<int>? WorkspaceReassign;
 
 
     /// <summary>

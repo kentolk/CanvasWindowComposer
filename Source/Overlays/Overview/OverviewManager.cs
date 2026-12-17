@@ -103,6 +103,15 @@ internal sealed class OverviewManager : IDisposable, IOverviewController
     private int _dragIndex = -1;
     private int _dragStartVx, _dragStartVy;
 
+    // RMB hold-to-resize state (virtual-screen coords). Top-left anchored: only
+    // W/H change. _resizeTargetHwnd lets a destroyed target cancel the gesture,
+    // and survives list rebuilds so the index can be re-resolved after a Refresh.
+    private bool _resizing;
+    private int _resizeIndex = -1;
+    private IntPtr _resizeTargetHwnd = IntPtr.Zero;
+    private int _resizeStartVx, _resizeStartVy;
+    private double _resizeStartW, _resizeStartH;
+
     public OverviewManager(Canvas mainCanvas, WindowManager wm, IWindowApi win32, IInputRouter input, IAppConfig appConfig, IScreens? screens = null)
     {
         _mainCanvas = mainCanvas;
@@ -129,6 +138,12 @@ internal sealed class OverviewManager : IDisposable, IOverviewController
 
         // Reference held only to keep the binding alive for the lifetime of this manager.
         _ = new OverviewInputs(this, input, mainCanvas);
+
+        // F15 closes the overview-targeted window; Canvas.WindowRemoved keeps the
+        // overview list / thumbnails in sync when a tracked window dies mid-zoom
+        // (and cancels an in-flight resize whose target was destroyed).
+        _input.CloseWindowHotkey += OnCloseWindowHotkey;
+        _mainCanvas.WindowRemoved += OnCanvasWindowRemoved;
     }
 
     private void OnConfigChanged()
@@ -189,10 +204,12 @@ internal sealed class OverviewManager : IDisposable, IOverviewController
             monitors[i] = new System.Drawing.Rectangle(b.X, b.Y, b.Width, b.Height);
         }
 
+        var zones = WorkingSpaces.CurrentZones(_appConfig);
         foreach (var p in _passes)
         {
             p.Warmup();
             p.Grid?.SetScreenLayout(p.OriginX, p.OriginY, p.Screen.Primary, monitors);
+            p.Grid?.SetZones(zones);
         }
     }
 
@@ -399,6 +416,14 @@ internal sealed class OverviewManager : IDisposable, IOverviewController
     private void HideInternal(bool syncCamera)
     {
         _panningWatchdog.Enabled = false;
+
+        // An overview that closes mid-gesture must not leave it armed: Esc or a
+        // focus-driven hide during an RMB resize / window drag would otherwise
+        // strand the state and let the next move mutate a window.
+        CancelResize();
+        _draggingWindow = false;
+        _dragIndex = -1;
+        _panning = false;
 
         foreach (var p in _passes)
         {
@@ -669,6 +694,42 @@ internal sealed class OverviewManager : IDisposable, IOverviewController
             _panStartVx = vx;
             _panStartVy = vy;
         }
+        else if (e.Button == MouseButtons.Right)
+        {
+            // Hold-RMB to resize the window under the cursor. No-op on empty
+            // space, on a non-resizable window (no WS_THICKFRAME), and on a
+            // window that died since the last Refresh (GetWindowLong -> style 0).
+            var (wx, wy) = _camera.WorldFromVirtual(vx, vy);
+            int hit = _windows.HitTest(wx, wy);
+            if (hit >= 0 && IsResizable(_windows.Windows[hit].HWnd))
+                BeginResize(hit, vx, vy);
+        }
+    }
+
+    /// <summary>True when the window carries a sizing border (WS_THICKFRAME).</summary>
+    private bool IsResizable(IntPtr hWnd)
+    {
+        int style = _win32.GetWindowStyle(hWnd);
+        return (style & (int)WINDOW_STYLE.WS_THICKFRAME) != 0;
+    }
+
+    private void BeginResize(int index, int vx, int vy)
+    {
+        var entry = _windows.Windows[index];
+        _resizing = true;
+        _resizeIndex = index;
+        _resizeTargetHwnd = entry.HWnd;
+        _resizeStartVx = vx;
+        _resizeStartVy = vy;
+        _resizeStartW = entry.World.W;
+        _resizeStartH = entry.World.H;
+    }
+
+    private void CancelResize()
+    {
+        _resizing = false;
+        _resizeIndex = -1;
+        _resizeTargetHwnd = IntPtr.Zero;
     }
 
     private void HandleMouseMove(OverviewOverlay pass, MouseEventArgs e)
@@ -678,7 +739,20 @@ internal sealed class OverviewManager : IDisposable, IOverviewController
         int vx = e.X + pass.OriginX;
         int vy = e.Y + pass.OriginY;
 
-        if (_draggingWindow && _dragIndex >= 0 && _dragIndex < _windows.Count)
+        if (_resizing && _resizeIndex >= 0 && _resizeIndex < _windows.Count)
+        {
+            // Top-left anchored: the drag delta in world space is added to the
+            // size captured at press. ResizeAt clamps to the 160x100 floor.
+            double newW = _resizeStartW + (vx - _resizeStartVx) / _camera.Zoom;
+            double newH = _resizeStartH + (vy - _resizeStartVy) / _camera.Zoom;
+            _windows.ResizeAt(_resizeIndex, newW, newH);
+
+            var entry = _windows.Windows[_resizeIndex];
+            _thumbnails.UpdateWorldRect(entry.HWnd, entry.World);
+            _mainCanvas.SetWindow(entry.HWnd, entry.World.X, entry.World.Y, entry.World.W, entry.World.H);
+            _thumbnails.Reconcile();
+        }
+        else if (_draggingWindow && _dragIndex >= 0 && _dragIndex < _windows.Count)
         {
             double dx = (vx - _dragStartVx) / _camera.Zoom;
             double dy = (vy - _dragStartVy) / _camera.Zoom;
@@ -714,6 +788,9 @@ internal sealed class OverviewManager : IDisposable, IOverviewController
 
     private void HandleMouseUp(OverviewOverlay pass, MouseEventArgs e)
     {
+        if (_resizing)
+            CommitResize();
+
         if (_draggingWindow)
         {
             _wm.Reproject(true);
@@ -721,6 +798,21 @@ internal sealed class OverviewManager : IDisposable, IOverviewController
             _dragIndex = -1;
         }
         _panning = false;
+    }
+
+    /// <summary>
+    /// Push the resized rect to the real window. ApplyLayout(only:) is the only
+    /// projection path that carries size (Reproject is move-only), and it floors
+    /// at the canvas MinWindowWidth/Height (200x100) — so a 160-wide world rect
+    /// still yields a 200-wide real window. It also reads the actual rect back
+    /// into WindowManager._lastScreen and invalidates the window.
+    /// </summary>
+    private void CommitResize()
+    {
+        IntPtr target = _resizeTargetHwnd;
+        CancelResize();
+        if (target == IntPtr.Zero) return;
+        _wm.ApplyLayout(only: target);
     }
 
     private void HandleMouseWheel(OverviewOverlay pass, MouseEventArgs e)
@@ -756,6 +848,59 @@ internal sealed class OverviewManager : IDisposable, IOverviewController
         }
     }
 
+    // ==================== F15 CLOSE ====================
+
+    /// <summary>
+    /// F15 closes the window the overview is targeting: the hovered one, else the
+    /// selected one. Scoped to Zooming mode so it is a no-op while the search
+    /// overlay or the panning overview is up. Closing is a polite WM_CLOSE
+    /// (<see cref="IWindowApi.CloseWindow"/>), never a process kill.
+    /// </summary>
+    private void OnCloseWindowHotkey()
+    {
+        if (CurrentMode != OverviewMode.Zooming) return;
+
+        var pos = Control.MousePosition; // screen coords == virtual-desktop coords
+        var (wx, wy) = _camera.WorldFromVirtual(pos.X, pos.Y);
+        int hover = _windows.HitTest(wx, wy);
+
+        IntPtr target = _windows.ResolveCloseTargetHwnd(hover, _windows.SelectedIndex);
+        if (target != IntPtr.Zero)
+            _win32.CloseWindow(target);
+    }
+
+    /// <summary>
+    /// A tracked window died while the overview was zoomed. Cancel any gesture
+    /// aimed at it, rebuild the list + thumbnails, and re-resolve the resize
+    /// index (the rebuild shifts indices).
+    /// </summary>
+    private void OnCanvasWindowRemoved(IntPtr hWnd)
+    {
+        if (CurrentMode != OverviewMode.Zooming) return;
+
+        if (_resizing && _resizeTargetHwnd == hWnd)
+            CancelResize();
+
+        bool dragTargetDied = _draggingWindow && _dragIndex >= 0 && _dragIndex < _windows.Count
+                              && _windows.Windows[_dragIndex].HWnd == hWnd;
+        if (dragTargetDied)
+        {
+            _draggingWindow = false;
+            _dragIndex = -1;
+        }
+
+        _windows.Refresh(includeScreenFixedWindows: ShouldShowScreenFixedWindowsDuringPan);
+        _thumbnails.Reconcile();
+
+        // The list was rebuilt; the resize target may have shifted index.
+        if (_resizing)
+        {
+            _resizeIndex = _windows.IndexOfHwnd(_resizeTargetHwnd);
+            if (_resizeIndex < 0)
+                CancelResize();
+        }
+    }
+
     // ==================== HELPERS ====================
 
     private void GoToWindow(IntPtr hWnd, WorldRect world)
@@ -772,6 +917,8 @@ internal sealed class OverviewManager : IDisposable, IOverviewController
     {
         Microsoft.Win32.SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
         _appConfig.Changed -= OnConfigChanged;
+        _input.CloseWindowHotkey -= OnCloseWindowHotkey;
+        _mainCanvas.WindowRemoved -= OnCanvasWindowRemoved;
 
         if (CurrentMode != OverviewMode.Hidden)
             TransitionTo(OverviewMode.Hidden, syncCameraOnClose: false);

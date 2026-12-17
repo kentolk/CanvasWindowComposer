@@ -123,6 +123,18 @@ internal sealed class Canvas
         CameraChanged?.Invoke();
     }
 
+    /// <summary>
+    /// Set camera position and zoom in one step, raising <see cref="CameraChanged"/>
+    /// once. Zoom is clamped to the same range the overview uses.
+    /// </summary>
+    public void SetView(double camX, double camY, double zoom)
+    {
+        _camX = camX;
+        _camY = camY;
+        _zoom = Math.Clamp(zoom, OverviewCamera.ZoomMin, OverviewCamera.ZoomMax);
+        CameraChanged?.Invoke();
+    }
+
     public void Pan(int screenDx, int screenDy)
     {
         _camX -= screenDx / _zoom;

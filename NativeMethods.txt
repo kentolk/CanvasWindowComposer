@@ -37,6 +37,7 @@ PostMessage
 SendMessage
 WM_HOTKEY
 WM_DPICHANGED
+WM_CLOSE
 
 // Window enumeration & properties
 EnumWindows
@@ -53,6 +54,7 @@ FindWindow
 FindWindowEx
 WindowFromPoint
 SetForegroundWindow
+GetForegroundWindow
 GetParent
 GetWindow
 GET_WINDOW_CMD

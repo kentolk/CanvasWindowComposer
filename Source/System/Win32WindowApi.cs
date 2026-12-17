@@ -232,6 +232,15 @@ internal sealed class Win32WindowApi : IWindowApi
         PInvoke.SetWindowPos((HWND)hWnd, HWND.Null, x, y, w, h, (SET_WINDOW_POS_FLAGS)flags);
     }
 
+    public void CloseWindow(IntPtr hWnd)
+    {
+        // PostMessage (not SendMessage): a hung or busy target must not stall our
+        // UI thread. WM_CLOSE is the polite "user clicked X" request — the owning
+        // app decides whether to honour it, so elevated / UIPI-protected / hung
+        // windows simply stay open rather than being killed.
+        _ = PInvoke.PostMessage((HWND)hWnd, PInvoke.WM_CLOSE, default(WPARAM), default(LPARAM));
+    }
+
     public unsafe void InvalidateWindow(IntPtr hWnd)
     {
         PInvoke.RedrawWindow((HWND)hWnd, null, (HRGN)IntPtr.Zero,

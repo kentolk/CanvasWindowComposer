@@ -1,0 +1,135 @@
+using System;
+
+namespace CanvasDesktop;
+
+/// <summary>
+/// Working Spaces: five predefined 5760x1080 zones (see <see cref="WorkingSpaces"/>).
+///
+/// - Shift+Alt+1-5 snaps the camera so the zone fills/centers the viewport.
+/// - Ctrl+Alt+1-5 moves the focused window into the zone (move only — the
+///   camera stays put).
+/// - Shift+Ctrl+Alt+1-5 reassigns the zone to the current camera position,
+///   persisted to config.ini.
+/// </summary>
+internal sealed class WorkspaceManager : IDisposable
+{
+    private readonly Canvas _canvas;
+    private readonly WindowManager _wm;
+    private readonly IInputRouter _input;
+    private readonly IScreens _screens;
+    private readonly IAppConfig _config;
+    private readonly Func<IntPtr> _getForeground;
+
+    /// <summary>Raised when a zone position changes, so the minimap redraws its borders.</summary>
+    public event Action? ZonesChanged;
+
+    public WorkspaceManager(
+        Canvas canvas,
+        WindowManager wm,
+        IInputRouter input,
+        IScreens screens,
+        IAppConfig config,
+        Func<IntPtr>? getForeground = null)
+    {
+        _canvas = canvas;
+        _wm = wm;
+        _input = input;
+        _screens = screens;
+        _config = config;
+        _getForeground = getForeground ?? (() => PInvoke.GetForegroundWindow());
+
+        _input.WorkspaceTeleport += OnTeleport;
+        _input.WorkspaceMoveWindow += OnMoveWindow;
+        _input.WorkspaceReassign += OnReassign;
+    }
+
+    /// <summary>
+    /// World rect of a zone: the persisted position when the user reassigned
+    /// the slot, otherwise the default X-layout position.
+    /// </summary>
+    public (double X, double Y, double W, double H) Zone(int slot)
+    {
+        double dx, dy;
+        var def = WorkingSpaces.DefaultPosition(slot);
+        dx = def.X;
+        dy = def.Y;
+        if (_config.TryGetWorkspacePosition(slot, out double px, out double py))
+        {
+            dx = px;
+            dy = py;
+        }
+        return (dx, dy, WorkingSpaces.ZoneW, WorkingSpaces.ZoneH);
+    }
+
+    private void OnTeleport(int slot) => Teleport(slot);
+    private void OnMoveWindow(int slot) => MoveFocusedWindow(slot);
+    private void OnReassign(int slot) => Reassign(slot);
+
+    /// <summary>
+    /// Pan the camera so zone <paramref name="slot"/> is centered in the
+    /// primary working area. The current zoom is kept — teleporting used to
+    /// zoom-fit the zone, which shrank every window on screen. Snap, not
+    /// glide: the whole view changes at once, so an eased camera would only
+    /// muddy it.
+    /// </summary>
+    public void Teleport(int slot)
+    {
+        if (slot < 1 || slot > WorkingSpaces.SlotCount) return;
+
+        var zone = Zone(slot);
+        var view = _screens.PrimaryWorkingArea;
+
+        double zoom = _canvas.Zoom;
+        // -1920: user's main monitor is the leftmost of three; landing the view
+        // one monitor-width left of zone center puts it in the view's left corner.
+        double camX = zone.X + zone.W / 2 - view.Width / (2 * zoom) - 1920;
+        double camY = zone.Y + zone.H / 2 - view.Height / (2 * zoom);
+
+        // ApplyLayout pushes position AND size, so the snap is immediate even
+        // though the camera-changed reproject is throttled.
+        _wm.SuspendReconcile = true;
+        _canvas.SetView(camX, camY, zoom);
+        _wm.ApplyLayout();
+        _wm.SuspendReconcile = false;
+    }
+
+    /// <summary>
+    /// Move the focused window into zone <paramref name="slot"/> — its world
+    /// top-left lands on the zone's, size unchanged. The camera does not move.
+    /// </summary>
+    public void MoveFocusedWindow(int slot)
+    {
+        if (slot < 1 || slot > WorkingSpaces.SlotCount) return;
+
+        IntPtr fg = _getForeground();
+        if (fg == IntPtr.Zero) return;
+        if (!_canvas.Windows.TryGetValue(fg, out var world)) return;
+        if (world.PinnedToScreen) return;
+
+        var zone = Zone(slot);
+
+        _wm.SuspendReconcile = true;
+        _canvas.SetWindow(fg, zone.X, zone.Y, world.W, world.H);
+        _wm.ApplyLayout(only: fg);
+        _wm.SuspendReconcile = false;
+    }
+
+    /// <summary>
+    /// Reassign zone <paramref name="slot"/> to the current camera position
+    /// and persist it. The zone keeps its 5760x1080 size.
+    /// </summary>
+    public void Reassign(int slot)
+    {
+        if (slot < 1 || slot > WorkingSpaces.SlotCount) return;
+
+        _config.SetWorkspacePosition(slot, _canvas.CamX, _canvas.CamY);
+        ZonesChanged?.Invoke();
+    }
+
+    public void Dispose()
+    {
+        _input.WorkspaceTeleport -= OnTeleport;
+        _input.WorkspaceMoveWindow -= OnMoveWindow;
+        _input.WorkspaceReassign -= OnReassign;
+    }
+}

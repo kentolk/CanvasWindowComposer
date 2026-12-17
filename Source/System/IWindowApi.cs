@@ -58,6 +58,14 @@ internal interface IWindowApi
 
     // Mutation
     void SetWindowPosition(IntPtr hWnd, int x, int y, int w, int h, uint flags);
+
+    /// <summary>
+    /// Politely request that the window close by posting WM_CLOSE — the same
+    /// message the window receives when its user clicks the X. Never terminates
+    /// the process; a window that ignores WM_CLOSE (hung, elevated, UIPI-blocked,
+    /// protected) simply stays open.
+    /// </summary>
+    void CloseWindow(IntPtr hWnd);
     /// <summary>
     /// Mark a window and its children dirty so the owning application repaints.
     ///

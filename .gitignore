@@ -34,3 +34,6 @@ Install/CanvasWindowComposer-Setup.exe
 
 ## Perf traces (large binary captures + analysis scripts/notes)
 Tracing/
+
+# Local exe hard link (build output)
+/CanvasDesktop.exe

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 
 namespace CanvasDesktop.Tests;
 
@@ -15,8 +16,25 @@ internal sealed class FakeAppConfig : IAppConfig
     public bool AutoGridNewWindows { get; set; } = true;
     public bool FollowFocusedWindows { get; set; } = true;
 
+    private readonly Dictionary<int, (double X, double Y)> _workspaces = new();
 
+    public bool TryGetWorkspacePosition(int slot, out double x, out double y)
+    {
+        if (_workspaces.TryGetValue(slot, out var pos))
+        {
+            x = pos.X;
+            y = pos.Y;
+            return true;
+        }
+        x = 0;
+        y = 0;
+        return false;
+    }
 
+    public void SetWorkspacePosition(int slot, double x, double y)
+    {
+        _workspaces[slot] = (x, y);
+    }
 
     public event Action? Changed;
 

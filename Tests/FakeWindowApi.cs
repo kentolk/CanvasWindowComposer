@@ -107,6 +107,11 @@ internal sealed class FakeWindowApi : IWindowApi
 
     public void InvalidateWindow(IntPtr hWnd) => InvalidatedWindows.Add(hWnd);
 
+    /// <summary>hWnds passed to <see cref="CloseWindow"/>, in call order.</summary>
+    public readonly List<IntPtr> ClosedWindows = new();
+
+    public void CloseWindow(IntPtr hWnd) => ClosedWindows.Add(hWnd);
+
     public void ClipWindow(IntPtr hWnd) => ClippedWindows.Add(hWnd);
 
 

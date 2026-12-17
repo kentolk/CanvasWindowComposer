@@ -12,8 +12,13 @@ internal sealed class FakeInputRouter : IInputRouter
 
     public event Action? SearchHotkey;
     public event Action? OverviewHotkey;
+    public event Action? CloseWindowHotkey;
     public event Action<NavDirection>? NavigateHotkey;
     public event Action? ArrangeGridHotkey;
+
+    public event Action<int>? WorkspaceTeleport;
+    public event Action<int>? WorkspaceMoveWindow;
+    public event Action<int>? WorkspaceReassign;
 
     public event Action? EscPressed;
 
@@ -148,10 +153,30 @@ internal sealed class FakeInputRouter : IInputRouter
         ArrangeGridHotkey?.Invoke();
     }
 
+    public void RaiseWorkspaceTeleport(int slot)
+    {
+        WorkspaceTeleport?.Invoke(slot);
+    }
+
+    public void RaiseWorkspaceMoveWindow(int slot)
+    {
+        WorkspaceMoveWindow?.Invoke(slot);
+    }
+
+    public void RaiseWorkspaceReassign(int slot)
+    {
+        WorkspaceReassign?.Invoke(slot);
+    }
+
     public void RaiseOverviewHotkey()
 
     {
         OverviewHotkey?.Invoke();
+    }
+
+    public void RaiseCloseWindowHotkey()
+    {
+        CloseWindowHotkey?.Invoke();
     }
 
     public void RaiseWindowMinimized(IntPtr h)
