@@ -43,6 +43,7 @@ internal sealed class Win32InputRouter : IInputRouter, IDisposable
 
     public event Action? SearchHotkey;
     public event Action? OverviewHotkey;
+    public event Action? CloseWindowHotkey;
     public event Action<NavDirection>? NavigateHotkey;
     public event Action? ArrangeGridHotkey;
 
@@ -83,6 +84,7 @@ internal sealed class Win32InputRouter : IInputRouter, IDisposable
             onTeleport:    slot => WorkspaceTeleport?.Invoke(slot),
             onMoveWindow:  slot => WorkspaceMoveWindow?.Invoke(slot),
             onReassign:    slot => WorkspaceReassign?.Invoke(slot));
+        _msgWindow.RegisterCloseWindowHandler(() => CloseWindowHotkey?.Invoke());
         ApplyHotkeyConfig();
 
         config.Changed += OnConfigChanged;

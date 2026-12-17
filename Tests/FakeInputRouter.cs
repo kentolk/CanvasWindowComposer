@@ -12,6 +12,7 @@ internal sealed class FakeInputRouter : IInputRouter
 
     public event Action? SearchHotkey;
     public event Action? OverviewHotkey;
+    public event Action? CloseWindowHotkey;
     public event Action<NavDirection>? NavigateHotkey;
     public event Action? ArrangeGridHotkey;
 
@@ -171,6 +172,11 @@ internal sealed class FakeInputRouter : IInputRouter
 
     {
         OverviewHotkey?.Invoke();
+    }
+
+    public void RaiseCloseWindowHotkey()
+    {
+        CloseWindowHotkey?.Invoke();
     }
 
     public void RaiseWindowMinimized(IntPtr h)

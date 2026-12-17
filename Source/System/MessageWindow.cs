@@ -23,8 +23,10 @@ internal sealed class MessageWindow : NativeWindow, IDisposable
     private const int HOTKEY_WS_TELEPORT = 9;
     private const int HOTKEY_WS_MOVE = 14;
     private const int HOTKEY_WS_SAVE = 19;
+    private const int HOTKEY_CLOSE_F15 = 20;
 
     private const uint VK_D1 = 0x31;
+    private const uint VK_F15 = 0x7E;
 
     private const uint VK_S = 0x53;
     private const uint VK_Q = 0x51;
@@ -52,9 +54,26 @@ internal sealed class MessageWindow : NativeWindow, IDisposable
     private bool _searchRegistered;
     private bool _overviewRegistered;
 
+    private Action? _onCloseWindowHotkey;
+    private bool _closeRegistered;
+
     public MessageWindow()
     {
         CreateHandle(new CreateParams());
+    }
+
+    /// <summary>
+    /// Point F15 at the close-target callback. F15 is a function key that other
+    /// apps rarely bind, so it is registered globally and unconditionally once a
+    /// callback is supplied; the consumer scopes it to overview-zoom mode. Passing
+    /// null releases the hotkey.
+    /// </summary>
+    public void RegisterCloseWindowHandler(Action? onCloseWindow)
+    {
+        _onCloseWindowHotkey = onCloseWindow;
+        const HOT_KEY_MODIFIERS modifiers = HOT_KEY_MODIFIERS.MOD_NOREPEAT;
+        _closeRegistered = ApplyHotkey(_closeRegistered, onCloseWindow != null,
+            HOTKEY_CLOSE_F15, modifiers, VK_F15);
     }
 
     /// <summary>
@@ -233,6 +252,9 @@ internal sealed class MessageWindow : NativeWindow, IDisposable
                 case HOTKEY_ARRANGE_GRID:
                     _onArrangeGrid?.Invoke();
                     return;
+                case HOTKEY_CLOSE_F15:
+                    _onCloseWindowHotkey?.Invoke();
+                    return;
                 case >= HOTKEY_WS_TELEPORT and <= HOTKEY_WS_TELEPORT + WorkingSpaces.SlotCount - 1:
                     _onWorkspaceTeleport?.Invoke(m.WParam.ToInt32() - HOTKEY_WS_TELEPORT + 1);
                     return;
@@ -256,6 +278,8 @@ internal sealed class MessageWindow : NativeWindow, IDisposable
             PInvoke.UnregisterHotKey((HWND)Handle, HOTKEY_OVERVIEW);
         if (_escRegistered)
             PInvoke.UnregisterHotKey((HWND)Handle, HOTKEY_ESCAPE);
+        if (_closeRegistered)
+            PInvoke.UnregisterHotKey((HWND)Handle, HOTKEY_CLOSE_F15);
         if (_navRegistered)
             RegisterNavigationHandlers(null, null);
         if (_wsRegistered)

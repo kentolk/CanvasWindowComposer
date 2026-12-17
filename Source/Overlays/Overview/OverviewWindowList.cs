@@ -145,4 +145,44 @@ internal sealed class OverviewWindowList
         w.Y += worldDy;
         _windows[index] = entry with { World = w };
     }
+
+    // Resize floor for the overview drag-resize gesture. Deliberately lower than
+    // the canvas projection floor (Canvas.MinWindowWidth/Height = 200x100) so the
+    // world-space model can represent a smaller rect than the real window is ever
+    // allowed to take; the effective on-screen floor stays 200x100 via ApplyLayout.
+    public const double ResizeMinWidth = 160;
+    public const double ResizeMinHeight = 100;
+
+    /// <summary>
+    /// Resize the world rect of the entry at <paramref name="index"/>, clamped to
+    /// the resize floor. Top-left anchored: only W/H change, never X/Y.
+    /// </summary>
+    public void ResizeAt(int index, double newW, double newH)
+    {
+        if (index < 0 || index >= _windows.Count) return;
+        var entry = _windows[index];
+        var w = entry.World;
+        w.W = Math.Max(ResizeMinWidth, newW);
+        w.H = Math.Max(ResizeMinHeight, newH);
+        _windows[index] = entry with { World = w };
+    }
+
+    /// <summary>Index of the entry with this HWND, or -1.</summary>
+    public int IndexOfHwnd(IntPtr hWnd)
+    {
+        for (int i = 0; i < _windows.Count; i++)
+            if (_windows[i].HWnd == hWnd) return i;
+        return -1;
+    }
+
+    /// <summary>
+    /// Resolve which window F15 should close: the hovered entry wins, else the
+    /// selected one. Returns zero when neither resolves to a live entry.
+    /// </summary>
+    public IntPtr ResolveCloseTargetHwnd(int hoverIndex, int selectedIndex)
+    {
+        int idx = hoverIndex >= 0 ? hoverIndex : selectedIndex;
+        if (idx < 0 || idx >= _windows.Count) return IntPtr.Zero;
+        return _windows[idx].HWnd;
+    }
 }

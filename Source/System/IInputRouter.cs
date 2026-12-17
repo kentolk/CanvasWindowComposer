@@ -33,6 +33,12 @@ internal interface IInputRouter
     event Action? SearchHotkey;
     event Action? OverviewHotkey;
 
+    /// <summary>
+    /// F15: close the window targeted by the overview (hovered, else selected).
+    /// Registered globally; the consumer scopes it to overview-zoom mode.
+    /// </summary>
+    event Action? CloseWindowHotkey;
+
     /// <summary>Ctrl+Alt+Arrow: jump the camera to the neighbouring window.</summary>
     event Action<NavDirection>? NavigateHotkey;
 

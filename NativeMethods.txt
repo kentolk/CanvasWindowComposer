@@ -37,6 +37,7 @@ PostMessage
 SendMessage
 WM_HOTKEY
 WM_DPICHANGED
+WM_CLOSE
 
 // Window enumeration & properties
 EnumWindows

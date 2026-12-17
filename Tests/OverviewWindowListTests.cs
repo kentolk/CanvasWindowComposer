@@ -299,4 +299,137 @@ public class OverviewWindowListTests
         Assert.Equal(0, list.Count);
         Assert.Equal(-1, list.SelectedIndex);
     }
+
+    // ==================== ResizeAt (RMB hold-to-resize) ====================
+
+    [Fact]
+    public void ResizeAt_SetsWorldSize_LeavesPositionAnchored()
+    {
+        var (canvas, api, list) = Make();
+        canvas.SetWindow((IntPtr)1, 100, 100, 400, 300);
+        api.AddWindow((IntPtr)1, 100, 100, 400, 300);
+        list.Refresh();
+
+        list.ResizeAt(0, 500, 400);
+
+        var w = list.Windows[0].World;
+        Assert.Equal(500, w.W);
+        Assert.Equal(400, w.H);
+        // Top-left anchored: X/Y must not move.
+        Assert.Equal(100, w.X);
+        Assert.Equal(100, w.Y);
+    }
+
+    [Fact]
+    public void ResizeAt_ClampsToWorldFloor()
+    {
+        var (canvas, api, list) = Make();
+        canvas.SetWindow((IntPtr)1, 0, 0, 400, 300);
+        api.AddWindow((IntPtr)1, 0, 0, 400, 300);
+        list.Refresh();
+
+        list.ResizeAt(0, 10, 10);
+
+        var w = list.Windows[0].World;
+        Assert.Equal(OverviewWindowList.ResizeMinWidth, w.W);
+        Assert.Equal(OverviewWindowList.ResizeMinHeight, w.H);
+    }
+
+    [Fact]
+    public void ResizeAt_OnOutOfRangeIndex_IsNoOp()
+    {
+        var (canvas, api, list) = Make();
+        canvas.SetWindow((IntPtr)1, 0, 0, 400, 300);
+        api.AddWindow((IntPtr)1, 0, 0, 400, 300);
+        list.Refresh();
+
+        list.ResizeAt(5, 999, 999);
+
+        Assert.Equal(400, list.Windows[0].World.W);
+        Assert.Equal(300, list.Windows[0].World.H);
+    }
+
+    // ==================== ResolveCloseTargetHwnd (F15 close) ====================
+
+    [Fact]
+    public void ResolveCloseTargetHwnd_FallsBackToSelectedIndex()
+    {
+        var (canvas, api, list) = Make();
+        for (int i = 1; i <= 3; i++)
+        {
+            canvas.SetWindow((IntPtr)i, 0, 0, 400, 300);
+            api.AddWindow((IntPtr)i, 0, 0, 400, 300);
+        }
+        api.EnumOrder = new() { (IntPtr)1, (IntPtr)2, (IntPtr)3 };
+        list.Refresh();
+
+        // No hover (-1), selection on index 1 -> that window's HWND.
+        Assert.Equal((IntPtr)2, list.ResolveCloseTargetHwnd(-1, 1));
+    }
+
+    [Fact]
+    public void ResolveCloseTargetHwnd_HoverWinsOverSelection()
+    {
+        var (canvas, api, list) = Make();
+        for (int i = 1; i <= 3; i++)
+        {
+            canvas.SetWindow((IntPtr)i, 0, 0, 400, 300);
+            api.AddWindow((IntPtr)i, 0, 0, 400, 300);
+        }
+        api.EnumOrder = new() { (IntPtr)1, (IntPtr)2, (IntPtr)3 };
+        list.Refresh();
+
+        // Hover index 2 wins even though selection is index 0.
+        Assert.Equal((IntPtr)3, list.ResolveCloseTargetHwnd(2, 0));
+    }
+
+    [Fact]
+    public void ResolveCloseTargetHwnd_NoTarget_ReturnsZero()
+    {
+        var (canvas, api, list) = Make();
+        canvas.SetWindow((IntPtr)1, 0, 0, 400, 300);
+        api.AddWindow((IntPtr)1, 0, 0, 400, 300);
+        list.Refresh();
+
+        Assert.Equal(IntPtr.Zero, list.ResolveCloseTargetHwnd(-1, -1));
+    }
+
+    [Fact]
+    public void ResolveCloseTargetHwnd_OutOfRange_ReturnsZero()
+    {
+        var (canvas, api, list) = Make();
+        canvas.SetWindow((IntPtr)1, 0, 0, 400, 300);
+        api.AddWindow((IntPtr)1, 0, 0, 400, 300);
+        list.Refresh();
+
+        Assert.Equal(IntPtr.Zero, list.ResolveCloseTargetHwnd(5, -1));
+    }
+
+    // ==================== IndexOfHwnd ====================
+
+    [Fact]
+    public void IndexOfHwnd_FindsEntry()
+    {
+        var (canvas, api, list) = Make();
+        canvas.SetWindow((IntPtr)1, 0, 0, 400, 300);
+        canvas.SetWindow((IntPtr)2, 0, 0, 400, 300);
+        api.AddWindow((IntPtr)1, 0, 0, 400, 300);
+        api.AddWindow((IntPtr)2, 0, 0, 400, 300);
+        api.EnumOrder = new() { (IntPtr)2, (IntPtr)1 };
+        list.Refresh();
+
+        Assert.Equal(0, list.IndexOfHwnd((IntPtr)2));
+        Assert.Equal(1, list.IndexOfHwnd((IntPtr)1));
+    }
+
+    [Fact]
+    public void IndexOfHwnd_MissingEntry_ReturnsMinusOne()
+    {
+        var (canvas, api, list) = Make();
+        canvas.SetWindow((IntPtr)1, 0, 0, 400, 300);
+        api.AddWindow((IntPtr)1, 0, 0, 400, 300);
+        list.Refresh();
+
+        Assert.Equal(-1, list.IndexOfHwnd((IntPtr)999));
+    }
 }
