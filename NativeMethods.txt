@@ -135,9 +135,17 @@ RegisterHotKey
 UnregisterHotKey
 HOT_KEY_MODIFIERS
 
-// Low-level mouse hook (MMB blocker while overview is panning)
+// Low-level hooks (MMB blocker while overview is panning; window-rule pass-through)
 SetWindowsHookEx
 UnhookWindowsHookEx
 CallNextHookEx
 WINDOWS_HOOK_ID
 WM_MBUTTONDOWN
+WM_LBUTTONDOWN
+WM_RBUTTONDOWN
+WM_XBUTTONDOWN
+WM_KEYDOWN
+WM_SYSKEYDOWN
+WM_KEYUP
+WM_SYSKEYUP
+MSLLHOOKSTRUCT

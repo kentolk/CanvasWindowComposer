@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
+using System.Runtime.InteropServices;
 using Windows.Win32.Foundation;
 using Windows.Win32.UI.WindowsAndMessaging;
 
@@ -35,6 +37,15 @@ internal sealed class Win32InputRouter : IInputRouter, IDisposable
     // in a field so it stays GC-rooted while the native hook references it.
     private HOOKPROC? _middleBlockProc;
     private UnhookWindowsHookExSafeHandle? _middleBlockHandle;
+
+    // Window-rule pass-through hooks (WH_MOUSE_LL + WH_KEYBOARD_LL). The
+    // delegates are held in fields so they stay GC-rooted while the native
+    // hooks reference them.
+    private readonly WindowRulesStore _rulesStore = new();
+    private HOOKPROC? _ruleMouseProc;
+    private UnhookWindowsHookExSafeHandle? _ruleMouseHandle;
+    private HOOKPROC? _ruleKeyProc;
+    private UnhookWindowsHookExSafeHandle? _ruleKeyHandle;
 
     public event Action? InputAvailable;
     public event Action? DragStarted;
@@ -100,8 +111,17 @@ internal sealed class Win32InputRouter : IInputRouter, IDisposable
         _winEvents.AltTabStarted   += () => AltTabStarted?.Invoke();
         _winEvents.AltTabEnded     += () => AltTabEnded?.Invoke();
 
+        _rulesStore.Load();
+        InstallRuleHooks();
+
         _mouse.Install();
     }
+
+    /// <summary>
+    /// Re-read window_rules.json so pass_mouse/pass_keys rules take effect
+    /// without a restart. The next hook callback consults the fresh rules.
+    /// </summary>
+    public void ReloadWindowRules() => _rulesStore.Load();
 
     private void OnConfigChanged()
     {
@@ -244,10 +264,252 @@ internal sealed class Win32InputRouter : IInputRouter, IDisposable
         return PInvoke.CallNextHookEx(HHOOK.Null, nCode, wParam, lParam);
     }
 
+    // ==================== Window-rule pass-through hooks ====================
+
+    private const uint VK_CONTROL = 0x11;
+    private const uint VK_MENU = 0x12;
+    private const uint VK_SHIFT = 0x10;
+
+    private void InstallRuleHooks()
+    {
+        _ruleMouseProc = RuleMouseHookCallback;
+        _ruleMouseHandle = PInvoke.SetWindowsHookEx(
+            WINDOWS_HOOK_ID.WH_MOUSE_LL,
+            _ruleMouseProc,
+            PInvoke.GetModuleHandle((string?)null),
+            0);
+        if (_ruleMouseHandle.IsInvalid)
+        {
+            _ruleMouseHandle.Dispose();
+            _ruleMouseHandle = null;
+            _ruleMouseProc = null;
+        }
+
+        _ruleKeyProc = RuleKeyHookCallback;
+        _ruleKeyHandle = PInvoke.SetWindowsHookEx(
+            WINDOWS_HOOK_ID.WH_KEYBOARD_LL,
+            _ruleKeyProc,
+            PInvoke.GetModuleHandle((string?)null),
+            0);
+        if (_ruleKeyHandle.IsInvalid)
+        {
+            _ruleKeyHandle.Dispose();
+            _ruleKeyHandle = null;
+            _ruleKeyProc = null;
+        }
+    }
+
+    private void UninstallRuleHooks()
+    {
+        if (_ruleMouseHandle != null)
+        {
+            _ruleMouseHandle.Dispose();
+            _ruleMouseHandle = null;
+            _ruleMouseProc = null;
+        }
+        if (_ruleKeyHandle != null)
+        {
+            _ruleKeyHandle.Dispose();
+            _ruleKeyHandle = null;
+            _ruleKeyProc = null;
+        }
+    }
+
+    /// <summary>
+    /// WH_MOUSE_LL: block mouse button-downs whose combo the effective
+    /// WindowRule for the window under the cursor does not pass through.
+    /// Button-ups always pass so a window that saw the down can complete
+    /// its release (same pattern as <see cref="MiddleButtonHookCallback"/>).
+    /// Any failure to resolve window facts falls open (pass through).
+    /// </summary>
+    private LRESULT RuleMouseHookCallback(int nCode, WPARAM wParam, LPARAM lParam)
+    {
+        try
+        {
+            if (nCode >= 0 && _rulesStore.Rules.Count > 0 &&
+                IsMouseButtonDown((uint)wParam.Value))
+            {
+                string combo = DescribeMouseCombo((uint)wParam.Value, lParam);
+                WindowFacts facts = CursorWindowFacts();
+                if (!InputPassPolicy.ShouldPassMouse(
+                        _rulesStore.Rules, facts.ProcessName, facts.ExePath, facts.Title, combo))
+                    return (LRESULT)1;
+            }
+        }
+        catch
+        {
+            // Never let a hook callback throw: fall open and pass through.
+        }
+        return PInvoke.CallNextHookEx(HHOOK.Null, nCode, wParam, lParam);
+    }
+
+    /// <summary>
+    /// WH_KEYBOARD_LL: block key down/up events whose combo the effective
+    /// WindowRule for the foreground window does not pass through. Any
+    /// failure to resolve window facts falls open (pass through).
+    /// </summary>
+    private LRESULT RuleKeyHookCallback(int nCode, WPARAM wParam, LPARAM lParam)
+    {
+        try
+        {
+            if (nCode >= 0 && _rulesStore.Rules.Count > 0 &&
+                IsKeyMessage((uint)wParam.Value))
+            {
+                string combo = ComboName(KeyName((uint)wParam.Value));
+                WindowFacts facts = ForegroundWindowFacts();
+                if (!InputPassPolicy.ShouldPassKeys(
+                        _rulesStore.Rules, facts.ProcessName, facts.ExePath, facts.Title, combo))
+                    return (LRESULT)1;
+            }
+        }
+        catch
+        {
+            // Never let a hook callback throw: fall open and pass through.
+        }
+        return PInvoke.CallNextHookEx(HHOOK.Null, nCode, wParam, lParam);
+    }
+
+    private static bool IsMouseButtonDown(uint msg) =>
+        msg == PInvoke.WM_LBUTTONDOWN ||
+        msg == PInvoke.WM_RBUTTONDOWN ||
+        msg == PInvoke.WM_MBUTTONDOWN ||
+        msg == PInvoke.WM_XBUTTONDOWN;
+
+    private static bool IsKeyMessage(uint msg) =>
+        msg == PInvoke.WM_KEYDOWN ||
+        msg == PInvoke.WM_KEYUP ||
+        msg == PInvoke.WM_SYSKEYDOWN ||
+        msg == PInvoke.WM_SYSKEYUP;
+
+    /// <summary>
+    /// Combo name for a mouse button-down message: "left" / "middle" /
+    /// "right" / "x1" / "x2", prefixed with held modifiers in the fixed
+    /// order ctrl+alt+shift (e.g. "alt+left").
+    /// </summary>
+    private static string DescribeMouseCombo(uint msg, LPARAM lParam)
+    {
+        string button;
+        if (msg == PInvoke.WM_LBUTTONDOWN) button = "left";
+        else if (msg == PInvoke.WM_RBUTTONDOWN) button = "right";
+        else if (msg == PInvoke.WM_MBUTTONDOWN) button = "middle";
+        else
+        {
+            // WM_XBUTTONDOWN: MSLLHOOKSTRUCT.mouseData carries XBUTTON1 (1) / XBUTTON2 (2).
+            MSLLHOOKSTRUCT info = Marshal.PtrToStructure<MSLLHOOKSTRUCT>(lParam);
+            button = info.mouseData == 2 ? "x2" : "x1";
+        }
+        return ComboName(button);
+    }
+
+    /// <summary>
+    /// Combo name for a virtual key: letters/digits as characters, F1-F24 as
+    /// "f1".."f24", well-known navigation keys by name, anything else as
+    /// "vk_0xNN". Prefixed with held modifiers (ctrl+alt+shift order).
+    /// </summary>
+    private static string KeyName(uint vk)
+    {
+        if (vk is >= 0x41 and <= 0x5A) return ((char)vk).ToString().ToLowerInvariant();
+        if (vk is >= 0x30 and <= 0x39) return ((char)vk).ToString();
+        if (vk is >= 0x60 and <= 0x6F) return "numpad" + (char)('0' + (vk - 0x60));
+        if (vk is >= 0x70 and <= 0x87) return "f" + (vk - 0x6F);
+
+        return vk switch
+        {
+            0x08 => "backspace",
+            0x09 => "tab",
+            0x0D => "enter",
+            0x1B => "escape",
+            0x20 => "space",
+            0x21 => "pageup",
+            0x22 => "pagedown",
+            0x23 => "end",
+            0x24 => "home",
+            0x25 => "left",
+            0x26 => "up",
+            0x27 => "right",
+            0x28 => "down",
+            0x2D => "insert",
+            0x2E => "delete",
+            _ => "vk_0x" + vk.ToString("X2"),
+        };
+    }
+
+    private static string ComboName(string key)
+    {
+        var parts = new List<string>(4);
+        if (IsModifierDown(VK_CONTROL)) parts.Add("ctrl");
+        if (IsModifierDown(VK_MENU)) parts.Add("alt");
+        if (IsModifierDown(VK_SHIFT)) parts.Add("shift");
+        parts.Add(key);
+        return string.Join("+", parts);
+    }
+
+    private static bool IsModifierDown(uint vk) =>
+        (PInvoke.GetAsyncKeyState((int)vk) & 0x8000) != 0;
+
+    private readonly record struct WindowFacts(string? ProcessName, string? ExePath, string? Title);
+
+    private WindowFacts CursorWindowFacts()
+    {
+        PInvoke.GetCursorPos(out var pt);
+        HWND hit = PInvoke.WindowFromPoint(new System.Drawing.Point(pt.X, pt.Y));
+        if (hit == HWND.Null) return default;
+
+        // WindowFromPoint lands on whichever child control is under the cursor;
+        // rules match top-level windows.
+        HWND root = PInvoke.GetAncestor(hit, GET_ANCESTOR_FLAGS.GA_ROOT);
+        return FactsForWindow(root == HWND.Null ? hit : root);
+    }
+
+    private WindowFacts ForegroundWindowFacts()
+    {
+        HWND fg = PInvoke.GetForegroundWindow();
+        if (fg == HWND.Null) return default;
+        return FactsForWindow(fg);
+    }
+
+    private unsafe WindowFacts FactsForWindow(IntPtr hWnd)
+    {
+        string? processName = null;
+        string? exePath = null;
+        try
+        {
+            uint pid = 0;
+            _ = PInvoke.GetWindowThreadProcessId((HWND)hWnd, &pid);
+            if (pid != 0)
+            {
+                using Process proc = Process.GetProcessById((int)pid);
+                processName = proc.ProcessName;
+                try { exePath = proc.MainModule?.FileName; }
+                catch { /* access denied or bitness mismatch: leave null */ }
+            }
+        }
+        catch { /* process gone: leave null */ }
+
+        string title = string.Empty;
+        try
+        {
+            HWND h = (HWND)hWnd;
+            int len = PInvoke.GetWindowTextLength(h);
+            if (len > 0)
+            {
+                char[] buffer = new char[len + 1];
+                int written;
+                fixed (char* p = buffer)
+                    written = PInvoke.GetWindowText(h, new PWSTR(p), buffer.Length);
+                if (written > 0) title = new string(buffer[..written]);
+            }
+        }
+        catch { /* dead HWND: leave empty */ }
+
+        return new WindowFacts(processName, exePath, title);
+    }
+
     public void Dispose()
     {
         _config.Changed -= OnConfigChanged;
         DisableMiddleButtonBlock();
+        UninstallRuleHooks();
 
         _winEvents.Dispose();
         _mouse.Dispose();

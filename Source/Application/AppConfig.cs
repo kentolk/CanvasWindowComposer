@@ -80,6 +80,13 @@ internal interface IAppConfig
     bool FollowFocusedWindows { get; }
 
     /// <summary>
+    /// Window placement mode for newly opened windows: 'default' or 'auto'.
+    /// Read from config.ini (WindowPlacement=); anything unrecognised falls
+    /// back to 'default'.
+    /// </summary>
+    string WindowPlacement { get; }
+
+    /// <summary>
     /// Raised after the backing config has been re-read, on the thread that owns
     /// the app (the UI thread for <see cref="AppConfig"/>). Flags that are only
     /// consulted once — hotkey registration, whether the mouse curve exists —
@@ -116,6 +123,7 @@ internal sealed class AppConfig : IAppConfig, IDisposable
     public bool EnableDragEdgeNavigation { get; private set; }
     public bool AutoGridNewWindows { get; private set; } = true;
     public bool FollowFocusedWindows { get; private set; } = true;
+    public string WindowPlacement { get; private set; } = "default";
 
     // Reassigned Working Space positions, indexed by slot-1; null = default layout.
     private readonly (double X, double Y)?[] _workspacePositions =
@@ -158,9 +166,22 @@ internal sealed class AppConfig : IAppConfig, IDisposable
         EnableDragEdgeNavigation = GetBool(values, "EnableDragEdgeNavigation", defaultValue: false);
         AutoGridNewWindows = GetBool(values, "AutoGridNewWindows", defaultValue: true);
         FollowFocusedWindows = GetBool(values, "FollowFocusedWindows", defaultValue: true);
+        WindowPlacement = ParseWindowPlacement(values);
 
         for (int slot = 1; slot <= WorkingSpaces.SlotCount; slot++)
             _workspacePositions[slot - 1] = ParseWorkspacePosition(values, slot);
+    }
+
+    /// <summary>
+    /// 'auto' when config.ini says so (case-insensitive); anything else,
+    /// including a missing or misspelled value, is 'default'.
+    /// </summary>
+    private static string ParseWindowPlacement(Dictionary<string, string> values)
+    {
+        if (values.TryGetValue("WindowPlacement", out string? raw) &&
+            raw.Equals("auto", StringComparison.OrdinalIgnoreCase))
+            return "auto";
+        return "default";
     }
 
     private static (double X, double Y)? ParseWorkspacePosition(Dictionary<string, string> values, int slot)
@@ -356,6 +377,9 @@ internal sealed class AppConfig : IAppConfig, IDisposable
 ; with anything at all on screen is never chased. Set false to stop the camera
 ; moving on its own; Ctrl+Alt+middle-click still works either way.
 ;FollowFocusedWindows=true
+
+; Window placement mode for newly opened windows: 'default' or 'auto'.
+;WindowPlacement=default
 
 ; Working Spaces: five 5760x1080 zones (a three-monitor span) the camera
 ; teleports to with Shift+Alt+1-5. Shift+Ctrl+Alt+1-5 reassigns a zone to

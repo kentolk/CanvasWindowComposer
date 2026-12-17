@@ -84,4 +84,10 @@ internal interface IInputRouter
     /// </summary>
     void EnableMiddleButtonBlock();
     void DisableMiddleButtonBlock();
+
+    /// <summary>
+    /// Re-read window_rules.json from disk so pass_mouse/pass_keys rules take
+    /// effect without restarting the app.
+    /// </summary>
+    void ReloadWindowRules();
 }

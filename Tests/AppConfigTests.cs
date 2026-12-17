@@ -192,4 +192,28 @@ public class AppConfigTests
         config.ApplyValues(Parse("GridColumns=0"));
         Assert.Equal(GridArranger.MinColumns, config.GridColumns);
     }
+
+    // ==================== WINDOW PLACEMENT (string setting) ====================
+
+    [Fact]
+    public void ApplyValues_WindowPlacementDefaultsToDefault()
+    {
+        var config = new AppConfig();
+        config.ApplyValues(new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase));
+        Assert.Equal("default", config.WindowPlacement);
+    }
+
+    [Theory]
+    [InlineData("auto", "auto")]
+    [InlineData("AUTO", "auto")]
+    [InlineData("Auto", "auto")]
+    [InlineData("default", "default")]
+    [InlineData("garbage", "default")]
+    [InlineData("", "default")]
+    public void ApplyValues_WindowPlacement_OnlyAutoIsAuto(string raw, string expected)
+    {
+        var config = new AppConfig();
+        config.ApplyValues(Parse($"WindowPlacement={raw}"));
+        Assert.Equal(expected, config.WindowPlacement);
+    }
 }

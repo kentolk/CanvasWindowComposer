@@ -79,6 +79,13 @@ internal sealed class FakeInputRouter : IInputRouter
     public int DisableMiddleButtonBlockCalls;
     public bool MiddleButtonBlockEnabled;
 
+    public int ReloadWindowRulesCalls;
+
+    public void ReloadWindowRules()
+    {
+        ReloadWindowRulesCalls++;
+    }
+
     public void EnableMiddleButtonBlock()
     {
         EnableMiddleButtonBlockCalls++;

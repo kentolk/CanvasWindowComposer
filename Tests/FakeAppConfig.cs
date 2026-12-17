@@ -15,6 +15,7 @@ internal sealed class FakeAppConfig : IAppConfig
     public bool EnableDragEdgeNavigation { get; set; }
     public bool AutoGridNewWindows { get; set; } = true;
     public bool FollowFocusedWindows { get; set; } = true;
+    public string WindowPlacement { get; set; } = "default";
 
     private readonly Dictionary<int, (double X, double Y)> _workspaces = new();
 
