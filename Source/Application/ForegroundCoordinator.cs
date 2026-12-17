@@ -101,6 +101,8 @@ internal sealed class ForegroundCoordinator
 
     private void OnWindowRestored(IntPtr hWnd)
     {
+        if (!_canvas.HasWindow(hWnd)) return;
+
         // Restoring is the user explicitly asking for this window, not the kind
         // of transient focus blip the suppression window exists to absorb. Clear
         // the stamp so the focus event that follows a restore can recentre —

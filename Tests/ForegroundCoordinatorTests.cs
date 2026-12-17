@@ -285,12 +285,18 @@ public class ForegroundCoordinatorTests
     public void WindowRestored_ClearsMinimizeSuppressionSoTheRestoreCanRecenter()
     {
         var h = new Harness();
-        h.Canvas.SetWindow((IntPtr)1, 5000, 5000, 400, 300);
+
+        // Tracked and holding the foreground before minimize, matching the
+        // suppression precondition (on-screen first so focus doesn't recenter).
+        h.Canvas.SetWindow((IntPtr)1, 100, 100, 400, 300);
+        h.Clock.Now = 9900;
+        h.Input.RaiseWindowFocused((IntPtr)1);
 
         // Clicking the taskbar icon of a foreground window minimises it; clicking
         // again restores it. Without clearing the stamp, the restore's focus event
         // lands inside the minimise suppression window and the window comes back
         // exactly where it was — off-screen.
+        h.Canvas.SetWindow((IntPtr)1, 5000, 5000, 400, 300);
         h.Clock.Now = 10000;
         h.Input.RaiseWindowMinimized((IntPtr)1);
 

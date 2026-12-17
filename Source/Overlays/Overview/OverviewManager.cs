@@ -96,6 +96,8 @@ internal sealed class OverviewManager : IDisposable, IOverviewController
     // so it can reference _passes; OverviewManager only drives lifecycle.
     private readonly OverviewThumbnails _thumbnails;
 
+    private readonly OverviewInputs _inputs;
+
     // Pan/drag state (virtual-screen coords)
     private bool _panning;
     private int _panStartVx, _panStartVy;
@@ -136,8 +138,7 @@ internal sealed class OverviewManager : IDisposable, IOverviewController
         // toggle, which calls RefreshConfig directly.
         appConfig.Changed += OnConfigChanged;
 
-        // Reference held only to keep the binding alive for the lifetime of this manager.
-        _ = new OverviewInputs(this, input, mainCanvas);
+        _inputs = new OverviewInputs(this, input, mainCanvas);
 
         // F15 closes the overview-targeted window; Canvas.WindowRemoved keeps the
         // overview list / thumbnails in sync when a tracked window dies mid-zoom
@@ -742,7 +743,7 @@ internal sealed class OverviewManager : IDisposable, IOverviewController
         if (_resizing && _resizeIndex >= 0 && _resizeIndex < _windows.Count)
         {
             // Top-left anchored: the drag delta in world space is added to the
-            // size captured at press. ResizeAt clamps to the 160x100 floor.
+            // size captured at press. ResizeAt clamps to the 200x100 floor.
             double newW = _resizeStartW + (vx - _resizeStartVx) / _camera.Zoom;
             double newH = _resizeStartH + (vy - _resizeStartVy) / _camera.Zoom;
             _windows.ResizeAt(_resizeIndex, newW, newH);
@@ -803,8 +804,8 @@ internal sealed class OverviewManager : IDisposable, IOverviewController
     /// <summary>
     /// Push the resized rect to the real window. ApplyLayout(only:) is the only
     /// projection path that carries size (Reproject is move-only), and it floors
-    /// at the canvas MinWindowWidth/Height (200x100) — so a 160-wide world rect
-    /// still yields a 200-wide real window. It also reads the actual rect back
+    /// at the canvas MinWindowWidth/Height (200x100) — matching ResizeAt.
+    /// It also reads the actual rect back
     /// into WindowManager._lastScreen and invalidates the window.
     /// </summary>
     private void CommitResize()
@@ -922,6 +923,7 @@ internal sealed class OverviewManager : IDisposable, IOverviewController
 
         if (CurrentMode != OverviewMode.Hidden)
             TransitionTo(OverviewMode.Hidden, syncCameraOnClose: false);
+        _inputs.Dispose();
         _inertiaTarget = null;
         _panningWatchdog.Stop();
         _panningWatchdog.Dispose();

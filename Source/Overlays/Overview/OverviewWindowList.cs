@@ -146,12 +146,10 @@ internal sealed class OverviewWindowList
         _windows[index] = entry with { World = w };
     }
 
-    // Resize floor for the overview drag-resize gesture. Deliberately lower than
-    // the canvas projection floor (Canvas.MinWindowWidth/Height = 200x100) so the
-    // world-space model can represent a smaller rect than the real window is ever
-    // allowed to take; the effective on-screen floor stays 200x100 via ApplyLayout.
-    public const double ResizeMinWidth = 160;
-    public const double ResizeMinHeight = 100;
+    // Resize floor for the overview drag-resize gesture, matched to the canvas
+    // projection floor so the preview does not snap wider on release.
+    public const double ResizeMinWidth = Canvas.MinWindowWidth;
+    public const double ResizeMinHeight = Canvas.MinWindowHeight;
 
     /// <summary>
     /// Resize the world rect of the entry at <paramref name="index"/>, clamped to

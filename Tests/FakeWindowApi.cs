@@ -128,6 +128,24 @@ internal sealed class FakeWindowApi : IWindowApi
     /// <summary>Signalled once a blocked batch is parked.</summary>
     public readonly System.Threading.ManualResetEventSlim BatchEntered = new(false);
 
+    public void EnumWindows(Func<IntPtr, bool> callback)
+    {
+        foreach (var hWnd in EnumOrder)
+        {
+            if (!callback(hWnd)) break;
+        }
+    }
+
+    public int GetScreenWorkingAreasCalls;
+
+    public IReadOnlyList<(int x, int y, int w, int h)> GetScreenWorkingAreas()
+    {
+        GetScreenWorkingAreasCalls++;
+        return ScreenAreas;
+    }
+    /// <summary>Optional hook simulating an app clamping position/size during BatchMove.</summary>
+    public Func<IntPtr, int, int, int, int, (int x, int y, int w, int h)>? ClampBatchMove;
+
     public void BatchMove(List<BatchMoveItem> items, bool isAsync, bool isTransient, System.Threading.CancellationToken ct = default)
     {
         if (BlockCancellableBatches && ct.CanBeCanceled)
@@ -144,26 +162,20 @@ internal sealed class FakeWindowApi : IWindowApi
             if (Windows.TryGetValue(item.HWnd, out var win))
             {
                 var r = item.Rect;
-                win.X = r.X; win.Y = r.Y;
-                // PosOnly becomes SWP_NOSIZE in Win32WindowApi.BatchMove.
-                if (!item.PosOnly) { win.W = r.W; win.H = r.H; }
+                if (ClampBatchMove != null)
+                {
+                    var (nx, ny, nw, nh) = ClampBatchMove(item.HWnd, r.X, r.Y, r.W, r.H);
+                    win.X = nx; win.Y = ny;
+                    // PosOnly becomes SWP_NOSIZE in Win32WindowApi.BatchMove.
+                    if (!item.PosOnly) { win.W = nw; win.H = nh; }
+                }
+                else
+                {
+                    win.X = r.X; win.Y = r.Y;
+                    // PosOnly becomes SWP_NOSIZE in Win32WindowApi.BatchMove.
+                    if (!item.PosOnly) { win.W = r.W; win.H = r.H; }
+                }
             }
         }
-    }
-
-    public void EnumWindows(Func<IntPtr, bool> callback)
-    {
-        foreach (var hWnd in EnumOrder)
-        {
-            if (!callback(hWnd)) break;
-        }
-    }
-
-    public int GetScreenWorkingAreasCalls;
-
-    public IReadOnlyList<(int x, int y, int w, int h)> GetScreenWorkingAreas()
-    {
-        GetScreenWorkingAreasCalls++;
-        return ScreenAreas;
     }
 }

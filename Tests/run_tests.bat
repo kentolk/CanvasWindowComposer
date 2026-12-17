@@ -34,7 +34,7 @@ start "" /wait "%AHK%" "%~dp0smoke_test.ahk"
 if exist "%~dp0smoke_test.log" (
     echo.
     type "%~dp0smoke_test.log"
-    findstr /c:"failed, 0 failed" "%~dp0smoke_test.log" >nul 2>&1
+    findstr /r /c:"[1-9][0-9]* passed, 0 failed" "%~dp0smoke_test.log" >nul 2>&1
     if %ERRORLEVEL%==0 (
         set SMOKE_EXIT=0
     ) else (

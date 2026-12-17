@@ -1,3 +1,5 @@
+using System;
+
 namespace CanvasDesktop;
 
 /// <summary>
@@ -6,7 +8,7 @@ namespace CanvasDesktop;
 /// Lives in its own class so the binding logic can be exercised against a
 /// fake controller without instantiating the real form-bound OverviewManager.
 /// </summary>
-internal sealed class OverviewInputs
+internal sealed class OverviewInputs : IDisposable
 {
     private readonly IOverviewController _overview;
     private readonly IInputRouter _input;
@@ -25,6 +27,17 @@ internal sealed class OverviewInputs
         input.OverviewHotkey       += OnOverviewHotkey;
         input.InputAvailable       += OnCanvasInput;
         input.EscPressed           += OnEscPressed;
+    }
+
+    public void Dispose()
+    {
+        _canvas.CameraChanged       -= OnCanvasCameraChanged;
+        _overview.BeforeModeChanged -= OnOverviewModeChanged;
+        _input.DragStarted          -= OnDragStarted;
+        _input.ButtonDown           -= OnMouseButtonDown;
+        _input.OverviewHotkey       -= OnOverviewHotkey;
+        _input.InputAvailable       -= OnCanvasInput;
+        _input.EscPressed           -= OnEscPressed;
     }
 
     private void OnCanvasCameraChanged()

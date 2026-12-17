@@ -61,6 +61,8 @@ GetWindowPos(hwnd) {
 }
 
 ; === Setup ===
+if FileExist(A_ScriptDir "\smoke_test.log")
+    try FileDelete(A_ScriptDir "\smoke_test.log")
 Log("========================================")
 Log("Smoke test started")
 Log("Exe: " ExePath)

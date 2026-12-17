@@ -242,6 +242,7 @@ public class WorkspaceManagerTests
         Assert.Equal(200, y1);
         Assert.True(config.TryGetWorkspacePosition(2, out double x2, out double y2));
         Assert.Equal(-2120, x2);
+        Assert.Equal(0, y2);
     }
 
     [Fact]

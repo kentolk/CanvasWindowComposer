@@ -28,8 +28,8 @@ internal struct CanvasState
 /// </summary>
 internal sealed class Canvas
 {
-    private const int MinWindowWidth = 200;
-    private const int MinWindowHeight = 100;
+    internal const int MinWindowWidth = 200;
+    internal const int MinWindowHeight = 100;
 
     private double _camX, _camY;
     private double _zoom = 1.0;

@@ -677,18 +677,21 @@ public class WindowManagerTests
         var (canvas, api, wm) = Create();
         canvas.SetWindow((IntPtr)1, 0, 0, 800, 600);
         api.AddWindow((IntPtr)1, 0, 0, 800, 600);
+        // Simulate an app with a maximum size that refuses 1920x1040 and settles at 900x700.
+        api.ClampBatchMove = (hWnd, x, y, w, h) =>
+            hWnd == (IntPtr)1 ? (x, y, Math.Min(w, 900), Math.Min(h, 700)) : (x, y, w, h);
+
         canvas.SetWindow((IntPtr)1, 0, 0, 1920, 1040);
         wm.ApplyLayout();
 
-        // An app with a maximum size refuses the rect we asked for. The canvas
-        // keeps the ideal cell, but Reconcile must not fight the real window.
-        api.Windows[(IntPtr)1].W = 900;
-        api.Windows[(IntPtr)1].H = 700;
-        wm.ReconcileWindow((IntPtr)1);
-        double afterFirst = canvas.Windows[(IntPtr)1].W;
+        Assert.Equal(900, api.Windows[(IntPtr)1].W);
+        Assert.Equal(700, api.Windows[(IntPtr)1].H);
 
+        // ApplyLayout must have recorded 900x700 in _lastScreen, so Reconcile
+        // sees no drift and keeps the ideal 1920x1040 cell in Canvas.
         wm.ReconcileWindow((IntPtr)1);
-        Assert.Equal(afterFirst, canvas.Windows[(IntPtr)1].W);
+        Assert.Equal(1920, canvas.Windows[(IntPtr)1].W);
+        Assert.Equal(1040, canvas.Windows[(IntPtr)1].H);
     }
 
     [Fact]
