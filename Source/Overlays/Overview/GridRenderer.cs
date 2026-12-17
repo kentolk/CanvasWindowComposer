@@ -27,10 +27,15 @@ internal sealed class GridRenderer : IDisposable
     private ID3D11Buffer? _constantBuffer;
     private ID3D11Buffer? _monitorBuffer;
     private ID3D11ShaderResourceView? _monitorSrv;
+    private ID3D11Buffer? _zoneBuffer;
+    private ID3D11ShaderResourceView? _zoneSrv;
     private int _width, _height;
 
     private const int MonitorBufferCapacity = 16;
     private const int MonitorStructBytes = 16;
+
+    private const int ZoneBufferCapacity = WorkingSpaces.SlotCount;
+    private const int ZoneStructBytes = 16;
 
     [StructLayout(LayoutKind.Sequential)]
     private struct GridConstants
@@ -44,7 +49,8 @@ internal sealed class GridRenderer : IDisposable
         public float PassOffX, PassOffY;
         public int MonitorCount;
         public int IsPrimary;
-        public int _pad0, _pad1;
+        public int ZoneCount;
+        public int _pad1;
     }
 
     private readonly System.Diagnostics.Stopwatch _clock = System.Diagnostics.Stopwatch.StartNew();
@@ -83,7 +89,7 @@ cbuffer GridCB : register(b0)
     float passOffY;
     int monitorCount;
     int isPrimary;
-    int _pad0;
+    int zoneCount;
     int _pad1;
 };
 
@@ -93,6 +99,13 @@ struct MonitorRect
     float2 size;
 };
 StructuredBuffer<MonitorRect> monitors : register(t0);
+
+struct ZoneRect
+{
+    float2 mn;
+    float2 mx;
+};
+StructuredBuffer<ZoneRect> zones : register(t1);
 
 struct VSOut
 {
@@ -335,6 +348,22 @@ float4 PSMain(VSOut input) : SV_Target
         }
     }
 
+    // Working Space zone borders: 1px screen-space rectangles. World->screen
+    // inverts the shader's own mapping: screenPos = (world - camPos) * zoom - passOff.
+    if (zoneCount > 0)
+    {
+        float3 zoneColor = float3(0.35, 1.00, 0.45);
+        for (int zi = 0; zi < zoneCount; zi++)
+        {
+            float2 s0 = (zones[zi].mn - camPos) * zoom - float2(passOffX, passOffY);
+            float2 s1 = (zones[zi].mx - camPos) * zoom - float2(passOffX, passOffY);
+            float2 c = 0.5 * (s0 + s1);
+            float2 h = 0.5 * (s1 - s0);
+            float2 q = abs(screenPos - c) - h;
+            float sd = max(q.x, q.y) + length(max(q, float2(0.0, 0.0)));
+            color += zoneColor * (1.0 - smoothstep(0.5, 1.5, abs(sd))) * 0.9;
+        }
+    }
 
     return float4(color, 1.0);
 }
@@ -366,6 +395,7 @@ float4 PSMain(VSOut input) : SV_Target
         if (!CreateShaders()) return false;
         CreateConstantBuffer();
         CreateMonitorBuffer();
+        CreateZoneBuffer();
         return true;
     }
 
@@ -415,6 +445,28 @@ float4 PSMain(VSOut input) : SV_Target
         _monitorSrv = _device.CreateShaderResourceView(_monitorBuffer, srvDesc);
     }
 
+    private void CreateZoneBuffer()
+    {
+        var desc = new BufferDescription
+        {
+            ByteWidth = (uint)(ZoneBufferCapacity * ZoneStructBytes),
+            BindFlags = BindFlags.ShaderResource,
+            Usage = ResourceUsage.Dynamic,
+            CPUAccessFlags = CpuAccessFlags.Write,
+            MiscFlags = ResourceOptionFlags.BufferStructured,
+            StructureByteStride = (uint)ZoneStructBytes
+        };
+        _zoneBuffer = _device!.CreateBuffer(desc);
+
+        var srvDesc = new ShaderResourceViewDescription
+        {
+            Format = Format.Unknown,
+            ViewDimension = ShaderResourceViewDimension.Buffer,
+            Buffer = new BufferShaderResourceView { FirstElement = 0, NumElements = (uint)ZoneBufferCapacity }
+        };
+        _zoneSrv = _device.CreateShaderResourceView(_zoneBuffer, srvDesc);
+    }
+
     public volatile bool DrawGrid = true;
 
     /// <summary>
@@ -443,6 +495,10 @@ float4 PSMain(VSOut input) : SV_Target
     private volatile int _monitorCount;
     private readonly object _monitorsLock = new();
 
+    private readonly float[] _zones = new float[ZoneBufferCapacity * 4];
+    private volatile int _zoneCount;
+    private readonly object _zonesLock = new();
+
     public void SetDpiScale(float scale) => _dpiScale = scale;
     public void ResetClock() => _clock.Restart();
 
@@ -462,6 +518,26 @@ float4 PSMain(VSOut input) : SV_Target
                 _monitors[i * 4 + 3] = monitors[i].Height;
             }
             _monitorCount = count;
+        }
+    }
+
+    /// <summary>
+    /// Working Space zone rects in canvas world coordinates, drawn as 1px
+    /// green borders. Empty list clears them.
+    /// </summary>
+    public void SetZones((double X, double Y, double W, double H)[] zones)
+    {
+        int count = Math.Min(zones.Length, ZoneBufferCapacity);
+        lock (_zonesLock)
+        {
+            for (int i = 0; i < count; i++)
+            {
+                _zones[i * 4 + 0] = (float)zones[i].X;
+                _zones[i * 4 + 1] = (float)zones[i].Y;
+                _zones[i * 4 + 2] = (float)(zones[i].X + zones[i].W);
+                _zones[i * 4 + 3] = (float)(zones[i].Y + zones[i].H);
+            }
+            _zoneCount = count;
         }
     }
 
@@ -602,7 +678,8 @@ float4 PSMain(VSOut input) : SV_Target
             PanAccumX = _panAccumX, PanAccumY = _panAccumY,
             PassOffX = _passOffX, PassOffY = _passOffY,
             MonitorCount = _monitorCount,
-            IsPrimary = _isPrimary
+            IsPrimary = _isPrimary,
+            ZoneCount = _zoneCount
         };
         Marshal.StructureToPtr(constants, cbMapped.DataPointer, false);
         _context.Unmap(_constantBuffer!);
@@ -617,6 +694,16 @@ float4 PSMain(VSOut input) : SV_Target
             _context.Unmap(_monitorBuffer!);
         }
 
+        if (_zoneCount > 0)
+        {
+            var mapped = _context.Map(_zoneBuffer!, MapMode.WriteDiscard);
+            lock (_zonesLock)
+            {
+                Marshal.Copy(_zones, 0, mapped.DataPointer, _zoneCount * 4);
+            }
+            _context.Unmap(_zoneBuffer!);
+        }
+
         _context.OMSetRenderTargets(_rtv!);
         _context.RSSetViewport(0, 0, _width, _height);
 
@@ -626,6 +713,7 @@ float4 PSMain(VSOut input) : SV_Target
             _context.PSSetShader(_pixelShader);
             _context.PSSetConstantBuffer(0, _constantBuffer);
             _context.PSSetShaderResource(0, _monitorSrv!);
+            _context.PSSetShaderResource(1, _zoneSrv!);
             _context.IASetPrimitiveTopology(PrimitiveTopology.TriangleList);
             _context.Draw(FullscreenTriangleVertexCount, 0);
         }
@@ -661,6 +749,8 @@ float4 PSMain(VSOut input) : SV_Target
         _constantBuffer?.Dispose();
         _monitorSrv?.Dispose();
         _monitorBuffer?.Dispose();
+        _zoneSrv?.Dispose();
+        _zoneBuffer?.Dispose();
         _pixelShader?.Dispose();
         _vertexShader?.Dispose();
         _swapChain?.Dispose();

@@ -3,7 +3,7 @@ using System;
 namespace CanvasDesktop;
 
 /// <summary>
-/// Working Spaces: five predefined 1920x1080 zones (see <see cref="WorkingSpaces"/>).
+/// Working Spaces: five predefined 5760x1080 zones (see <see cref="WorkingSpaces"/>).
 ///
 /// - Shift+Alt+1-5 snaps the camera so the zone fills/centers the viewport.
 /// - Ctrl+Alt+1-5 moves the focused window into the zone (move only — the
@@ -45,7 +45,7 @@ internal sealed class WorkspaceManager : IDisposable
 
     /// <summary>
     /// World rect of a zone: the persisted position when the user reassigned
-    /// the slot, otherwise the default cross-layout position.
+    /// the slot, otherwise the default X-layout position.
     /// </summary>
     public (double X, double Y, double W, double H) Zone(int slot)
     {
@@ -115,7 +115,7 @@ internal sealed class WorkspaceManager : IDisposable
 
     /// <summary>
     /// Reassign zone <paramref name="slot"/> to the current camera position
-    /// and persist it. The zone keeps its 1920x1080 size.
+    /// and persist it. The zone keeps its 5760x1080 size.
     /// </summary>
     public void Reassign(int slot)
     {

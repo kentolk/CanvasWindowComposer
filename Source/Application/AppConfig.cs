@@ -59,7 +59,7 @@ internal interface IAppConfig
     /// <summary>
     /// World position (top-left) of a Working Space slot, when the user has
     /// reassigned it at runtime (Shift+Ctrl+Alt+1-5). Returns false while the
-    /// slot still sits at its default cross-layout position.
+    /// slot still sits at its default X-layout position.
     /// </summary>
     bool TryGetWorkspacePosition(int slot, out double x, out double y);
 
@@ -357,11 +357,13 @@ internal sealed class AppConfig : IAppConfig, IDisposable
 ; moving on its own; Ctrl+Alt+middle-click still works either way.
 ;FollowFocusedWindows=true
 
-; Working Spaces: five 1920x1080 zones the camera teleports to with
-; Shift+Alt+1-5. Shift+Ctrl+Alt+1-5 reassigns a zone to the current camera
-; position and writes it here; Ctrl+Alt+1-5 moves the focused window into a
-; zone. Slots 1-5, format Workspace{slot}=x,y in canvas world coordinates.
-; Default layout is a cross: 1=center, 2=left, 3=right, 4=above, 5=below.
+; Working Spaces: five 5760x1080 zones (a three-monitor span) the camera
+; teleports to with Shift+Alt+1-5. Shift+Ctrl+Alt+1-5 reassigns a zone to
+; the current camera position and writes it here; Ctrl+Alt+1-5 moves the
+; focused window into a zone. Slots 1-5, format Workspace{slot}=x,y in
+; canvas world coordinates.
+; Default layout is an X: 1=center, 2=top-left, 3=top-right,
+; 4=bottom-left, 5=bottom-right.
 ; Unset slots use the default layout, so these lines are written only after
 ; a reassignment.
 ;Workspace1=0,0

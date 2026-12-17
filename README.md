@@ -19,7 +19,7 @@ Turns your Windows desktop into an infinite, pannable, zoomable canvas. Middle-c
 - **Auto-focus** — Camera follows focused windows
 - **Off-screen hiding** — Windows hidden when panned out of view
 - **Grid layout** — Arrange windows into screen-sized cells; jump between them with Ctrl+Alt+arrows
-- **Working Spaces** — Five 1920x1080 zones; Shift+Alt+1-5 teleports the camera to one, Ctrl+Alt+1-5 moves the focused window into one, Shift+Ctrl+Alt+1-5 reassigns a zone to the current view. Outlined on the minimap
+- **Working Spaces** — Five 5760x1080 zones (a three-monitor span) in an X layout: center plus four diagonal corners; Shift+Alt+1-5 teleports the camera to one, Ctrl+Alt+1-5 moves the focused window into one, Shift+Ctrl+Alt+1-5 reassigns a zone to the current view. Outlined on the minimap and the overview zoomed map
 - **Edge navigation** — Optional: hold a drag against a screen edge to advance to the next window
 - **System tray** — Toggle, reset, exit
 
@@ -84,7 +84,7 @@ Layout and navigation:
 | `ShowScreenFixedWindowsDuringPan` | `true` | Show pinned / fullscreen windows while panning. Also a tray toggle |
 | `EnableDragEdgeNavigation` | `false` | Hold the left mouse button against a screen edge to advance to the next window |
 | `FollowFocusedWindows` | `true` | Bring the camera to a focused window that is entirely off screen. Also a tray toggle |
-| `Workspace1`-`Workspace5` | unset | World position (`x,y`) of a Working Space zone. Written by Shift+Ctrl+Alt+1-5; unset slots use the default cross layout (1=center, 2=left, 3=right, 4=above, 5=below) |
+| `Workspace1`-`Workspace5` | unset | World position (`x,y`) of a Working Space zone. Written by Shift+Ctrl+Alt+1-5; unset slots use the default X layout (1=center, 2=top-left, 3=top-right, 4=bottom-left, 5=bottom-right) |
 
 ### Notes
 

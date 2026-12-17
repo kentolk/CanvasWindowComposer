@@ -264,7 +264,7 @@ float4 PSMain(VSOut input) : SV_Target
             float2 dMn = mapPos - vmn;
             float2 dMx = vmx - mapPos;
             float d = min(min(dMn.x, dMx.x), min(dMn.y, dMx.y));
-            if (d < 1.5) color = float3(1.0, 0.78, 0.20);
+            if (d < 1.5) color = float3(0.35, 1.00, 0.45);
         }
 
         // Inner border.

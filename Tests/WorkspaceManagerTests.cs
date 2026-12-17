@@ -35,7 +35,7 @@ public class WorkspaceManagerTests
     // ============ Default layout ============
 
     [Fact]
-    public void DefaultLayout_IsACrossOfFive1920x1080Zones()
+    public void DefaultLayout_IsAnXOfFive5760x1080Zones()
     {
         var rects = new List<(double X, double Y, double W, double H)>();
         for (int slot = 1; slot <= WorkingSpaces.SlotCount; slot++)
@@ -45,7 +45,18 @@ public class WorkspaceManagerTests
         }
 
         Assert.Equal(5, rects.Count);
-        Assert.All(rects, r => { Assert.Equal(1920, r.W); Assert.Equal(1080, r.H); });
+        Assert.All(rects, r => { Assert.Equal(5760, r.W); Assert.Equal(1080, r.H); });
+
+        // X arrangement: 1 in the center, 2-5 at the diagonal corners.
+        Assert.Equal((0.0, 0.0), WorkingSpaces.DefaultPosition(1));
+        Assert.Equal((-(WorkingSpaces.ZoneW + WorkingSpaces.Gap), -(WorkingSpaces.ZoneH + WorkingSpaces.Gap)),
+            WorkingSpaces.DefaultPosition(2));
+        Assert.Equal((WorkingSpaces.ZoneW + WorkingSpaces.Gap, -(WorkingSpaces.ZoneH + WorkingSpaces.Gap)),
+            WorkingSpaces.DefaultPosition(3));
+        Assert.Equal((-(WorkingSpaces.ZoneW + WorkingSpaces.Gap), WorkingSpaces.ZoneH + WorkingSpaces.Gap),
+            WorkingSpaces.DefaultPosition(4));
+        Assert.Equal((WorkingSpaces.ZoneW + WorkingSpaces.Gap, WorkingSpaces.ZoneH + WorkingSpaces.Gap),
+            WorkingSpaces.DefaultPosition(5));
 
         // No two zones overlap.
         for (int i = 0; i < rects.Count; i++)
@@ -68,21 +79,25 @@ public class WorkspaceManagerTests
 
         h.Input.RaiseWorkspaceTeleport(1);
 
-        Assert.Equal(1.0, h.Canvas.Zoom);
-        Assert.Equal(0, h.Canvas.CamX);
-        Assert.Equal(0, h.Canvas.CamY);
+        // A 5760-wide zone on a 1920-wide viewport: zoom fits the width (1/3),
+        // and the viewport is centred on the zone.
+        Assert.Equal(1.0 / 3.0, h.Canvas.Zoom);
+        var (vx, vy, vw, vh) = h.Canvas.GetViewport(1920, 1080);
+        Assert.Equal(WorkingSpaces.ZoneW / 2, vx + vw / 2);
+        Assert.Equal(WorkingSpaces.ZoneH / 2, vy + vh / 2);
     }
 
     [Fact]
-    public void Teleport_LeftZone_LandsOnItsCoordinates()
+    public void Teleport_TopLeftZone_CentersTheViewportOnIt()
     {
         using var h = new Harness();
 
         h.Input.RaiseWorkspaceTeleport(2);
 
-        var (x, y) = WorkingSpaces.DefaultPosition(2);
-        Assert.Equal(x, h.Canvas.CamX);
-        Assert.Equal(y, h.Canvas.CamY);
+        var (zx, zy) = WorkingSpaces.DefaultPosition(2);
+        var (vx, vy, vw, vh) = h.Canvas.GetViewport(1920, 1080);
+        Assert.Equal(zx + WorkingSpaces.ZoneW / 2, vx + vw / 2);
+        Assert.Equal(zy + WorkingSpaces.ZoneH / 2, vy + vh / 2);
     }
 
     [Fact]
@@ -93,13 +108,13 @@ public class WorkspaceManagerTests
 
         h.Input.RaiseWorkspaceTeleport(1);
 
-        Assert.Equal(0.5, h.Canvas.Zoom);
-        // The viewport now covers exactly one zone in world space.
+        Assert.Equal(1.0 / 6.0, h.Canvas.Zoom);
+        // The viewport now covers the zone width exactly in world space.
         var (vx, vy, vw, vh) = h.Canvas.GetViewport(960, 540);
         Assert.Equal(0, vx);
-        Assert.Equal(0, vy);
-        Assert.Equal(1920, vw);
-        Assert.Equal(1080, vh);
+        Assert.Equal(-WorkingSpaces.ZoneH, vy);
+        Assert.Equal(5760, vw);
+        Assert.Equal(3240, vh);
     }
 
     [Fact]
@@ -133,8 +148,9 @@ public class WorkspaceManagerTests
         h.Canvas.SetCamera(0, 0);
         h.Input.RaiseWorkspaceTeleport(3);
 
-        Assert.Equal(1234, h.Canvas.CamX);
-        Assert.Equal(5678, h.Canvas.CamY);
+        var (vx, vy, vw, vh) = h.Canvas.GetViewport(1920, 1080);
+        Assert.Equal(1234 + WorkingSpaces.ZoneW / 2, vx + vw / 2);
+        Assert.Equal(5678 + WorkingSpaces.ZoneH / 2, vy + vh / 2);
     }
 
     [Fact]

@@ -189,10 +189,12 @@ internal sealed class OverviewManager : IDisposable, IOverviewController
             monitors[i] = new System.Drawing.Rectangle(b.X, b.Y, b.Width, b.Height);
         }
 
+        var zones = WorkingSpaces.CurrentZones(_appConfig);
         foreach (var p in _passes)
         {
             p.Warmup();
             p.Grid?.SetScreenLayout(p.OriginX, p.OriginY, p.Screen.Primary, monitors);
+            p.Grid?.SetZones(zones);
         }
     }
 
