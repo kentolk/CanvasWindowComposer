@@ -21,6 +21,12 @@ internal sealed class WindowManager : IDisposable
     private readonly IClock _clock;
     private readonly IVirtualDesktops? _vds;
     private readonly ProjectionWorker? _projection;
+    private readonly WindowRulesStore? _rules;
+    private readonly TrackedWindowMetadata? _metadata;
+
+    // Windows whose opacity was rule-driven; alpha=255 restores their
+    // original GWL_EXSTYLE on Reset/Dispose.
+    private readonly HashSet<IntPtr> _opacityApplied = new();
 
     // Track last projected screen positions to detect manual moves
     private readonly Dictionary<IntPtr, (int x, int y, int w, int h)> _lastScreen = new();
@@ -87,7 +93,9 @@ internal sealed class WindowManager : IDisposable
         IInputRouter input,
         IClock? clock = null,
         IVirtualDesktops? vds = null,
-        bool useAsyncProjection = false)
+        bool useAsyncProjection = false,
+        WindowRulesStore? rules = null,
+        TrackedWindowMetadata? metadata = null)
     {
         _canvas = canvas;
         _win32 = win32;
@@ -95,6 +103,8 @@ internal sealed class WindowManager : IDisposable
         _clock = clock ?? SystemClock.Instance;
         _vds = vds;
         _projection = useAsyncProjection ? new ProjectionWorker(win32) : null;
+        _rules = rules;
+        _metadata = metadata;
 
         canvas.Committed       += OnCommitted;
         canvas.CameraChanged   += OnCameraChanged;
@@ -120,7 +130,16 @@ internal sealed class WindowManager : IDisposable
 
     public void Dispose()
     {
+        RestoreRuleOpacity();
         _projection?.Dispose();
+    }
+
+    /// <summary>Rule-driven opacity is transient: hand windows back fully opaque.</summary>
+    private void RestoreRuleOpacity()
+    {
+        foreach (var hWnd in _opacityApplied)
+            _win32.SetWindowOpacity(hWnd, 255);
+        _opacityApplied.Clear();
     }
 
     private void OnCommitted()
@@ -504,6 +523,8 @@ internal sealed class WindowManager : IDisposable
         _lastScreen.Remove(hWnd);
         _clippedWindows.Remove(hWnd);
         _offScreen.Remove(hWnd);
+        _metadata?.Remove(hWnd);
+        _opacityApplied.Remove(hWnd);
 
     }
 
@@ -675,6 +696,7 @@ internal sealed class WindowManager : IDisposable
         _win32.BatchMove(batch, isAsync: false, isTransient: false);
         _canvas.ClearWindows();
         _lastScreen.Clear();
+        RestoreRuleOpacity();
     }
 
     // ==================== PRIVATE ====================
@@ -694,7 +716,124 @@ internal sealed class WindowManager : IDisposable
         });
 
         foreach (var hWnd in toAdd)
+        {
             RegisterWindow(hWnd);
+            ApplyWindowRules(hWnd);
+        }
+    }
+
+    // ==================== WINDOW RULES ====================
+
+    /// <summary>
+    /// Applies the effective rule for a freshly discovered window: Output,
+    /// Position/Size, Pinned, WidgetMode, Placement='auto', Opacity. No-op when
+    /// no rule matches.
+    /// </summary>
+    private void ApplyWindowRules(IntPtr hWnd)
+    {
+        if (_rules is null) return;
+        if (_rules.Rules.Count == 0) return;
+
+        uint pid = _win32.GetWindowProcessId(hWnd);
+        var (procName, exe) = _win32.GetProcessInfo(pid);
+        string title = _win32.GetWindowTitle(hWnd);
+        var effective = WindowRuleMatcher.ResolveEffective(_rules.Rules, procName, exe, title);
+        if (effective is null) return;
+
+        ApplyGeometryRules(hWnd, effective);
+
+        if (effective.Pinned.HasValue)
+            SetWindowPinnedToScreen(hWnd, effective.Pinned.Value);
+
+        if (effective.Widget is not null && _metadata is not null)
+        {
+            WidgetMode mode = WidgetModeParser.Parse(effective.Widget);
+            _metadata.Set(hWnd, mode, excludeFromNavigation: mode == WidgetMode.Fixed);
+        }
+
+        if (effective.Opacity.HasValue)
+        {
+            int alpha = Math.Clamp((int)Math.Round(effective.Opacity.Value * 255.0), 1, 255);
+            _win32.SetWindowOpacity(hWnd, (byte)alpha);
+            _opacityApplied.Add(hWnd);
+        }
+    }
+
+    private void ApplyGeometryRules(IntPtr hWnd, WindowRule effective)
+    {
+        bool auto = string.Equals(effective.Placement, "auto", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(_config.WindowPlacement, "auto", StringComparison.OrdinalIgnoreCase);
+        if (effective.Output is null && effective.Position is null &&
+            effective.Size is null && !auto)
+            return;
+
+        var (sx, sy, sw, sh) = _win32.GetWindowRect(hWnd);
+        var screens = _win32.GetScreenWorkingAreas();
+
+        int monitorIdx = WindowPlacementSolver.SelectMonitorIndex(effective.Output, screens.Count);
+        if (monitorIdx < 0)
+            monitorIdx = WindowPlacementSolver.FindMonitorContaining(screens, sx + sw / 2, sy + sh / 2);
+        if (monitorIdx < 0 && screens.Count > 0)
+            monitorIdx = 0;
+
+        const uint moveFlags = (uint)(SET_WINDOW_POS_FLAGS.SWP_NOZORDER | SET_WINDOW_POS_FLAGS.SWP_NOACTIVATE);
+
+        if (effective.Size is not null)
+        {
+            var (w, h) = WindowPlacementSolver.ResolveSize(effective.Size, sw, sh);
+            if (w != sw || h != sh)
+            {
+                _win32.SetWindowPosition(hWnd, sx, sy, w, h, moveFlags);
+                (sx, sy, sw, sh) = _win32.GetWindowRect(hWnd);
+            }
+        }
+
+        if (monitorIdx >= 0 && monitorIdx < screens.Count)
+        {
+            var monitor = screens[monitorIdx];
+
+            if (effective.Position is not null)
+            {
+                var (px, py) = WindowPlacementSolver.ResolvePosition(
+                    effective.Position, monitor, (sw, sh), sx, sy);
+                if (px != sx || py != sy)
+                    _win32.SetWindowPosition(hWnd, px, py, sw, sh, moveFlags);
+                sx = px; sy = py;
+            }
+
+            if (auto)
+            {
+                var occupied = CollectOccupiedRects(hWnd);
+                var placed = WindowPlacementSolver.PlaceAuto(
+                    new WindowRect(sx, sy, sw, sh), monitor, occupied);
+                if (placed.X != sx || placed.Y != sy || placed.W != sw || placed.H != sh)
+                    _win32.SetWindowPosition(hWnd, placed.X, placed.Y, placed.W, placed.H, moveFlags);
+                sx = placed.X; sy = placed.Y; sw = placed.W; sh = placed.H;
+            }
+
+            _lastScreen[hWnd] = (sx, sy, sw, sh);
+            _canvas.SetWindowFromScreen(hWnd, sx, sy, sw, sh);
+        }
+    }
+
+    /// <summary>
+    /// Screen rects of other tracked, visible, non-minimized windows — the
+    /// obstacles auto placement must avoid.
+    /// </summary>
+    private List<WindowRect> CollectOccupiedRects(IntPtr exclude)
+    {
+        var rects = new List<WindowRect>();
+        foreach (var (hWnd, world) in _canvas.Windows)
+        {
+            if (hWnd == exclude) continue;
+            if (world.State != WindowState.Normal) continue;
+            if (!_win32.IsWindowVisible(hWnd)) continue;
+
+            var (x, y, w, h) = _win32.GetWindowRect(hWnd);
+            if (w <= 0 || h <= 0) continue;
+            rects.Add(new WindowRect(x, y, w, h));
+        }
+        return rects;
     }
 
     private bool IsWindowActive(IntPtr hWnd)

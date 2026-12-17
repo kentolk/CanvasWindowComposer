@@ -117,6 +117,21 @@ internal sealed class FakeWindowApi : IWindowApi
 
     public void UnclipWindow(IntPtr hWnd) => ClippedWindows.Remove(hWnd);
 
+    /// <summary>Current per-window opacity; alpha=255 removes the entry (restore semantics).</summary>
+    public readonly Dictionary<IntPtr, byte> Opacities = new();
+
+    /// <summary>hWnds passed to <see cref="SetWindowOpacity"/>, in call order.</summary>
+    public readonly List<(IntPtr hWnd, byte alpha)> OpacityCalls = new();
+
+    public void SetWindowOpacity(IntPtr hWnd, byte alpha)
+    {
+        OpacityCalls.Add((hWnd, alpha));
+        if (alpha >= 255)
+            Opacities.Remove(hWnd);
+        else
+            Opacities[hWnd] = alpha;
+    }
+
     /// <summary>
     /// Park inside <see cref="BatchMove"/> until the batch's token is cancelled.
     /// Only cancellable calls block — i.e. the ones coming off

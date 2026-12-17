@@ -45,8 +45,12 @@ internal sealed class TrayApp : ApplicationContext
         _vds = new VirtualDesktopService();
         _canvas = new Canvas();
         _input = new Win32InputRouter(_config);
-        _wm = new WindowManager(_canvas, winApi, _config, _input, _clock, _vds, useAsyncProjection: true);
-        _overview = new OverviewManager(_canvas, _wm, winApi, _input, _config, _screens);
+        var rulesStore = new WindowRulesStore();
+        rulesStore.Load();
+        var windowMetadata = new TrackedWindowMetadata();
+        _wm = new WindowManager(_canvas, winApi, _config, _input, _clock, _vds, useAsyncProjection: true,
+            rules: rulesStore, metadata: windowMetadata);
+        _overview = new OverviewManager(_canvas, _wm, winApi, _input, _config, _screens, windowMetadata);
         _overview.Warmup();
         _foreground = new ForegroundCoordinator(_canvas, _overview, _input, _clock, _screens, _config);
         _desktops = new DesktopStateCache(_canvas, _wm, _overview, _vds);

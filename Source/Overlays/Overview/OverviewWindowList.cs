@@ -19,16 +19,18 @@ internal sealed class OverviewWindowList
 
     private readonly Canvas _canvas;
     private readonly IWindowApi _win32;
+    private readonly TrackedWindowMetadata? _metadata;
     private readonly List<Entry> _windows = new();
 
     public IReadOnlyList<Entry> Windows { get { return _windows; } }
     public int Count { get { return _windows.Count; } }
     public int SelectedIndex { get; private set; } = -1;
 
-    public OverviewWindowList(Canvas canvas, IWindowApi win32)
+    public OverviewWindowList(Canvas canvas, IWindowApi win32, TrackedWindowMetadata? metadata = null)
     {
         _canvas = canvas;
         _win32 = win32;
+        _metadata = metadata;
     }
 
     /// <summary>Rebuild the list from canvas + Z-order. Resets selection.</summary>
@@ -98,19 +100,46 @@ internal sealed class OverviewWindowList
     public void SelectNext()
     {
         if (_windows.Count == 0) return;
-        SelectedIndex = (SelectedIndex + 1) % _windows.Count;
+        int idx = SelectedIndex;
+        for (int i = 0; i < _windows.Count; i++)
+        {
+            idx = (idx + 1) % _windows.Count;
+            if (!IsNavigationExcluded(idx))
+            {
+                SelectedIndex = idx;
+                return;
+            }
+        }
     }
 
     public void SelectPrev()
     {
         if (_windows.Count == 0) return;
         // From "no selection", first prev should land on the last entry, not Count-2.
-        if (SelectedIndex < 0)
+        int idx = SelectedIndex < 0 ? 0 : SelectedIndex;
+        for (int i = 0; i < _windows.Count; i++)
         {
-            SelectedIndex = _windows.Count - 1;
-            return;
+            idx = (idx - 1 + _windows.Count) % _windows.Count;
+            if (!IsNavigationExcluded(idx))
+            {
+                SelectedIndex = idx;
+                return;
+            }
         }
-        SelectedIndex = (SelectedIndex - 1 + _windows.Count) % _windows.Count;
+    }
+
+    /// <summary>
+    /// True when the entry at <paramref name="index"/> is a Fixed widget or
+    /// carries the ExcludeFromNavigation metadata: skipped by arrow-key
+    /// navigation and immune to drag-resize.
+    /// </summary>
+    private bool IsNavigationExcluded(int index)
+    {
+        if (_metadata is null) return false;
+        if (index < 0 || index >= _windows.Count) return false;
+        var hWnd = _windows[index].HWnd;
+        return _metadata.GetWidgetMode(hWnd) == WidgetMode.Fixed ||
+               _metadata.IsExcludedFromNavigation(hWnd);
     }
 
     /// <summary>Topmost-first hit test in world space; returns -1 if no window contains the point.</summary>
@@ -158,6 +187,7 @@ internal sealed class OverviewWindowList
     public void ResizeAt(int index, double newW, double newH)
     {
         if (index < 0 || index >= _windows.Count) return;
+        if (IsNavigationExcluded(index)) return;
         var entry = _windows[index];
         var w = entry.World;
         w.W = Math.Max(ResizeMinWidth, newW);

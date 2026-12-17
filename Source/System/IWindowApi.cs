@@ -79,6 +79,14 @@ internal interface IWindowApi
     void ClipWindow(IntPtr hWnd);
 
     void UnclipWindow(IntPtr hWnd);
+
+    /// <summary>
+    /// Sets whole-window opacity. alpha=255 restores the window's original
+    /// extended style (fully opaque); alpha&lt;255 makes the window layered and
+    /// applies LWA_ALPHA. Implementations must remember the original GWL_EXSTYLE
+    /// so the 255 call can put it back.
+    /// </summary>
+    void SetWindowOpacity(IntPtr hWnd, byte alpha);
     /// <summary>
     /// Apply a batch of window position changes. If <paramref name="ct"/> is
     /// cancelled during the batch, aborts cleanly without finalizing the batch —

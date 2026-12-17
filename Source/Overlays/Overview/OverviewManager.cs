@@ -114,7 +114,7 @@ internal sealed class OverviewManager : IDisposable, IOverviewController
     private int _resizeStartVx, _resizeStartVy;
     private double _resizeStartW, _resizeStartH;
 
-    public OverviewManager(Canvas mainCanvas, WindowManager wm, IWindowApi win32, IInputRouter input, IAppConfig appConfig, IScreens? screens = null)
+    public OverviewManager(Canvas mainCanvas, WindowManager wm, IWindowApi win32, IInputRouter input, IAppConfig appConfig, IScreens? screens = null, TrackedWindowMetadata? metadata = null)
     {
         _mainCanvas = mainCanvas;
         _wm = wm;
@@ -123,7 +123,7 @@ internal sealed class OverviewManager : IDisposable, IOverviewController
         _input = input;
         _screens = screens ?? WinFormsScreens.Instance;
         _camera = new OverviewCamera(_screens);
-        _windows = new OverviewWindowList(mainCanvas, win32);
+        _windows = new OverviewWindowList(mainCanvas, win32, metadata);
         _thumbnails = new OverviewThumbnails(_passes, _windows, _camera, _state, _win32, _screens);
 
         _panningWatchdog = new Timer { Interval = PanningWatchdogMs };

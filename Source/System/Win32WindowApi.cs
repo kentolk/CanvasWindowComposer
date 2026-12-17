@@ -260,6 +260,36 @@ internal sealed class Win32WindowApi : IWindowApi
         _ = PInvoke.SetWindowRgn((HWND)hWnd, (HRGN)IntPtr.Zero, true);
     }
 
+    // Original GWL_EXSTYLE per window, saved the first time opacity is applied
+    // so an alpha=255 call can restore the window's own extended style.
+    private readonly Dictionary<IntPtr, int> _originalExStyle = new();
+
+    public void SetWindowOpacity(IntPtr hWnd, byte alpha)
+    {
+        HWND h = (HWND)hWnd;
+
+        if (alpha >= 255)
+        {
+            if (_originalExStyle.TryGetValue(hWnd, out int original))
+            {
+                _ = PInvoke.SetWindowLong(h, WINDOW_LONG_PTR_INDEX.GWL_EXSTYLE, original);
+                _originalExStyle.Remove(hWnd);
+            }
+            return;
+        }
+
+        int exStyle = PInvoke.GetWindowLong(h, WINDOW_LONG_PTR_INDEX.GWL_EXSTYLE);
+        if (!_originalExStyle.ContainsKey(hWnd))
+            _originalExStyle[hWnd] = exStyle;
+
+        if ((exStyle & (int)WINDOW_EX_STYLE.WS_EX_LAYERED) == 0)
+            _ = PInvoke.SetWindowLong(h, WINDOW_LONG_PTR_INDEX.GWL_EXSTYLE,
+                exStyle | (int)WINDOW_EX_STYLE.WS_EX_LAYERED);
+
+        _ = PInvoke.SetLayeredWindowAttributes(h, new COLORREF(0), alpha,
+            LAYERED_WINDOW_ATTRIBUTES_FLAGS.LWA_ALPHA);
+    }
+
     public void BatchMove(List<BatchMoveItem> items, bool isAsync, bool isTransient, System.Threading.CancellationToken ct = default)
     {
         if (items.Count == 0)
