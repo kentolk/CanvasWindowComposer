@@ -80,7 +80,9 @@ internal sealed class WorkspaceManager : IDisposable
         var view = _screens.PrimaryWorkingArea;
 
         double zoom = _canvas.Zoom;
-        double camX = zone.X + zone.W / 2 - view.Width / (2 * zoom);
+        // -1920: user's main monitor is the leftmost of three; landing the view
+        // one monitor-width left of zone center puts it in the view's left corner.
+        double camX = zone.X + zone.W / 2 - view.Width / (2 * zoom) - 1920;
         double camY = zone.Y + zone.H / 2 - view.Height / (2 * zoom);
 
         // ApplyLayout pushes position AND size, so the snap is immediate even

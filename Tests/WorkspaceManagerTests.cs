@@ -73,7 +73,7 @@ public class WorkspaceManagerTests
     // ============ Teleport ============
 
     [Fact]
-    public void Teleport_KeepsTheCurrentZoom_AndCentersTheZone()
+    public void Teleport_KeepsTheCurrentZoom_AndShiftsTheViewLeft()
     {
         using var h = new Harness();
 
@@ -83,12 +83,12 @@ public class WorkspaceManagerTests
         // to zoom-fit the zone, shrinking every window on screen).
         Assert.Equal(1.0, h.Canvas.Zoom);
         var (vx, vy, vw, vh) = h.Canvas.GetViewport(1920, 1080);
-        Assert.Equal(WorkingSpaces.ZoneW / 2, vx + vw / 2);
+        Assert.Equal(WorkingSpaces.ZoneW / 2 - 1920, vx + vw / 2);
         Assert.Equal(WorkingSpaces.ZoneH / 2, vy + vh / 2);
     }
 
     [Fact]
-    public void Teleport_TopLeftZone_CentersTheViewportOnIt()
+    public void Teleport_TopLeftZone_ShiftsTheViewLeftByOneMonitor()
     {
         using var h = new Harness();
 
@@ -96,7 +96,7 @@ public class WorkspaceManagerTests
 
         var (zx, zy) = WorkingSpaces.DefaultPosition(2);
         var (vx, vy, vw, vh) = h.Canvas.GetViewport(1920, 1080);
-        Assert.Equal(zx + WorkingSpaces.ZoneW / 2, vx + vw / 2);
+        Assert.Equal(zx + WorkingSpaces.ZoneW / 2 - 1920, vx + vw / 2);
         Assert.Equal(zy + WorkingSpaces.ZoneH / 2, vy + vh / 2);
     }
 
@@ -114,7 +114,7 @@ public class WorkspaceManagerTests
         var (vx, vy, vw, vh) = h.Canvas.GetViewport(960, 540);
         Assert.Equal(960 / 0.5, vw);
         Assert.Equal(540 / 0.5, vh);
-        Assert.Equal(WorkingSpaces.ZoneW / 2, vx + vw / 2);
+        Assert.Equal(WorkingSpaces.ZoneW / 2 - 1920, vx + vw / 2);
         Assert.Equal(WorkingSpaces.ZoneH / 2, vy + vh / 2);
     }
 
@@ -150,7 +150,7 @@ public class WorkspaceManagerTests
         h.Input.RaiseWorkspaceTeleport(3);
 
         var (vx, vy, vw, vh) = h.Canvas.GetViewport(1920, 1080);
-        Assert.Equal(1234 + WorkingSpaces.ZoneW / 2, vx + vw / 2);
+        Assert.Equal(1234 + WorkingSpaces.ZoneW / 2 - 1920, vx + vw / 2);
         Assert.Equal(5678 + WorkingSpaces.ZoneH / 2, vy + vh / 2);
     }
 
