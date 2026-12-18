@@ -38,6 +38,8 @@ internal sealed class Canvas
     private int _mruCycleIndex;
     private bool _mruCycling;
     private TrackedWindowMetadata? _mruMetadata;
+    private IReadOnlyList<SnapGuide> _activeSnapGuides = Array.Empty<SnapGuide>();
+    private IReadOnlyList<WorldRect> _activeClusterRects = Array.Empty<WorldRect>();
 
     private readonly Dictionary<IntPtr, WorldRect> _windows = new();
 
@@ -112,6 +114,17 @@ internal sealed class Canvas
     /// system.
     /// </summary>
     public event Action<IntPtr>? WindowRemoved;
+    public event Action? SnapVisualsChanged;
+
+    public IReadOnlyList<SnapGuide> ActiveSnapGuides => _activeSnapGuides;
+    public IReadOnlyList<WorldRect> ActiveClusterRects => _activeClusterRects;
+
+    public void SetSnapVisuals(IReadOnlyList<SnapGuide> guides, IReadOnlyList<WorldRect> clusterRects)
+    {
+        _activeSnapGuides = new List<SnapGuide>(guides);
+        _activeClusterRects = new List<WorldRect>(clusterRects);
+        SnapVisualsChanged?.Invoke();
+    }
 
 
     /// <summary>Propagate current canvas state to the system (reproject real windows).</summary>

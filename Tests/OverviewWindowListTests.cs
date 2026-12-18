@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using Xunit;
 using CanvasDesktop;
 
@@ -134,6 +135,56 @@ public class OverviewWindowListTests
 
         list.Refresh();
         Assert.Equal(-1, list.SelectedIndex);
+    }
+
+    [Fact]
+    public void ClusterFilter_TogglesBetweenConnectedWindowsAndFullList()
+    {
+        var (canvas, api, list) = Make();
+        for (int i = 1; i <= 3; i++)
+        {
+            double x = i == 1 ? 0 : i == 2 ? 105 : 500;
+            canvas.SetWindow((IntPtr)i, x, 0, 100, 100);
+            api.AddWindow((IntPtr)i, (int)x, 0, 100, 100);
+        }
+        list.Refresh();
+
+        list.ToggleClusterOnly((IntPtr)1);
+        list.Refresh();
+        Assert.True(list.IsClusterOnly);
+        Assert.Equal(2, list.Count);
+        Assert.DoesNotContain(list.Windows, entry => entry.HWnd == (IntPtr)3);
+
+        list.ToggleClusterOnly((IntPtr)1);
+        list.Refresh();
+        Assert.False(list.IsClusterOnly);
+        Assert.Equal(3, list.Count);
+    }
+
+    [Fact]
+    public void ClusterTranslationAndResizeUpdateOnlySelectedMembers()
+    {
+        var (canvas, api, list) = Make();
+        canvas.SetWindow((IntPtr)1, 0, 0, 100, 100);
+        canvas.SetWindow((IntPtr)2, 105, 0, 100, 100);
+        canvas.SetWindow((IntPtr)3, 500, 0, 100, 100);
+        for (int i = 1; i <= 3; i++)
+            api.AddWindow((IntPtr)i, i * 100, 0, 100, 100);
+        list.Refresh();
+
+        list.TranslateCluster(new[] { (IntPtr)1, (IntPtr)2 }, 20, -10);
+        Assert.Equal(20, list.Windows[list.IndexOfHwnd((IntPtr)1)].World.X);
+        Assert.Equal(125, list.Windows[list.IndexOfHwnd((IntPtr)2)].World.X);
+        Assert.Equal(500, list.Windows[list.IndexOfHwnd((IntPtr)3)].World.X);
+
+        list.ApplyClusterRects(new Dictionary<IntPtr, WindowRect>
+        {
+            [(IntPtr)1] = new WindowRect(20, -10, 200, 100),
+            [(IntPtr)2] = new WindowRect(225, -10, 100, 100)
+        });
+        Assert.Equal(200, list.Windows[list.IndexOfHwnd((IntPtr)1)].World.W);
+        Assert.Equal(100, list.Windows[list.IndexOfHwnd((IntPtr)2)].World.W);
+        Assert.Equal(100, list.Windows[list.IndexOfHwnd((IntPtr)3)].World.W);
     }
 
     [Fact]

@@ -69,6 +69,7 @@ internal sealed class Win32InputRouter : IInputRouter, IDisposable
     public event Action<int>? BookmarkSave;
     public event Action? HomeToggle;
     public event Action? MruSwitcherHotkey;
+    public event Action<NavDirection>? SnapStopRequested;
 
     public event Action? EscPressed;
 
@@ -126,6 +127,7 @@ internal sealed class Win32InputRouter : IInputRouter, IDisposable
             onHome: () => HomeToggle?.Invoke());
         _msgWindow.RegisterMruSwitcherHandler(
             _config.EnableMruSwitcher ? () => MruSwitcherHotkey?.Invoke() : null);
+        _msgWindow.RegisterSnapStopHandler(direction => SnapStopRequested?.Invoke(direction));
         _msgWindow.RegisterCloseWindowHandler(() => CloseWindowHotkey?.Invoke());
         _msgWindow.RegisterPseudoFullscreenHandler(() => PseudoFullscreenHotkey?.Invoke());
         _msgWindow.RegisterNudgeHandlers(direction => NudgeRequested?.Invoke(direction));

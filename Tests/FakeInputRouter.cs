@@ -27,6 +27,7 @@ internal sealed class FakeInputRouter : IInputRouter
     public event Action<int>? BookmarkSave;
     public event Action? HomeToggle;
     public event Action? MruSwitcherHotkey;
+    public event Action<NavDirection>? SnapStopRequested;
 
     public event Action? EscPressed;
 
@@ -225,6 +226,7 @@ internal sealed class FakeInputRouter : IInputRouter
     public void RaiseBookmarkSave(int slot) => BookmarkSave?.Invoke(slot);
     public void RaiseHomeToggle() => HomeToggle?.Invoke();
     public void RaiseMruSwitcherHotkey() => MruSwitcherHotkey?.Invoke();
+    public void RaiseSnapStopRequested(NavDirection direction) => SnapStopRequested?.Invoke(direction);
 
     public void RaiseOverviewHotkey()
 

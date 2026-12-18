@@ -18,6 +18,31 @@ internal readonly record struct ClusterSnapResult(WindowRect Rect, IReadOnlyList
 /// <summary>Pure geometry for grouping and snapping nearby canvas windows.</summary>
 internal static class SnapCluster
 {
+    public static IReadOnlyList<ClusterWindow> FromCanvas(
+        Canvas canvas,
+        TrackedWindowMetadata? metadata = null,
+        bool screenCoordinates = false)
+    {
+        var windows = new List<ClusterWindow>(canvas.Windows.Count);
+        foreach (var (hWnd, world) in canvas.Windows)
+        {
+            WindowRect rect = screenCoordinates
+                ? canvas.WorldToScreen(world)
+                : new WindowRect(
+                    (int)Math.Round(world.X),
+                    (int)Math.Round(world.Y),
+                    (int)Math.Round(world.W),
+                    (int)Math.Round(world.H));
+            windows.Add(new ClusterWindow(
+                hWnd,
+                rect,
+                world.State,
+                world.PinnedToScreen,
+                metadata?.GetWidgetMode(hWnd) ?? WidgetMode.None));
+        }
+        return windows;
+    }
+
     public static IReadOnlyList<IntPtr> FindCluster(
         IReadOnlyList<ClusterWindow> windows,
         IntPtr rootHwnd,

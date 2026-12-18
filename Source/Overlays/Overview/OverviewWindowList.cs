@@ -21,10 +21,14 @@ internal sealed class OverviewWindowList
     private readonly IWindowApi _win32;
     private readonly TrackedWindowMetadata? _metadata;
     private readonly List<Entry> _windows = new();
+    private bool _clusterOnly;
+    private IntPtr _clusterRootHwnd;
 
     public IReadOnlyList<Entry> Windows { get { return _windows; } }
     public int Count { get { return _windows.Count; } }
     public int SelectedIndex { get; private set; } = -1;
+    public bool IsClusterOnly => _clusterOnly;
+    public IntPtr ClusterRootHwnd => _clusterRootHwnd;
 
     public OverviewWindowList(Canvas canvas, IWindowApi win32, TrackedWindowMetadata? metadata = null)
     {
@@ -50,6 +54,7 @@ internal sealed class OverviewWindowList
             }
             return true;
         });
+        ApplyClusterFilter();
     }
 
     private void AddCanvasWindow(IntPtr hWnd, WorldRect world, bool includeScreenFixedWindows)
@@ -95,6 +100,47 @@ internal sealed class OverviewWindowList
     {
         _windows.Clear();
         SelectedIndex = -1;
+        _clusterOnly = false;
+        _clusterRootHwnd = IntPtr.Zero;
+    }
+
+    public void ToggleClusterOnly(IntPtr rootHwnd)
+    {
+        if (_clusterOnly)
+        {
+            _clusterOnly = false;
+            _clusterRootHwnd = IntPtr.Zero;
+        }
+        else if (rootHwnd != IntPtr.Zero)
+        {
+            _clusterOnly = true;
+            _clusterRootHwnd = rootHwnd;
+        }
+    }
+
+    private void ApplyClusterFilter()
+    {
+        if (!_clusterOnly)
+            return;
+
+        var clusterWindows = new List<ClusterWindow>(_windows.Count);
+        foreach (var entry in _windows)
+        {
+            var world = entry.World;
+            clusterWindows.Add(new ClusterWindow(
+                entry.HWnd,
+                new WindowRect(
+                    (int)Math.Round(world.X),
+                    (int)Math.Round(world.Y),
+                    (int)Math.Round(world.W),
+                    (int)Math.Round(world.H)),
+                world.State,
+                world.PinnedToScreen,
+                _metadata?.GetWidgetMode(entry.HWnd) ?? WidgetMode.None));
+        }
+
+        var cluster = new HashSet<IntPtr>(SnapCluster.FindCluster(clusterWindows, _clusterRootHwnd));
+        _windows.RemoveAll(entry => !cluster.Contains(entry.HWnd));
     }
 
     public void SelectNext()
@@ -173,6 +219,32 @@ internal sealed class OverviewWindowList
         w.X += worldDx;
         w.Y += worldDy;
         _windows[index] = entry with { World = w };
+    }
+
+    public void TranslateCluster(IReadOnlyCollection<IntPtr> hWnds, double worldDx, double worldDy)
+    {
+        foreach (IntPtr hWnd in hWnds)
+        {
+            int index = IndexOfHwnd(hWnd);
+            if (index >= 0)
+                TranslateAt(index, worldDx, worldDy);
+        }
+    }
+
+    public void ApplyClusterRects(IReadOnlyDictionary<IntPtr, WindowRect> rects)
+    {
+        for (int i = 0; i < _windows.Count; i++)
+        {
+            var entry = _windows[i];
+            if (!rects.TryGetValue(entry.HWnd, out var rect) || entry.ScreenFixed)
+                continue;
+            var world = entry.World;
+            world.X = rect.X;
+            world.Y = rect.Y;
+            world.W = rect.W;
+            world.H = rect.H;
+            _windows[i] = entry with { World = world };
+        }
     }
 
     // Resize floor for the overview drag-resize gesture, matched to the canvas

@@ -291,4 +291,20 @@ public class CanvasNavigatorTests
 
         Assert.Equal(new WindowRect(100, 100, 300, 200), h.Canvas.WorldToScreen(h.Canvas.Windows[(IntPtr)7]));
     }
+
+    [Fact]
+    public void SnapStop_RightMovesFrontWindowToNextFivePixelGap()
+    {
+        using var h = new GestureHarness();
+        h.Canvas.SetWindow((IntPtr)1, 0, 0, 100, 100);
+        h.Canvas.SetWindow((IntPtr)2, 200, 0, 100, 100);
+        h.Canvas.BringToForeground((IntPtr)1);
+        h.Api.AddWindow((IntPtr)1, 0, 0, 100, 100);
+        h.Api.AddWindow((IntPtr)2, 200, 0, 100, 100);
+
+        h.Input.RaiseSnapStopRequested(NavDirection.Right);
+
+        Assert.Equal(95, h.Canvas.WorldToScreen(h.Canvas.Windows[(IntPtr)1]).X);
+        Assert.Equal(95, h.Api.GetWindowRect((IntPtr)1).x);
+    }
 }

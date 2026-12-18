@@ -46,14 +46,14 @@ Branch: `feat/driftwm-parity` | Base commit: `ed41128` | Started: 2026-12-17
   - Tests: `Tests\SnapClusterTests.cs` (single, pair, L-shape, disjoint islands, epsilon, X/Y snap, proportional resize clamp, negative coords, snap stops).
   - Implemented as pure `Source\Core\SnapCluster.cs`; build succeeds; **583 passed**, 0 failed/skipped.
 
-- [ ] **4.2** — Integrate snap clusters into drag, resize, overview, and focus (`feat(clusters): integrate snap clusters into drag, resize, and focus`)
+- [x] **4.2** — Integrate snap clusters into drag, resize, overview, and focus (`feat(clusters): integrate snap clusters into drag, resize, and focus`)
   - Keep existing `Alt+LMB` live snap (`#11` top-edge poke), `Alt+RMB` percentage edge-zone delta resize (`#12`), resize snap (`#14`), and `Shift+Alt+MMB` (`#13`) intact.
-  - Global `Alt+LMB` drag: `Shift` moves whole cluster; single-window drag tracks active `SnapGuide` list.
-  - Global `Alt+RMB` resize: `Shift` calls `ResizeClusterProportional`.
-  - `OverviewManager`: cluster-enabled drag/resize + cluster-only filter mode.
-  - Non-conflicting snap-stop arrow shortcut (do NOT collide with `2.3` nudge or `3.2` cone search).
-  - Connect `ForegroundCoordinator.IsSameCluster` (from `3.3`).
-  - Tests: xUnit tests for cluster move/filter integration.
+  - Global `Alt+LMB`: holding Shift moves the connected cluster; ordinary single-window drag uses `SnapCluster.ComputeSnap` guides and retains `WindowSnap` top-poke/screen-edge behavior.
+  - Global `Alt+RMB`: holding Shift applies proportional cluster resize while preserving the existing edge-zone controller and `WindowSnap` resize snapping.
+  - `OverviewManager`: Shift-drag/Shift-resize connected windows; `C` toggles a cluster-only list rooted at the selected (or topmost) window. Existing overview arrows are unchanged.
+  - Snap stops: `Ctrl+Shift+Arrow` moves the front-most window to the next adjacent stop with a 5px gap; distinct from `Ctrl+Alt+Arrow` navigation and `Shift+Ctrl+Alt+Arrow` nudge.
+  - Connected the existing `ForegroundCoordinator.IsSameCluster` hook to `SnapCluster` in `TrayApp`.
+  - Integration tests cover cluster move, proportional resize, camera-jump drag-along, snap-stop, overview cluster filtering and list transforms. Build succeeds; **590 passed**, 0 failed/skipped.
 
 - [ ] **4.3** — Render snap guide lines and cluster highlight (`feat(overlay): render snap guide lines and cluster highlight`)
   - Reuse the project's existing overlay renderer (D3D11 or GDI+ from `DRIFTWM_ARCHITECTURE.md` — do NOT add a second renderer).
@@ -166,6 +166,8 @@ Branch: `feat/driftwm-parity` | Base commit: `ed41128` | Started: 2026-12-17
 - `Ctrl+Alt+F` — Pseudo-fullscreen toggle (`MessageWindow` id `25`)
 - `Shift+Ctrl+Alt+Arrows` — `NudgeWindow` `40px` (`MessageWindow` ids `26–29`)
 - `Ctrl+Alt+Space` — optional MRU cycle (hold; release Space to activate; `EnableMruSwitcher=true`). The system `Alt+Tab` remains unchanged.
+- `Ctrl+Shift+Arrow` — move the front-most tracked window to the next snap stop (5px gap; distinct from navigation/nudge).
+- `C` in Overview — toggle cluster-only filter for the selected (or topmost) window; Shift+LMB/Shift+RMB move/resize that cluster.
 
 ## Notes / limitations for next steps
 - Step 2.1: Esc-cancel works only while the global Esc hotkey is registered (OverviewInputs enables it in Zooming mode). Gesture cancel on focus-loss fires for ANY focus change away from the target (including Alt+Tab mid-drag). Gesture works inside the overview too (Alt+RMB does not clash with overview's plain-RMB resize). Shift+Alt+LMB is NOT intercepted yet — reserved for cluster drag in step 4.2.

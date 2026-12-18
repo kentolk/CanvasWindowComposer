@@ -74,6 +74,8 @@ internal interface IInputRouter
     event Action? HomeToggle;
     /// <summary>Ctrl+Alt+Space: begin the optional hold-to-commit MRU cycle.</summary>
     event Action? MruSwitcherHotkey;
+    /// <summary>Ctrl+Shift+Arrow: move the front window to its next snap stop.</summary>
+    event Action<NavDirection>? SnapStopRequested;
 
     /// <summary>
     /// Raised when the user presses Esc while the Esc hotkey is enabled.

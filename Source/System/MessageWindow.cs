@@ -42,6 +42,10 @@ internal sealed class MessageWindow : NativeWindow, IDisposable
     private const int HOTKEY_BOOKMARK_SAVE = 39;
     private const int HOTKEY_HOME = 48;
     private const int HOTKEY_MRU_SWITCHER = 49;
+    private const int HOTKEY_SNAP_STOP_LEFT = 50;
+    private const int HOTKEY_SNAP_STOP_RIGHT = 51;
+    private const int HOTKEY_SNAP_STOP_UP = 52;
+    private const int HOTKEY_SNAP_STOP_DOWN = 53;
 
     private const uint VK_D1 = 0x31;
     private const uint VK_F15 = 0x7E;
@@ -96,6 +100,8 @@ internal sealed class MessageWindow : NativeWindow, IDisposable
     private bool _homeRegistered;
     private Action? _onMruSwitcher;
     private bool _mruSwitcherRegistered;
+    private Action<NavDirection>? _onSnapStop;
+    private bool _snapStopRegistered;
 
     public MessageWindow()
     {
@@ -326,6 +332,31 @@ internal sealed class MessageWindow : NativeWindow, IDisposable
             _mruSwitcherRegistered, onMruSwitcher != null, HOTKEY_MRU_SWITCHER, modifiers, VK_SPACE);
     }
 
+    public void RegisterSnapStopHandler(Action<NavDirection>? onSnapStop)
+    {
+        _onSnapStop = onSnapStop;
+        bool wanted = onSnapStop != null;
+        if (wanted == _snapStopRegistered) return;
+
+        const HOT_KEY_MODIFIERS modifiers =
+            HOT_KEY_MODIFIERS.MOD_CONTROL | HOT_KEY_MODIFIERS.MOD_SHIFT | HOT_KEY_MODIFIERS.MOD_NOREPEAT;
+        if (!wanted)
+        {
+            PInvoke.UnregisterHotKey((HWND)Handle, HOTKEY_SNAP_STOP_LEFT);
+            PInvoke.UnregisterHotKey((HWND)Handle, HOTKEY_SNAP_STOP_RIGHT);
+            PInvoke.UnregisterHotKey((HWND)Handle, HOTKEY_SNAP_STOP_UP);
+            PInvoke.UnregisterHotKey((HWND)Handle, HOTKEY_SNAP_STOP_DOWN);
+            _snapStopRegistered = false;
+            return;
+        }
+
+        PInvoke.RegisterHotKey((HWND)Handle, HOTKEY_SNAP_STOP_LEFT, modifiers, VK_LEFT);
+        PInvoke.RegisterHotKey((HWND)Handle, HOTKEY_SNAP_STOP_RIGHT, modifiers, VK_RIGHT);
+        PInvoke.RegisterHotKey((HWND)Handle, HOTKEY_SNAP_STOP_UP, modifiers, VK_UP);
+        PInvoke.RegisterHotKey((HWND)Handle, HOTKEY_SNAP_STOP_DOWN, modifiers, VK_DOWN);
+        _snapStopRegistered = true;
+    }
+
     /// <summary>
     /// Register Esc as a global hotkey. Caller is responsible for pairing this
     /// with <see cref="DisableEscHotkey"/> when the gate (e.g. overview open)
@@ -407,6 +438,18 @@ internal sealed class MessageWindow : NativeWindow, IDisposable
                 case HOTKEY_MRU_SWITCHER:
                     _onMruSwitcher?.Invoke();
                     return;
+                case HOTKEY_SNAP_STOP_LEFT:
+                    _onSnapStop?.Invoke(NavDirection.Left);
+                    return;
+                case HOTKEY_SNAP_STOP_RIGHT:
+                    _onSnapStop?.Invoke(NavDirection.Right);
+                    return;
+                case HOTKEY_SNAP_STOP_UP:
+                    _onSnapStop?.Invoke(NavDirection.Up);
+                    return;
+                case HOTKEY_SNAP_STOP_DOWN:
+                    _onSnapStop?.Invoke(NavDirection.Down);
+                    return;
                 case >= HOTKEY_BOOKMARK_JUMP and <= HOTKEY_BOOKMARK_JUMP + 8:
                     _onBookmarkJump?.Invoke(m.WParam.ToInt32() - HOTKEY_BOOKMARK_JUMP + 1);
                     return;
@@ -446,6 +489,7 @@ internal sealed class MessageWindow : NativeWindow, IDisposable
             RegisterNudgeHandlers(null);
         RegisterBookmarkHandlers(null, null, null);
         RegisterMruSwitcherHandler(null);
+        RegisterSnapStopHandler(null);
         if (_navRegistered)
             RegisterNavigationHandlers(null, null);
         if (_wsRegistered)

@@ -1,6 +1,7 @@
 using System;
 using System.Drawing;
 using System.IO;
+using System.Linq;
 using System.Windows.Forms;
 
 namespace CanvasDesktop;
@@ -56,6 +57,9 @@ internal sealed class TrayApp : ApplicationContext
         _overview = new OverviewManager(_canvas, _wm, winApi, _input, _config, _screens, windowMetadata);
         _overview.Warmup();
         _foreground = new ForegroundCoordinator(_canvas, _overview, _input, _clock, _screens, _config);
+        _foreground.ClusterAwareFocus = true;
+        _foreground.IsSameCluster = (from, to) =>
+            SnapCluster.FindCluster(SnapCluster.FromCanvas(_canvas, windowMetadata), from).Contains(to);
         _desktops = new DesktopStateCache(_canvas, _wm, _overview, _vds);
         _navigator = new CanvasNavigator(
             _canvas, _wm, _input, winApi, _screens, _config, _clock, windowMetadata, positionsStore);

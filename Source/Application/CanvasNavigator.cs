@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using System.Windows.Forms;
 
 namespace CanvasDesktop;
@@ -105,6 +106,7 @@ internal sealed class CanvasNavigator : IDisposable
         input.PseudoFullscreenHotkey += OnPseudoFullscreen;
         input.NudgeRequested += OnNudge;
         input.MruSwitcherHotkey += OnMruSwitcherHotkey;
+        input.SnapStopRequested += OnSnapStopRequested;
 
         wm.WindowRegistered += OnWindowRegistered;
 
@@ -194,6 +196,33 @@ internal sealed class CanvasNavigator : IDisposable
         IntPtr target = WindowLayoutActions.FrontMostTracked(_canvas);
         if (target == IntPtr.Zero) return;
         ApplyLayoutAction(() => WindowLayoutActions.NudgeWindow(_canvas, target, direction));
+    }
+
+    private void OnSnapStopRequested(NavDirection direction)
+    {
+        IntPtr target = WindowLayoutActions.FrontMostTracked(_canvas);
+        if (target == IntPtr.Zero || !_canvas.HasWindow(target))
+            return;
+
+        var windows = SnapCluster.FromCanvas(_canvas, _metadata, screenCoordinates: true)
+            .Select(window =>
+            {
+                if (window.State != WindowState.Normal || window.PinnedToScreen)
+                    return window;
+                var (x, y, w, h) = _win32.GetWindowRect(window.HWnd);
+                return w > 0 && h > 0
+                    ? window with { Rect = new WindowRect(x, y, w, h) }
+                    : window;
+            })
+            .ToArray();
+        var stop = SnapCluster.FindNextSnapStop(windows, target, direction);
+        if (stop is not WindowRect rect)
+            return;
+
+        _wm.SuspendReconcile = true;
+        _canvas.SetWindowFromScreen(target, rect.X, rect.Y, rect.W, rect.H);
+        _wm.ReprojectWindow(target);
+        _wm.SuspendReconcile = false;
     }
 
     /// <summary>
@@ -469,6 +498,7 @@ internal sealed class CanvasNavigator : IDisposable
         _input.PseudoFullscreenHotkey -= OnPseudoFullscreen;
         _input.NudgeRequested -= OnNudge;
         _input.MruSwitcherHotkey -= OnMruSwitcherHotkey;
+        _input.SnapStopRequested -= OnSnapStopRequested;
 
         _layout.Dispose();
         _wm.WindowRegistered -= OnWindowRegistered;

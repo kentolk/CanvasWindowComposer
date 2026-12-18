@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Drawing;
+using System.Linq;
 using System.Windows.Forms;
 
 namespace CanvasDesktop;
@@ -17,6 +18,7 @@ internal sealed class OverviewManager : IDisposable, IOverviewController
     private readonly IAppConfig _appConfig;
     private readonly IScreens _screens;
     private readonly IInputRouter _input;
+    private readonly TrackedWindowMetadata? _metadata;
     private readonly OverviewState _state = new();
     private readonly OverviewCamera _camera;
 
@@ -104,6 +106,8 @@ internal sealed class OverviewManager : IDisposable, IOverviewController
     private bool _draggingWindow;
     private int _dragIndex = -1;
     private int _dragStartVx, _dragStartVy;
+    private readonly HashSet<IntPtr> _dragClusterHwnds = new();
+    private bool _draggingCluster;
 
     // RMB hold-to-resize state (virtual-screen coords). Top-left anchored: only
     // W/H change. _resizeTargetHwnd lets a destroyed target cancel the gesture,
@@ -113,6 +117,7 @@ internal sealed class OverviewManager : IDisposable, IOverviewController
     private IntPtr _resizeTargetHwnd = IntPtr.Zero;
     private int _resizeStartVx, _resizeStartVy;
     private double _resizeStartW, _resizeStartH;
+    private Dictionary<IntPtr, WindowRect> _resizeClusterRects = new();
 
     public OverviewManager(Canvas mainCanvas, WindowManager wm, IWindowApi win32, IInputRouter input, IAppConfig appConfig, IScreens? screens = null, TrackedWindowMetadata? metadata = null)
     {
@@ -120,6 +125,7 @@ internal sealed class OverviewManager : IDisposable, IOverviewController
         _wm = wm;
         _win32 = win32;
         _appConfig = appConfig;
+        _metadata = metadata;
         _input = input;
         _screens = screens ?? WinFormsScreens.Instance;
         _camera = new OverviewCamera(_screens);
@@ -424,7 +430,10 @@ internal sealed class OverviewManager : IDisposable, IOverviewController
         CancelResize();
         _draggingWindow = false;
         _dragIndex = -1;
+        _draggingCluster = false;
+        _dragClusterHwnds.Clear();
         _panning = false;
+        _mainCanvas.SetSnapVisuals(Array.Empty<SnapGuide>(), Array.Empty<WorldRect>());
 
         foreach (var p in _passes)
         {
@@ -625,6 +634,20 @@ internal sealed class OverviewManager : IDisposable, IOverviewController
             return;
         }
 
+        if (e.KeyCode == Keys.C)
+        {
+            if (_windows.Count == 0 && !_windows.IsClusterOnly) return;
+            IntPtr root = _windows.SelectedIndex >= 0
+                ? _windows.Windows[_windows.SelectedIndex].HWnd
+                : _windows.Count > 0 ? _windows.Windows[0].HWnd : IntPtr.Zero;
+            _windows.ToggleClusterOnly(root);
+            _windows.Refresh(includeScreenFixedWindows: ShouldShowScreenFixedWindowsDuringPan);
+            _thumbnails.Reconcile();
+            RefreshClusterVisuals();
+            e.Handled = true;
+            return;
+        }
+
         if (_windows.Count == 0) return;
 
         if (e.KeyCode == Keys.Right || e.KeyCode == Keys.Down)
@@ -680,6 +703,17 @@ internal sealed class OverviewManager : IDisposable, IOverviewController
                 BringWindowToFront(hit);
                 _draggingWindow = true;
                 _dragIndex = 0;
+                _dragClusterHwnds.Clear();
+                _draggingCluster = (Control.ModifierKeys & Keys.Shift) != 0;
+                if (_draggingCluster)
+                {
+                    foreach (IntPtr member in FindOverviewCluster(_windows.Windows[0].HWnd))
+                        _dragClusterHwnds.Add(member);
+                    _draggingCluster = _dragClusterHwnds.Count > 1;
+                }
+                if (!_draggingCluster)
+                    _dragClusterHwnds.Add(_windows.Windows[0].HWnd);
+                PublishClusterVisuals(_dragClusterHwnds);
                 _dragStartVx = vx;
                 _dragStartVy = vy;
                 return;
@@ -703,7 +737,7 @@ internal sealed class OverviewManager : IDisposable, IOverviewController
             var (wx, wy) = _camera.WorldFromVirtual(vx, vy);
             int hit = _windows.HitTest(wx, wy);
             if (hit >= 0 && IsResizable(_windows.Windows[hit].HWnd))
-                BeginResize(hit, vx, vy);
+                BeginResize(hit, vx, vy, (Control.ModifierKeys & Keys.Shift) != 0);
         }
     }
 
@@ -714,7 +748,7 @@ internal sealed class OverviewManager : IDisposable, IOverviewController
         return (style & (int)WINDOW_STYLE.WS_THICKFRAME) != 0;
     }
 
-    private void BeginResize(int index, int vx, int vy)
+    private void BeginResize(int index, int vx, int vy, bool clusterResize)
     {
         var entry = _windows.Windows[index];
         _resizing = true;
@@ -724,6 +758,27 @@ internal sealed class OverviewManager : IDisposable, IOverviewController
         _resizeStartVy = vy;
         _resizeStartW = entry.World.W;
         _resizeStartH = entry.World.H;
+        _resizeClusterRects = new Dictionary<IntPtr, WindowRect>();
+        if (clusterResize)
+        {
+            var members = FindOverviewCluster(entry.HWnd);
+            if (members.Count > 1)
+            {
+                foreach (var member in members)
+                {
+                    int memberIndex = _windows.IndexOfHwnd(member);
+                    if (memberIndex < 0) continue;
+                    var world = _windows.Windows[memberIndex].World;
+                    _resizeClusterRects[member] = new WindowRect(
+                        (int)Math.Round(world.X),
+                        (int)Math.Round(world.Y),
+                        (int)Math.Round(world.W),
+                        (int)Math.Round(world.H));
+                }
+            }
+        }
+        if (_resizeClusterRects.Count > 1)
+            PublishClusterVisuals(_resizeClusterRects.Keys);
     }
 
     private void CancelResize()
@@ -731,6 +786,7 @@ internal sealed class OverviewManager : IDisposable, IOverviewController
         _resizing = false;
         _resizeIndex = -1;
         _resizeTargetHwnd = IntPtr.Zero;
+        _resizeClusterRects.Clear();
     }
 
     private void HandleMouseMove(OverviewOverlay pass, MouseEventArgs e)
@@ -746,11 +802,24 @@ internal sealed class OverviewManager : IDisposable, IOverviewController
             // size captured at press. ResizeAt clamps to the 200x100 floor.
             double newW = _resizeStartW + (vx - _resizeStartVx) / _camera.Zoom;
             double newH = _resizeStartH + (vy - _resizeStartVy) / _camera.Zoom;
-            _windows.ResizeAt(_resizeIndex, newW, newH);
-
-            var entry = _windows.Windows[_resizeIndex];
-            _thumbnails.UpdateWorldRect(entry.HWnd, entry.World);
-            _mainCanvas.SetWindow(entry.HWnd, entry.World.X, entry.World.Y, entry.World.W, entry.World.H);
+            if (_resizeClusterRects.Count > 1)
+            {
+                var resized = SnapCluster.ResizeClusterProportional(
+                    _resizeClusterRects,
+                    _resizeTargetHwnd,
+                    (int)Math.Round(newW),
+                    (int)Math.Round(newH));
+                _windows.ApplyClusterRects(resized);
+                foreach (IntPtr hWnd in _resizeClusterRects.Keys)
+                    UpdateOverviewWindow(hWnd);
+            }
+            else
+            {
+                _windows.ResizeAt(_resizeIndex, newW, newH);
+                UpdateOverviewWindow(_resizeTargetHwnd);
+            }
+            if (_resizeClusterRects.Count > 1)
+                PublishClusterVisuals(_resizeClusterRects.Keys);
             _thumbnails.Reconcile();
         }
         else if (_draggingWindow && _dragIndex >= 0 && _dragIndex < _windows.Count)
@@ -760,11 +829,13 @@ internal sealed class OverviewManager : IDisposable, IOverviewController
             _dragStartVx = vx;
             _dragStartVy = vy;
 
-            _windows.TranslateAt(_dragIndex, dx, dy);
-            var entry = _windows.Windows[_dragIndex];
-            _thumbnails.UpdateWorldRect(entry.HWnd, entry.World);
-
-            _mainCanvas.SetWindow(entry.HWnd, entry.World.X, entry.World.Y, entry.World.W, entry.World.H);
+            if (_draggingCluster)
+                _windows.TranslateCluster(_dragClusterHwnds, dx, dy);
+            else
+                _windows.TranslateAt(_dragIndex, dx, dy);
+            foreach (IntPtr hWnd in _dragClusterHwnds)
+                UpdateOverviewWindow(hWnd);
+            PublishClusterVisuals(_dragClusterHwnds);
             _thumbnails.Reconcile();
         }
         else if (_panning)
@@ -797,6 +868,9 @@ internal sealed class OverviewManager : IDisposable, IOverviewController
             _wm.Reproject(true);
             _draggingWindow = false;
             _dragIndex = -1;
+            _draggingCluster = false;
+            _dragClusterHwnds.Clear();
+            RefreshClusterVisuals();
         }
         _panning = false;
     }
@@ -811,9 +885,19 @@ internal sealed class OverviewManager : IDisposable, IOverviewController
     private void CommitResize()
     {
         IntPtr target = _resizeTargetHwnd;
+        IntPtr[] clusterMembers = _resizeClusterRects.Keys.ToArray();
         CancelResize();
         if (target == IntPtr.Zero) return;
-        _wm.ApplyLayout(only: target);
+        if (clusterMembers.Length > 1)
+        {
+            foreach (IntPtr hWnd in clusterMembers)
+                _wm.ApplyLayout(only: hWnd);
+        }
+        else
+        {
+            _wm.ApplyLayout(only: target);
+        }
+        RefreshClusterVisuals();
     }
 
     private void HandleMouseWheel(OverviewOverlay pass, MouseEventArgs e)
@@ -879,6 +963,8 @@ internal sealed class OverviewManager : IDisposable, IOverviewController
     {
         if (CurrentMode != OverviewMode.Zooming) return;
 
+        _dragClusterHwnds.Remove(hWnd);
+        _resizeClusterRects.Remove(hWnd);
         if (_resizing && _resizeTargetHwnd == hWnd)
             CancelResize();
 
@@ -892,6 +978,7 @@ internal sealed class OverviewManager : IDisposable, IOverviewController
 
         _windows.Refresh(includeScreenFixedWindows: ShouldShowScreenFixedWindowsDuringPan);
         _thumbnails.Reconcile();
+        RefreshClusterVisuals();
 
         // The list was rebuilt; the resize target may have shifted index.
         if (_resizing)
@@ -903,6 +990,52 @@ internal sealed class OverviewManager : IDisposable, IOverviewController
     }
 
     // ==================== HELPERS ====================
+
+    private IReadOnlyList<IntPtr> FindOverviewCluster(IntPtr rootHwnd)
+    {
+        var candidates = new List<ClusterWindow>(_windows.Count);
+        foreach (var entry in _windows.Windows)
+        {
+            var world = entry.World;
+            candidates.Add(new ClusterWindow(
+                entry.HWnd,
+                new WindowRect(
+                    (int)Math.Round(world.X),
+                    (int)Math.Round(world.Y),
+                    (int)Math.Round(world.W),
+                    (int)Math.Round(world.H)),
+                world.State,
+                world.PinnedToScreen,
+                _metadata?.GetWidgetMode(entry.HWnd) ?? WidgetMode.None));
+        }
+        return SnapCluster.FindCluster(candidates, rootHwnd);
+    }
+
+    private void UpdateOverviewWindow(IntPtr hWnd)
+    {
+        int index = _windows.IndexOfHwnd(hWnd);
+        if (index < 0) return;
+        var world = _windows.Windows[index].World;
+        _thumbnails.UpdateWorldRect(hWnd, world);
+        _mainCanvas.SetWindow(hWnd, world.X, world.Y, world.W, world.H);
+    }
+
+    private void PublishClusterVisuals(IEnumerable<IntPtr> hWnds)
+    {
+        var rects = new List<WorldRect>();
+        foreach (IntPtr hWnd in hWnds)
+            if (_mainCanvas.Windows.TryGetValue(hWnd, out var world))
+                rects.Add(world);
+        _mainCanvas.SetSnapVisuals(Array.Empty<SnapGuide>(), rects);
+    }
+
+    private void RefreshClusterVisuals()
+    {
+        if (_windows.IsClusterOnly && _windows.ClusterRootHwnd != IntPtr.Zero)
+            PublishClusterVisuals(FindOverviewCluster(_windows.ClusterRootHwnd));
+        else
+            _mainCanvas.SetSnapVisuals(Array.Empty<SnapGuide>(), Array.Empty<WorldRect>());
+    }
 
     private void GoToWindow(IntPtr hWnd, WorldRect world)
     {

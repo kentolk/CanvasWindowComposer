@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 
 namespace CanvasDesktop;
 
@@ -19,6 +20,7 @@ internal sealed class WindowGestureCoordinator : IDisposable
     private readonly WindowRulesStore? _rules;
     private readonly IWindowApi _win32;
     private readonly IScreens _screens;
+    private readonly Func<bool> _isShiftPressed;
     private readonly WindowGestureController _controller = new();
 
     private IntPtr _target;
@@ -26,6 +28,9 @@ internal sealed class WindowGestureCoordinator : IDisposable
     private WindowRect _lastApplied;
     private bool _resizing;
     private int _lastCursorX, _lastCursorY;
+    private readonly HashSet<IntPtr> _clusterHwnds = new();
+    private readonly Dictionary<IntPtr, WindowRect> _clusterOriginalRects = new();
+    private IReadOnlyList<ClusterWindow> _gestureWindows = Array.Empty<ClusterWindow>();
 
     public WindowGestureCoordinator(
         Canvas canvas,
@@ -34,7 +39,8 @@ internal sealed class WindowGestureCoordinator : IDisposable
         TrackedWindowMetadata? metadata,
         WindowRulesStore? rules,
         IWindowApi win32,
-        IScreens screens)
+        IScreens screens,
+        Func<bool>? isShiftPressed = null)
     {
         _canvas = canvas;
         _wm = wm;
@@ -43,6 +49,7 @@ internal sealed class WindowGestureCoordinator : IDisposable
         _rules = rules;
         _win32 = win32;
         _screens = screens;
+        _isShiftPressed = isShiftPressed ?? (() => (PInvoke.GetAsyncKeyState(0x10) & 0x8000) != 0);
 
         input.AltLeftDownFilter = OnAltLeftDown;
         input.AltRightDownFilter = OnAltRightDown;
@@ -51,6 +58,7 @@ internal sealed class WindowGestureCoordinator : IDisposable
         input.EscPressed += OnEscPressed;
         input.WindowFocused += OnWindowFocused;
         _canvas.WindowRemoved += OnWindowRemoved;
+        _canvas.CameraChanged += OnCanvasCameraChanged;
     }
 
     public void Dispose()
@@ -63,6 +71,7 @@ internal sealed class WindowGestureCoordinator : IDisposable
         _input.EscPressed -= OnEscPressed;
         _input.WindowFocused -= OnWindowFocused;
         _canvas.WindowRemoved -= OnWindowRemoved;
+        _canvas.CameraChanged -= OnCanvasCameraChanged;
     }
 
     private bool OnAltLeftDown(int x, int y) => TryBegin(resize: false, x, y);
@@ -96,7 +105,21 @@ internal sealed class WindowGestureCoordinator : IDisposable
         _original = rect;
         _lastApplied = rect;
         _resizing = resize;
+        _clusterHwnds.Clear();
+        _clusterOriginalRects.Clear();
+        _gestureWindows = CurrentScreenWindows();
+        if (_isShiftPressed())
+        {
+            foreach (IntPtr member in SnapCluster.FindCluster(_gestureWindows, hWnd))
+                _clusterHwnds.Add(member);
+        }
+        if (_clusterHwnds.Count == 0)
+            _clusterHwnds.Add(hWnd);
+        foreach (var window in _gestureWindows)
+            if (_clusterHwnds.Contains(window.HWnd))
+                _clusterOriginalRects[window.HWnd] = window.Rect;
         _wm.SuspendReconcile = true;
+        PublishClusterVisuals(Array.Empty<SnapGuide>());
         return true;
     }
 
@@ -107,11 +130,11 @@ internal sealed class WindowGestureCoordinator : IDisposable
     private List<WindowRect> NeighbourRects(IntPtr target)
     {
         var list = new List<WindowRect>();
-        foreach (var (hWnd, world) in _canvas.Windows)
+        foreach (var window in _gestureWindows)
         {
-            if (hWnd == target) continue;
-            if (world.State != WindowState.Normal) continue;
-            list.Add(_canvas.WorldToScreen(world));
+            if (window.HWnd == target || _clusterHwnds.Contains(window.HWnd)) continue;
+            if (window.State != WindowState.Normal || window.PinnedToScreen || window.WidgetMode == WidgetMode.Fixed) continue;
+            list.Add(window.Rect);
         }
         return list;
     }
@@ -134,14 +157,32 @@ internal sealed class WindowGestureCoordinator : IDisposable
         var rect = _controller.Update(x, y);
         if (rect is null) return;
 
-        // Live snap: while dragging, edges click to neighbours with a 5px gap,
-        // flush to the screen edges, and a mouse poke against a monitor's top
-        // edge maximizes; while resizing, the grabbed edge clicks to the facing
-        // neighbour edges (5px gap) and the monitor edges (flush).
-        rect = _resizing
-            ? WindowSnap.SnapResize(rect.Value, NeighbourRects(_target), _screens,
-                _controller.AxisX, _controller.AxisY)
-            : WindowSnap.SnapDragged(rect.Value, NeighbourRects(_target), _screens, x, y);
+        if (_clusterHwnds.Count > 1 && !_resizing)
+        {
+            ApplyClusterMove(rect.Value);
+            return;
+        }
+
+        if (_clusterHwnds.Count > 1 && _resizing)
+        {
+            ApplyClusterResize(rect.Value);
+            return;
+        }
+
+        List<WindowRect> neighbours = NeighbourRects(_target);
+        if (_resizing)
+        {
+            rect = WindowSnap.SnapResize(rect.Value, neighbours, _screens,
+                _controller.AxisX, _controller.AxisY);
+            SetActiveVisuals(Array.Empty<SnapGuide>());
+        }
+        else
+        {
+            var snap = SnapCluster.ComputeSnap(rect.Value, new[] { _target }, ExternalNeighbours());
+            var snapped = WindowSnap.SnapDragged(snap.Rect, neighbours, _screens, x, y);
+            rect = snapped;
+            SetActiveVisuals(snapped == snap.Rect ? snap.Guides : Array.Empty<SnapGuide>());
+        }
 
         // Natural throttle: only push to the real window when the rect changed.
         if (rect.Value.X == _lastApplied.X && rect.Value.Y == _lastApplied.Y &&
@@ -156,23 +197,169 @@ internal sealed class WindowGestureCoordinator : IDisposable
         CommitRealWindow(_target, _resizing || sizeChanged);
     }
 
+    private IReadOnlyList<ClusterWindow> ExternalNeighbours()
+    {
+        return _gestureWindows.Where(window =>
+            !_clusterHwnds.Contains(window.HWnd) &&
+            window.State == WindowState.Normal &&
+            !window.PinnedToScreen &&
+            window.WidgetMode != WidgetMode.Fixed).ToArray();
+    }
+
+    private IReadOnlyList<ClusterWindow> CurrentScreenWindows()
+    {
+        var windows = SnapCluster.FromCanvas(_canvas, _metadata, screenCoordinates: true);
+        var result = new List<ClusterWindow>(windows.Count);
+        foreach (var window in windows)
+        {
+            if (window.State == WindowState.Normal && !window.PinnedToScreen)
+            {
+                var (x, y, w, h) = _win32.GetWindowRect(window.HWnd);
+                if (w > 0 && h > 0)
+                    result.Add(window with { Rect = new WindowRect(x, y, w, h) });
+                else
+                    result.Add(window);
+            }
+            else
+            {
+                result.Add(window);
+            }
+        }
+        return result;
+    }
+
+    private void ApplyClusterMove(WindowRect movedRoot)
+    {
+        WindowRect originalBounds = BoundsOf(_clusterOriginalRects.Values);
+        int dx = movedRoot.X - _original.X;
+        int dy = movedRoot.Y - _original.Y;
+        var proposedBounds = new WindowRect(
+            originalBounds.X + dx,
+            originalBounds.Y + dy,
+            originalBounds.W,
+            originalBounds.H);
+        var snap = SnapCluster.ComputeSnap(proposedBounds, _clusterHwnds, ExternalNeighbours());
+        int snapDx = snap.Rect.X - proposedBounds.X;
+        int snapDy = snap.Rect.Y - proposedBounds.Y;
+        ApplyClusterTranslation(dx + snapDx, dy + snapDy);
+        SetActiveVisuals(snap.Guides);
+    }
+
+    private void ApplyClusterResize(WindowRect resizedRoot)
+    {
+        resizedRoot = WindowSnap.SnapResize(
+            resizedRoot,
+            NeighbourRects(_target),
+            _screens,
+            _controller.AxisX,
+            _controller.AxisY);
+        var resized = SnapCluster.ResizeClusterProportional(
+            _clusterOriginalRects,
+            _target,
+            resizedRoot.W,
+            resizedRoot.H);
+        int dx = resizedRoot.X - _original.X;
+        int dy = resizedRoot.Y - _original.Y;
+        foreach (var (hWnd, rect) in resized)
+        {
+            if (!_canvas.HasWindow(hWnd)) continue;
+            var moved = new WindowRect(rect.X + dx, rect.Y + dy, rect.W, rect.H);
+            _canvas.SetWindowFromScreen(hWnd, moved.X, moved.Y, moved.W, moved.H);
+            CommitRealWindow(hWnd, resize: true);
+        }
+        _lastApplied = resizedRoot;
+        PublishClusterVisuals(Array.Empty<SnapGuide>());
+    }
+
+    private void ApplyClusterTranslation(int dx, int dy)
+    {
+        foreach (var (hWnd, rect) in _clusterOriginalRects)
+        {
+            if (!_canvas.HasWindow(hWnd)) continue;
+            _canvas.SetWindowFromScreen(hWnd, rect.X + dx, rect.Y + dy, rect.W, rect.H);
+            CommitRealWindow(hWnd);
+        }
+        _lastApplied = new WindowRect(_original.X + dx, _original.Y + dy, _original.W, _original.H);
+    }
+
+    private static WindowRect BoundsOf(IEnumerable<WindowRect> rects)
+    {
+        int left = int.MaxValue, top = int.MaxValue, right = int.MinValue, bottom = int.MinValue;
+        foreach (var rect in rects)
+        {
+            left = Math.Min(left, rect.X);
+            top = Math.Min(top, rect.Y);
+            right = Math.Max(right, rect.X + rect.W);
+            bottom = Math.Max(bottom, rect.Y + rect.H);
+        }
+        return new WindowRect(left, top, right - left, bottom - top);
+    }
+
+    private void SetActiveVisuals(IReadOnlyList<SnapGuide> guides)
+    {
+        PublishClusterVisuals(guides);
+    }
+
+    private void PublishClusterVisuals(IReadOnlyList<SnapGuide> guides)
+    {
+        var worldRects = new List<WorldRect>(_clusterHwnds.Count);
+        foreach (IntPtr hWnd in _clusterHwnds)
+            if (_canvas.Windows.TryGetValue(hWnd, out var world))
+                worldRects.Add(world);
+
+        var worldGuides = new List<SnapGuide>(guides.Count);
+        foreach (var guide in guides)
+        {
+            worldGuides.Add(guide.IsVertical
+                ? guide with
+                {
+                    Position = _canvas.CamX + guide.Position / _canvas.Zoom,
+                    Start = _canvas.CamY + guide.Start / _canvas.Zoom,
+                    End = _canvas.CamY + guide.End / _canvas.Zoom
+                }
+                : guide with
+                {
+                    Position = _canvas.CamY + guide.Position / _canvas.Zoom,
+                    Start = _canvas.CamX + guide.Start / _canvas.Zoom,
+                    End = _canvas.CamX + guide.End / _canvas.Zoom
+                });
+        }
+        _canvas.SetSnapVisuals(worldGuides, worldRects);
+    }
+
     private void OnGestureEnded()
     {
         if (!_controller.IsActive) return;
         IntPtr target = _target;
         bool wasResizing = _resizing;
         var final = _controller.End();
+
+        if (_clusterHwnds.Count > 1)
+        {
+            if (wasResizing)
+                ApplyClusterResize(final);
+            else
+                ApplyClusterMove(final);
+            FinishGesture();
+            return;
+        }
+
         _target = IntPtr.Zero;
         _resizing = false;
 
         // The controller's final rect is the free-move one; the snap is what the
         // user saw during the drag, so re-apply it here and keep it on release.
         if (!wasResizing)
-            final = WindowSnap.SnapDragged(final, NeighbourRects(target), _screens, _lastCursorX, _lastCursorY);
+        {
+            var snap = SnapCluster.ComputeSnap(final, new[] { target }, ExternalNeighbours());
+            final = WindowSnap.SnapDragged(
+                snap.Rect, NeighbourRects(target), _screens, _lastCursorX, _lastCursorY);
+            SetActiveVisuals(final == snap.Rect ? snap.Guides : Array.Empty<SnapGuide>());
+        }
 
         _canvas.SetWindowFromScreen(target, final.X, final.Y, final.W, final.H);
         CommitRealWindow(target, wasResizing || final.W != _original.W || final.H != _original.H);
-        _wm.SuspendReconcile = false;
+        FinishGesture();
     }
 
     private void CancelGesture()
@@ -181,16 +368,34 @@ internal sealed class WindowGestureCoordinator : IDisposable
         IntPtr target = _target;
         bool wasResizing = _resizing;
         _controller.Cancel();
-        _target = IntPtr.Zero;
-        _resizing = false;
 
         // The window may have died mid-gesture (WindowRemoved already fired);
         // in that case there is nothing left to restore.
-        if (_canvas.HasWindow(target))
+        if (_clusterHwnds.Count > 1)
+        {
+            foreach (var (hWnd, rect) in _clusterOriginalRects)
+            {
+                if (!_canvas.HasWindow(hWnd)) continue;
+                _canvas.SetWindowFromScreen(hWnd, rect.X, rect.Y, rect.W, rect.H);
+                CommitRealWindow(hWnd, wasResizing);
+            }
+        }
+        else if (_canvas.HasWindow(target))
         {
             _canvas.SetWindowFromScreen(target, _original.X, _original.Y, _original.W, _original.H);
             CommitRealWindow(target, wasResizing);
         }
+        FinishGesture();
+    }
+
+    private void FinishGesture()
+    {
+        _target = IntPtr.Zero;
+        _resizing = false;
+        _clusterHwnds.Clear();
+        _clusterOriginalRects.Clear();
+        _gestureWindows = Array.Empty<ClusterWindow>();
+        _canvas.SetSnapVisuals(Array.Empty<SnapGuide>(), Array.Empty<WorldRect>());
         _wm.SuspendReconcile = false;
     }
 
@@ -214,12 +419,25 @@ internal sealed class WindowGestureCoordinator : IDisposable
         if (_controller.IsActive && hWnd == _target) CancelGesture();
     }
 
+    private void OnCanvasCameraChanged()
+    {
+        if (_controller.IsActive)
+            _gestureWindows = CurrentScreenWindows();
+    }
+
     public void MoveDraggedWindowWithCamera(CameraPoint current, CameraPoint destination)
     {
         if (!_controller.IsActive || _resizing || !_canvas.Windows.TryGetValue(_target, out var world))
             return;
 
-        world = WindowPositionStore.ComputeMoveWindowToBookmark(world, current, destination);
-        _canvas.SetWindow(_target, world.X, world.Y, world.W, world.H);
+        var movedRoot = WindowPositionStore.ComputeMoveWindowToBookmark(world, current, destination);
+        double dx = movedRoot.X - world.X;
+        double dy = movedRoot.Y - world.Y;
+        foreach (IntPtr hWnd in _clusterHwnds)
+        {
+            if (!_canvas.Windows.TryGetValue(hWnd, out var member))
+                continue;
+            _canvas.SetWindow(hWnd, member.X + dx, member.Y + dy, member.W, member.H);
+        }
     }
 }

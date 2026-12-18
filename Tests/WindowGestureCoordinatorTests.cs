@@ -17,6 +17,7 @@ public class WindowGestureCoordinatorTests : IDisposable
     private readonly WindowRulesStore _rules;
     private readonly WindowManager _wm;
     private readonly WindowGestureCoordinator _coordinator;
+    private bool _shiftPressed;
 
     public WindowGestureCoordinatorTests()
     {
@@ -24,7 +25,8 @@ public class WindowGestureCoordinatorTests : IDisposable
         _wm = new WindowManager(_canvas, _api, _config, _input,
             clock: null, vds: null, useAsyncProjection: false,
             rules: _rules, metadata: _metadata);
-        _coordinator = new WindowGestureCoordinator(_canvas, _wm, _input, _metadata, _rules, _api, _screens);
+        _coordinator = new WindowGestureCoordinator(
+            _canvas, _wm, _input, _metadata, _rules, _api, _screens, () => _shiftPressed);
     }
 
     public void Dispose()
@@ -63,6 +65,69 @@ public class WindowGestureCoordinatorTests : IDisposable
         Assert.False(_wm.SuspendReconcile);
         Assert.Equal(150, _canvas.Windows[hWnd].X);
         Assert.Equal(120, _canvas.Windows[hWnd].Y);
+    }
+
+    [Fact]
+    public void ShiftAltLeftDrag_MovesTheWholeConnectedCluster()
+    {
+        IntPtr root = AddTrackedWindow(100, 100, 200, 100);
+        IntPtr member = (IntPtr)43;
+        _api.AddWindow(member, 305, 100, 200, 100, 1, ThickFrame);
+        _wm.RegisterWindow(member);
+        _api.HitTest = (_, _) => root;
+        _shiftPressed = true;
+
+        Assert.True(_input.AltLeftDownFilter!(150, 150));
+        _input.RaiseWindowGestureMoved(160, 150);
+        _input.RaiseWindowGestureEnded();
+
+        Assert.Equal(110, _api.Windows[root].X);
+        Assert.Equal(315, _api.Windows[member].X);
+        Assert.Equal(200, _api.Windows[member].W);
+    }
+
+    [Fact]
+    public void ShiftAltRightResize_ResizesClusterProportionally()
+    {
+        IntPtr root = AddTrackedWindow(100, 100, 200, 100);
+        IntPtr member = (IntPtr)43;
+        _api.AddWindow(member, 305, 100, 200, 100, 1, ThickFrame);
+        _wm.RegisterWindow(member);
+        _api.HitTest = (_, _) => root;
+        _shiftPressed = true;
+
+        Assert.True(_input.AltRightDownFilter!(299, 150));
+        _input.RaiseWindowGestureMoved(399, 150);
+        _input.RaiseWindowGestureEnded();
+
+        Assert.Equal(300, _api.Windows[root].W);
+        Assert.Equal(300, _api.Windows[member].W);
+        Assert.True(_api.Windows[member].X >= _api.Windows[root].X + _api.Windows[root].W + 5);
+    }
+
+    [Fact]
+    public void BookmarkJumpDuringClusterDragMovesAllMembersAlongWithCamera()
+    {
+        IntPtr root = AddTrackedWindow(100, 100, 200, 100);
+        IntPtr member = (IntPtr)43;
+        _api.AddWindow(member, 305, 100, 200, 100, 1, ThickFrame);
+        _wm.RegisterWindow(member);
+        _api.HitTest = (_, _) => root;
+        _shiftPressed = true;
+        Assert.True(_input.AltLeftDownFilter!(150, 150));
+
+        _coordinator.MoveDraggedWindowWithCamera(
+            new CameraPoint("Home", 0, 0, 1),
+            new CameraPoint("Bookmark", 500, -250, 1));
+        _canvas.SetView(500, -250, 1);
+        _canvas.Commit();
+
+        Assert.Equal(600, _canvas.Windows[root].X);
+        Assert.Equal(805, _canvas.Windows[member].X);
+        Assert.Equal(100, _canvas.WorldToScreen(_canvas.Windows[root]).X);
+        Assert.Equal(305, _canvas.WorldToScreen(_canvas.Windows[member]).X);
+
+        _input.RaiseWindowGestureEnded();
     }
 
     [Fact]
