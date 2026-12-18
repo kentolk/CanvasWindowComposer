@@ -728,6 +728,9 @@ public class WindowManagerTests
         bool onScreen = moved.X + moved.W > 0 && moved.X < 1920
                      && moved.Y + moved.H > 0 && moved.Y < 1080;
         Assert.True(onScreen, $"window left at ({moved.X},{moved.Y}) is unreachable after exit");
+        // Teleport must not resize — the rect keeps the window's world size.
+        Assert.Equal(1920, moved.W);
+        Assert.Equal(1040, moved.H);
     }
 
     [Fact]

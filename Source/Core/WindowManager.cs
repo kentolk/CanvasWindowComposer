@@ -23,6 +23,7 @@ internal sealed class WindowManager : IDisposable
     private readonly ProjectionWorker? _projection;
     private readonly WindowRulesStore? _rules;
     private readonly TrackedWindowMetadata? _metadata;
+    private readonly WindowPositionStore? _positions;
 
     // Windows whose opacity was rule-driven; alpha=255 restores their
     // original GWL_EXSTYLE on Reset/Dispose.
@@ -95,7 +96,8 @@ internal sealed class WindowManager : IDisposable
         IVirtualDesktops? vds = null,
         bool useAsyncProjection = false,
         WindowRulesStore? rules = null,
-        TrackedWindowMetadata? metadata = null)
+        TrackedWindowMetadata? metadata = null,
+        WindowPositionStore? positions = null)
     {
         _canvas = canvas;
         _win32 = win32;
@@ -105,6 +107,7 @@ internal sealed class WindowManager : IDisposable
         _projection = useAsyncProjection ? new ProjectionWorker(win32) : null;
         _rules = rules;
         _metadata = metadata;
+        _positions = positions;
 
         canvas.Committed       += OnCommitted;
         canvas.CameraChanged   += OnCameraChanged;
@@ -718,8 +721,58 @@ internal sealed class WindowManager : IDisposable
         foreach (var hWnd in toAdd)
         {
             RegisterWindow(hWnd);
+            RestoreSavedPosition(hWnd);
             ApplyWindowRules(hWnd);
         }
+    }
+
+    // ==================== POSITION PERSISTENCE ====================
+
+    /// <summary>
+    /// Moves a freshly discovered window to the world rect saved under its
+    /// process/title identity in the previous session. Runs before
+    /// <see cref="ApplyWindowRules"/> so an explicit rule still wins.
+    /// </summary>
+    private void RestoreSavedPosition(IntPtr hWnd)
+    {
+        if (_positions is null)
+            return;
+
+        uint pid = _win32.GetWindowProcessId(hWnd);
+        var (procName, exe) = _win32.GetProcessInfo(pid);
+        string title = _win32.GetWindowTitle(hWnd);
+        if (!_positions.TryGet(procName, title, out WindowRect saved))
+            return;
+
+        // Saved world coords → current screen coords. At startup the camera is
+        // identity so this conversion is a no-op, but going through the canvas
+        // keeps it correct if the camera ever isn't.
+        var (sx, sy) = _canvas.WorldToScreen(saved.X, saved.Y);
+        var (sw, sh) = _canvas.WorldToScreenSize(saved.W, saved.H);
+        const uint moveFlags = (uint)(SET_WINDOW_POS_FLAGS.SWP_NOZORDER | SET_WINDOW_POS_FLAGS.SWP_NOACTIVATE);
+        _win32.SetWindowPosition(hWnd, sx, sy, sw, sh, moveFlags);
+        _lastScreen[hWnd] = (sx, sy, sw, sh);
+        _canvas.SetWindowFromScreen(hWnd, sx, sy, sw, sh);
+    }
+
+    /// <summary>
+    /// Persists every tracked window's world rect for the next session. Call
+    /// before <see cref="Reset"/> — Reset hands the windows back to the
+    /// monitors and would otherwise clobber the saved arrangement.
+    /// </summary>
+    public void SavePositions()
+    {
+        if (_positions is null)
+            return;
+
+        foreach (var (hWnd, world) in _canvas.Windows)
+        {
+            uint pid = _win32.GetWindowProcessId(hWnd);
+            var (procName, exe) = _win32.GetProcessInfo(pid);
+            string title = _win32.GetWindowTitle(hWnd);
+            _positions.Set(procName, title, new WindowRect((int)world.X, (int)world.Y, (int)world.W, (int)world.H));
+        }
+        _positions.Save();
     }
 
     // ==================== WINDOW RULES ====================

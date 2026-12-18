@@ -48,9 +48,11 @@ internal sealed class TrayApp : ApplicationContext
         _input = new Win32InputRouter(_config);
         var rulesStore = new WindowRulesStore();
         rulesStore.Load();
+        var positionsStore = new WindowPositionStore();
+        positionsStore.Load();
         var windowMetadata = new TrackedWindowMetadata();
         _wm = new WindowManager(_canvas, winApi, _config, _input, _clock, _vds, useAsyncProjection: true,
-            rules: rulesStore, metadata: windowMetadata);
+            rules: rulesStore, metadata: windowMetadata, positions: positionsStore);
         _overview = new OverviewManager(_canvas, _wm, winApi, _input, _config, _screens, windowMetadata);
         _overview.Warmup();
         _foreground = new ForegroundCoordinator(_canvas, _overview, _input, _clock, _screens, _config);
@@ -217,6 +219,7 @@ internal sealed class TrayApp : ApplicationContext
         _bgTimer.Dispose();
         _gestures.Dispose();
         _input.Dispose();
+        _wm.SavePositions();
         _wm.Reset();
         _wm.Dispose();
         _navigator.Dispose();
