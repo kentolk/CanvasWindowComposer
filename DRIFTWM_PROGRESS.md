@@ -55,10 +55,11 @@ Branch: `feat/driftwm-parity` | Base commit: `ed41128` | Started: 2026-12-17
   - Connected the existing `ForegroundCoordinator.IsSameCluster` hook to `SnapCluster` in `TrayApp`.
   - Integration tests cover cluster move, proportional resize, camera-jump drag-along, snap-stop, overview cluster filtering and list transforms. Build succeeds; **590 passed**, 0 failed/skipped.
 
-- [ ] **4.3** — Render snap guide lines and cluster highlight (`feat(overlay): render snap guide lines and cluster highlight`)
+- [x] **4.3** — Render snap guide lines and cluster highlight (`feat(overlay): render snap guide lines and cluster highlight`)
   - Reuse the project's existing overlay renderer (D3D11 or GDI+ from `DRIFTWM_ARCHITECTURE.md` — do NOT add a second renderer).
-  - Draw thin active `SnapGuide` lines and active cluster bounding-box highlight safely (handle null/empty lists; dispose resources cleanly).
-  - Add Manual Check entry below.
+  - Existing D3D11 `GridRenderer` renders active `SnapGuide` lines and cluster bounds from `Canvas` state; capped structured buffers are synchronized with the render thread, clear safely for null/empty state, and are released on disposal.
+  - Shader compilation failures now surface compiler diagnostics instead of silently disabling the overlay.
+  - Build succeeds; **591 passed**, 0 failed/skipped. Manual GPU/display validation remains listed below.
 
 #### Phase 5 — Edge Pan
 
@@ -201,6 +202,7 @@ Branch: `feat/driftwm-parity` | Base commit: `ed41128` | Started: 2026-12-17
 - Anti-loop: max 3 fix attempts per step, then revert step's uncommitted edits and stop.
 
 ## Manual Checks
+- [ ] Phase 4.3: drag/resize a snapped window and confirm the active guide line appears; Shift-drag/resize a cluster and confirm the bounding outline tracks it across monitors; clear the gesture/filter and confirm the visuals disappear. Repeat with the grid hidden and after a display/DPI change.
 - [x] Step 2.1: Alt+LMB drag moves a tracked window globally (outside overview); Alt+RMB resize on WS_THICKFRAME window (quadrant-anchored, min 200x100); gesture does NOT start on Fixed-widget/pinned/untracked windows or when a rule passes alt+left/alt+right; Esc cancels and restores; click passes through to app when gesture rejected. ✅ 2026-12-18
 - [x] Step 2.2: Alt+M snaps the front-most window to its monitor's working area (multi-monitor: lands on the monitor the window was on); Alt+M again restores; Alt+M does nothing when no window is tracked. Shift+Alt+MMB grows the window under the cursor into the free space (gap respected, neighbours on any side excluded); again restores. Alt+MMB still pans (Shift is what separates the gestures). DisableFitHotkey/DisableFillFreeSpace in config.ini take effect on hot reload. ✅ 2026-12-18
 - [x] Step 2.3: Ctrl+Alt+F pseudo-fullscreens the front-most window over the monitor's FULL bounds (taskbar strip covered); any pan/zoom/jump (including Alt+M's camera move) restores it; second press restores immediately; pressing on a second window rolls back the first. Shift+Ctrl+Alt+Arrow nudges the front-most window 40 screen px per press regardless of zoom; nothing happens when no window is tracked. ✅ 2026-12-18

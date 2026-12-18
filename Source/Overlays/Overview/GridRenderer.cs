@@ -1,5 +1,7 @@
 using System;
+using System.Collections.Generic;
 using System.Runtime.InteropServices;
+using System.Text;
 using Vortice.Direct3D;
 using Vortice.Direct3D11;
 using Vortice.DXGI;
@@ -29,6 +31,10 @@ internal sealed class GridRenderer : IDisposable
     private ID3D11ShaderResourceView? _monitorSrv;
     private ID3D11Buffer? _zoneBuffer;
     private ID3D11ShaderResourceView? _zoneSrv;
+    private ID3D11Buffer? _guideBuffer;
+    private ID3D11ShaderResourceView? _guideSrv;
+    private ID3D11Buffer? _clusterBuffer;
+    private ID3D11ShaderResourceView? _clusterSrv;
     private int _width, _height;
 
     private const int MonitorBufferCapacity = 16;
@@ -36,6 +42,9 @@ internal sealed class GridRenderer : IDisposable
 
     private const int ZoneBufferCapacity = WorkingSpaces.SlotCount;
     private const int ZoneStructBytes = 16;
+    private const int GuideBufferCapacity = 32;
+    private const int ClusterBufferCapacity = 256;
+    private const int VisualStructBytes = 16;
 
     [StructLayout(LayoutKind.Sequential)]
     private struct GridConstants
@@ -51,6 +60,10 @@ internal sealed class GridRenderer : IDisposable
         public int IsPrimary;
         public int ZoneCount;
         public int _pad1;
+        public int GuideCount;
+        public int ClusterCount;
+        public int DrawGrid;
+        public int _pad2, _pad3;
     }
 
     private readonly System.Diagnostics.Stopwatch _clock = System.Diagnostics.Stopwatch.StartNew();
@@ -61,10 +74,23 @@ internal sealed class GridRenderer : IDisposable
     public static bool CompileShaders()
     {
         Compiler.Compile(ShaderSource, "VSMain", "", "vs_5_0", out var vsBlob, out var vsErr);
-        if (vsBlob == null) { vsErr?.Dispose(); return false; }
+        if (vsBlob == null)
+        {
+            string error = vsErr == null ? "No compiler diagnostics were returned." : Encoding.UTF8.GetString(vsErr.AsSpan()).TrimEnd('\0');
+            vsErr?.Dispose();
+            throw new InvalidOperationException($"Grid vertex shader compilation failed: {error}");
+        }
+        vsErr?.Dispose();
 
         Compiler.Compile(ShaderSource, "PSMain", "", "ps_5_0", out var psBlob, out var psErr);
-        if (psBlob == null) { vsBlob.Dispose(); psErr?.Dispose(); return false; }
+        if (psBlob == null)
+        {
+            string error = psErr == null ? "No compiler diagnostics were returned." : Encoding.UTF8.GetString(psErr.AsSpan()).TrimEnd('\0');
+            vsBlob.Dispose();
+            psErr?.Dispose();
+            throw new InvalidOperationException($"Grid pixel shader compilation failed: {error}");
+        }
+        psErr?.Dispose();
 
         _vsBytecode = vsBlob.AsSpan().ToArray();
         _psBytecode = psBlob.AsSpan().ToArray();
@@ -91,6 +117,11 @@ cbuffer GridCB : register(b0)
     int isPrimary;
     int zoneCount;
     int _pad1;
+    int guideCount;
+    int clusterCount;
+    int drawGrid;
+    int _pad2;
+    int _pad3;
 };
 
 struct MonitorRect
@@ -106,6 +137,22 @@ struct ZoneRect
     float2 mx;
 };
 StructuredBuffer<ZoneRect> zones : register(t1);
+
+struct GuideData
+{
+    float position;
+    float start;
+    float end;
+    float isVertical;
+};
+StructuredBuffer<GuideData> guides : register(t2);
+
+struct ClusterRect
+{
+    float2 mn;
+    float2 mx;
+};
+StructuredBuffer<ClusterRect> clusters : register(t3);
 
 struct VSOut
 {
@@ -243,6 +290,10 @@ float4 PSMain(VSOut input) : SV_Target
     float2 screenPos = input.uv * float2(screenW, screenH);
 
     float2 worldPos = (screenPos + float2(passOffX, passOffY)) / zoom + camPos;
+    float3 color = float3(0.0, 0.0, 0.0);
+    float visualAlpha = 0.0;
+    if (drawGrid != 0)
+    {
 
     // === Adaptive grid spacing (doubles per zoom level) ===
     float logZoom = log2(zoom * 100.0 / 80.0);
@@ -276,7 +327,7 @@ float4 PSMain(VSOut input) : SV_Target
     // === Nebula background (screen-fixed, fades in at max zoom-out) ===
     float nebulaBlend = smoothstep(0.7, 0.05, zoom);
     float2 nebulaUV = input.uv * float2(screenW / screenH, 1.0) - float2(panAccumX, panAccumY) * 0.000002;
-    float3 color = lerp(float3(0.04, 0.045, 0.05), nebula(nebulaUV, time), nebulaBlend);
+    color = lerp(float3(0.04, 0.045, 0.05), nebula(nebulaUV, time), nebulaBlend);
 
     // === Grid lines (exclusive priority chain — no overlaps) ===
     float3 gridGlow = float3(0, 0, 0);
@@ -364,8 +415,52 @@ float4 PSMain(VSOut input) : SV_Target
             color += zoneColor * (1.0 - smoothstep(0.5, 1.5, abs(sd))) * 0.9;
         }
     }
+    }
 
-    return float4(color, 1.0);
+    if (guideCount > 0)
+    {
+        for (int gi = 0; gi < guideCount; gi++)
+        {
+            float isVertical = guides[gi].isVertical;
+            float coordinate = isVertical != 0.0
+                ? (guides[gi].position - camPos.x) * zoom - passOffX
+                : (guides[gi].position - camPos.y) * zoom - passOffY;
+            float start = isVertical != 0.0
+                ? (guides[gi].start - camPos.y) * zoom - passOffY
+                : (guides[gi].start - camPos.x) * zoom - passOffX;
+            float end = isVertical != 0.0
+                ? (guides[gi].end - camPos.y) * zoom - passOffY
+                : (guides[gi].end - camPos.x) * zoom - passOffX;
+            float axis = isVertical != 0.0 ? screenPos.x : screenPos.y;
+            float span = isVertical != 0.0 ? screenPos.y : screenPos.x;
+            float guideLineMask = 1.0 - smoothstep(0.7, 1.8, abs(axis - coordinate));
+            float inSpan = step(min(start, end), span) * step(span, max(start, end));
+            float mask = guideLineMask * inSpan;
+            color += float3(1.0, 0.72, 0.18) * mask * 0.95;
+            visualAlpha = max(visualAlpha, mask);
+        }
+    }
+
+    if (clusterCount > 0)
+    {
+        for (int ci = 0; ci < clusterCount; ci++)
+        {
+            float2 s0 = (clusters[ci].mn - camPos) * zoom - float2(passOffX, passOffY);
+            float2 s1 = (clusters[ci].mx - camPos) * zoom - float2(passOffX, passOffY);
+            float2 centre = 0.5 * (s0 + s1);
+            float2 halfSize = 0.5 * (s1 - s0);
+            float2 q = abs(screenPos - centre) - halfSize;
+            float outsideDistance = length(max(q, float2(0.0, 0.0)));
+            float insideDistance = min(max(q.x, q.y), 0.0);
+            float border = 1.0 - smoothstep(1.0, 2.2, abs(outsideDistance + insideDistance));
+            float inside = step(max(q.x, q.y), 0.0);
+            color = lerp(color, float3(0.05, 0.55, 0.95), inside * 0.10);
+            color += float3(0.05, 0.72, 1.0) * border * 0.9;
+            visualAlpha = max(visualAlpha, max(border, inside * 0.10));
+        }
+    }
+
+    return float4(color, drawGrid != 0 ? 1.0 : visualAlpha);
 }
 ";
 
@@ -396,6 +491,8 @@ float4 PSMain(VSOut input) : SV_Target
         CreateConstantBuffer();
         CreateMonitorBuffer();
         CreateZoneBuffer();
+        CreateGuideBuffer();
+        CreateClusterBuffer();
         return true;
     }
 
@@ -467,6 +564,36 @@ float4 PSMain(VSOut input) : SV_Target
         _zoneSrv = _device.CreateShaderResourceView(_zoneBuffer, srvDesc);
     }
 
+    private void CreateGuideBuffer()
+    {
+        _guideBuffer = CreateVisualBuffer(GuideBufferCapacity, out _guideSrv);
+    }
+
+    private void CreateClusterBuffer()
+    {
+        _clusterBuffer = CreateVisualBuffer(ClusterBufferCapacity, out _clusterSrv);
+    }
+
+    private ID3D11Buffer CreateVisualBuffer(int capacity, out ID3D11ShaderResourceView? srv)
+    {
+        var buffer = _device!.CreateBuffer(new BufferDescription
+        {
+            ByteWidth = (uint)(capacity * VisualStructBytes),
+            BindFlags = BindFlags.ShaderResource,
+            Usage = ResourceUsage.Dynamic,
+            CPUAccessFlags = CpuAccessFlags.Write,
+            MiscFlags = ResourceOptionFlags.BufferStructured,
+            StructureByteStride = (uint)VisualStructBytes
+        });
+        srv = _device.CreateShaderResourceView(buffer, new ShaderResourceViewDescription
+        {
+            Format = Format.Unknown,
+            ViewDimension = ShaderResourceViewDimension.Buffer,
+            Buffer = new BufferShaderResourceView { FirstElement = 0, NumElements = (uint)capacity }
+        });
+        return buffer;
+    }
+
     public volatile bool DrawGrid = true;
 
     /// <summary>
@@ -498,6 +625,12 @@ float4 PSMain(VSOut input) : SV_Target
     private readonly float[] _zones = new float[ZoneBufferCapacity * 4];
     private volatile int _zoneCount;
     private readonly object _zonesLock = new();
+    private readonly float[] _guides = new float[GuideBufferCapacity * 4];
+    private volatile int _guideCount;
+    private readonly object _guidesLock = new();
+    private readonly float[] _clusters = new float[ClusterBufferCapacity * 4];
+    private volatile int _clusterCount;
+    private readonly object _clustersLock = new();
 
     public void SetDpiScale(float scale) => _dpiScale = scale;
     public void ResetClock() => _clock.Restart();
@@ -538,6 +671,39 @@ float4 PSMain(VSOut input) : SV_Target
                 _zones[i * 4 + 3] = (float)(zones[i].Y + zones[i].H);
             }
             _zoneCount = count;
+        }
+    }
+
+    public void SetSnapVisuals(
+        IReadOnlyList<SnapGuide>? guides,
+        IReadOnlyList<WorldRect>? clusterRects)
+    {
+        int guideCount = Math.Min(guides?.Count ?? 0, GuideBufferCapacity);
+        lock (_guidesLock)
+        {
+            for (int i = 0; i < guideCount; i++)
+            {
+                var guide = guides![i];
+                _guides[i * 4] = (float)guide.Position;
+                _guides[i * 4 + 1] = (float)guide.Start;
+                _guides[i * 4 + 2] = (float)guide.End;
+                _guides[i * 4 + 3] = guide.IsVertical ? 1f : 0f;
+            }
+            _guideCount = guideCount;
+        }
+
+        int clusterCount = Math.Min(clusterRects?.Count ?? 0, ClusterBufferCapacity);
+        lock (_clustersLock)
+        {
+            for (int i = 0; i < clusterCount; i++)
+            {
+                var rect = clusterRects![i];
+                _clusters[i * 4] = (float)rect.X;
+                _clusters[i * 4 + 1] = (float)rect.Y;
+                _clusters[i * 4 + 2] = (float)(rect.X + rect.W);
+                _clusters[i * 4 + 3] = (float)(rect.Y + rect.H);
+            }
+            _clusterCount = clusterCount;
         }
     }
 
@@ -667,6 +833,30 @@ float4 PSMain(VSOut input) : SV_Target
     {
         if (_context == null || _swapChain == null) return;
 
+        int guideCount;
+        lock (_guidesLock)
+        {
+            guideCount = _guideCount;
+            if (guideCount > 0)
+            {
+                var mapped = _context.Map(_guideBuffer!, MapMode.WriteDiscard);
+                Marshal.Copy(_guides, 0, mapped.DataPointer, guideCount * 4);
+                _context.Unmap(_guideBuffer!);
+            }
+        }
+
+        int clusterCount;
+        lock (_clustersLock)
+        {
+            clusterCount = _clusterCount;
+            if (clusterCount > 0)
+            {
+                var mapped = _context.Map(_clusterBuffer!, MapMode.WriteDiscard);
+                Marshal.Copy(_clusters, 0, mapped.DataPointer, clusterCount * 4);
+                _context.Unmap(_clusterBuffer!);
+            }
+        }
+
         var cbMapped = _context.Map(_constantBuffer!, MapMode.WriteDiscard);
         var constants = new GridConstants
         {
@@ -679,7 +869,10 @@ float4 PSMain(VSOut input) : SV_Target
             PassOffX = _passOffX, PassOffY = _passOffY,
             MonitorCount = _monitorCount,
             IsPrimary = _isPrimary,
-            ZoneCount = _zoneCount
+            ZoneCount = _zoneCount,
+            GuideCount = guideCount,
+            ClusterCount = clusterCount,
+            DrawGrid = DrawGrid ? 1 : 0
         };
         Marshal.StructureToPtr(constants, cbMapped.DataPointer, false);
         _context.Unmap(_constantBuffer!);
@@ -707,13 +900,15 @@ float4 PSMain(VSOut input) : SV_Target
         _context.OMSetRenderTargets(_rtv!);
         _context.RSSetViewport(0, 0, _width, _height);
 
-        if (DrawGrid)
+        if (DrawGrid || guideCount > 0 || clusterCount > 0)
         {
             _context.VSSetShader(_vertexShader);
             _context.PSSetShader(_pixelShader);
             _context.PSSetConstantBuffer(0, _constantBuffer);
             _context.PSSetShaderResource(0, _monitorSrv!);
             _context.PSSetShaderResource(1, _zoneSrv!);
+            _context.PSSetShaderResource(2, _guideSrv!);
+            _context.PSSetShaderResource(3, _clusterSrv!);
             _context.IASetPrimitiveTopology(PrimitiveTopology.TriangleList);
             _context.Draw(FullscreenTriangleVertexCount, 0);
         }
@@ -751,6 +946,10 @@ float4 PSMain(VSOut input) : SV_Target
         _monitorBuffer?.Dispose();
         _zoneSrv?.Dispose();
         _zoneBuffer?.Dispose();
+        _guideSrv?.Dispose();
+        _guideBuffer?.Dispose();
+        _clusterSrv?.Dispose();
+        _clusterBuffer?.Dispose();
         _pixelShader?.Dispose();
         _vertexShader?.Dispose();
         _swapChain?.Dispose();

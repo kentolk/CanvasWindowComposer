@@ -151,6 +151,7 @@ internal sealed class OverviewManager : IDisposable, IOverviewController
         // (and cancels an in-flight resize whose target was destroyed).
         _input.CloseWindowHotkey += OnCloseWindowHotkey;
         _mainCanvas.WindowRemoved += OnCanvasWindowRemoved;
+        _mainCanvas.SnapVisualsChanged += UpdateSnapVisuals;
     }
 
     private void OnConfigChanged()
@@ -218,6 +219,7 @@ internal sealed class OverviewManager : IDisposable, IOverviewController
             p.Grid?.SetScreenLayout(p.OriginX, p.OriginY, p.Screen.Primary, monitors);
             p.Grid?.SetZones(zones);
         }
+        UpdateSnapVisuals();
     }
 
     private void EnsurePasses()
@@ -1037,6 +1039,12 @@ internal sealed class OverviewManager : IDisposable, IOverviewController
             _mainCanvas.SetSnapVisuals(Array.Empty<SnapGuide>(), Array.Empty<WorldRect>());
     }
 
+    private void UpdateSnapVisuals()
+    {
+        foreach (var pass in _passes)
+            pass.Grid?.SetSnapVisuals(_mainCanvas.ActiveSnapGuides, _mainCanvas.ActiveClusterRects);
+    }
+
     private void GoToWindow(IntPtr hWnd, WorldRect world)
     {
         if (_mainCanvas.IsCollapsed(hWnd))
@@ -1053,6 +1061,7 @@ internal sealed class OverviewManager : IDisposable, IOverviewController
         _appConfig.Changed -= OnConfigChanged;
         _input.CloseWindowHotkey -= OnCloseWindowHotkey;
         _mainCanvas.WindowRemoved -= OnCanvasWindowRemoved;
+        _mainCanvas.SnapVisualsChanged -= UpdateSnapVisuals;
 
         if (CurrentMode != OverviewMode.Hidden)
             TransitionTo(OverviewMode.Hidden, syncCameraOnClose: false);
