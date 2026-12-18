@@ -135,6 +135,13 @@
 - Alt+ЛКМ теперь ставит верх окна с `WindowSnap.GapPx` от верхней границы монитора, если курсор не касается верхней зоны. Касание курсором по-прежнему максимизирует окно до рабочей области; maximize сохраняет штатную геометрию и gap не добавляет.
 - **Регрессии:** тесты на многократное движение указателя за минимальный размер, snap min-edge/top-edge с сохранением противоположной стороны, отсутствие второго resize на отпускании, верхний gap и отдельное сохранение maximize по mouse-poke.
 
+## Удаление pseudo-fullscreen Ctrl+Alt+F (решение от 2026-12-19, подтверждено пользователем)
+
+- Функция из шага 2.3 удалена как дубликат `Alt+M` (Fit на OS-focused окно): из `WindowLayoutActions` убраны `TogglePseudoFullscreen`, авто-выход по `CameraChanged`, `RestorePseudoFullscreen` и `BoundsFor`; `CanvasNavigator` больше не подписывается на хоткей.
+- `IInputRouter`/`Win32InputRouter`/`FakeInputRouter`: событие `PseudoFullscreenHotkey` удалено. В `MessageWindow` id 25 выведен из эксплуатации (retired) — не назначен и не переиспользуется; Ctrl+Alt+E (ToggleCursorPan, шаг 5.2) получил новый id 59. Ids 26–29 (Shift+Ctrl+Alt+Arrows nudge) не изменены.
+- `Tests\PseudoFullscreenTests.cs` (18 тестов) удалён вместе с функцией; базовая линия 621 → 603 passed, 0 failed/skipped.
+- Решение зафиксировано по вопросу пользователя 2026-12-19: удаление намеренное и сохранено (не откат).
+
 ## Итоговая проверка и коммиты
 
 - xUnit: **551 до фаз 3–4 → 596 после фаз и аудита → 609 после 5.1 → 614 после первых регрессионных исправлений → 615 после отключения unsolicited focus-pan → 619 после первого исправления resize/snap → 621 после исправления верхнего gap**; финально 0 failed, 0 skipped.

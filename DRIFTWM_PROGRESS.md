@@ -13,7 +13,7 @@ Branch: `feat/driftwm-parity` | Base commit: `ed41128` | Started: 2026-12-17
 - [x] AD-HOC 2026-12-18 (user request batch): Alt+LMB live snap (WindowSnap: neighbour edges 5px gap, threshold 20px, screen-edge flush, top-edge poke maximizes to the working area; whole-rect shift, applied on every move AND on release); Alt+RMB edge-zone delta resize (grab the side, not the corner; delta from grab point, no jump to cursor); Alt+M retargeted to the OS-focused window (IWindowApi.GetForegroundWindow) with the camera/zoom never touched; Shift+Alt+MMB retargeted to ShrinkToMinimumSpace (400x300 in place, else teleport to the nearest neighbour-adjacent free spot at that neighbour's size); xUnit tests — COMMIT: f6529d1 (gestures) + 97654b9 (layout/hotkeys)
 - [x] AD-HOC 2026-12-18 (batch 2, user request): cursor-driven top poke (#11), AltSnap percentage resize zones (#12), Alt+RMB resize snap (#14), all remaining 12px gaps → 5px — COMMIT: fd5d236; MMB stretch/teleport rework (#13) + workspace spread (#15) — COMMIT: a31ba44; position persistence (#16) + exit-to-monitors (#17, verified the existing Reset() solution instead of recreating) — COMMIT: this commit.
 
-- [x] **3.1** — Bookmarks, anchors, Home toggle, and drag-along jump (`feat(nav): add bookmarks, anchors, Home toggle, and drag-along jump`)
+- [x] **3.1** — Bookmarks, anchors, Home toggle, and drag-along jump (`feat(nav): add bookmarks, anchors, Home toggle, and drag-along jump`) — COMMIT: 8eeb458
   - Extended the existing `WindowPositionStore` JSON persistence (backward-compatible with its original window-position dictionary): `Home` point `(X, Y, Zoom)` + previous-before-home toggle, `Bookmarks` dict (`"1"`..`"9"`), and `Anchors` list `(Id, Name, X, Y)`. No second persistence store.
   - Methods: `SaveBookmark`, `GetBookmark`, `RemoveBookmark`, `ToggleHome`, `ComputeMoveWindowToBookmark`; tolerate missing/malformed JSON without crashing.
   - Drag-along: if jumping to a bookmark/Home while dragging a window, shift the dragged window by the same camera delta.
@@ -21,7 +21,7 @@ Branch: `feat/driftwm-parity` | Base commit: `ed41128` | Started: 2026-12-17
   - Tests extend `WindowPositionStoreTests`, `WorkspaceManagerTests`, and `WindowGestureCoordinatorTests`.
   - Bindings: `Alt+1..9` jumps, `Alt+Shift+F1..F9` saves, `Alt+A` toggles Home. The save family avoids existing `Shift+Alt+1..5` Working Space teleport bindings.
 
-- [x] **3.2** — Directional cone search across windows and anchors (`feat(nav): add directional cone search across windows and anchors`)
+- [x] **3.2** — Directional cone search across windows and anchors (`feat(nav): add directional cone search across windows and anchors`) — COMMIT: a32d91b
   - Extended the existing pure `CanvasNavigation`/`FindNeighbour` path with `NavTarget` and `FindNextInDirection`; no parallel `SpatialNavigation` implementation or duplicate key route.
   - Skip self, `Minimized`, `PinnedToScreen`, and `Widget` (`Fixed`/`Movable`).
   - Cone rule: vector from origin center to candidate center has `main > 0` and `|perp| <= main * 1.5` (fallback to half-plane `main > 0` when cone is empty); score = `main + perp * 2.0`.
@@ -29,7 +29,7 @@ Branch: `feat/driftwm-parity` | Base commit: `ed41128` | Started: 2026-12-17
   - Tests added to `Tests\CanvasNavigationTests.cs` (4 directions, alignment, fallback half-plane, exclusions, anchors, empty result).
   - Bindings: `Ctrl+Alt+Left/Right/Up/Down` and `Ctrl+Alt+A/D/W/S` (left/right/up/down).
 
-- [x] **3.3** — Hold-to-commit MRU switcher and minimal-scroll hook (`feat(nav): add hold-to-commit MRU switcher and minimal-scroll hook`)
+- [x] **3.3** — Hold-to-commit MRU switcher and minimal-scroll hook (`feat(nav): add hold-to-commit MRU switcher and minimal-scroll hook`) — COMMIT: 0435a29
   - Extended the existing `Canvas` Z-order/WindowRemoved tracking with MRU cycle operations; no parallel tracker. Candidates skip minimized, pinned, widgets, and navigation-excluded windows.
   - Optional `EnableMruSwitcher=false` config registers `Ctrl+Alt+Space`: hold to cycle every 100ms, release Space to activate. OS `Alt+Tab` is not intercepted or changed.
   - Removed automatic cluster-aware camera movement on focus. `FollowFocusedWindows` is now opt-in and defaults to false; when explicitly enabled it only brings fully off-screen windows into view.
@@ -38,7 +38,7 @@ Branch: `feat/driftwm-parity` | Base commit: `ed41128` | Started: 2026-12-17
 
 #### Phase 4 — Snap Clusters
 
-- [x] **4.1** — Pure `SnapCluster` solver with magnetic snap and guides (`feat(clusters): add pure SnapCluster solver with magnetic snap and guides`)
+- [x] **4.1** — Pure `SnapCluster` solver with magnetic snap and guides (`feat(clusters): add pure SnapCluster solver with magnetic snap and guides`) — COMMIT: f533772
   - Zero Win32/WinForms; reuse existing `WindowSnap` constants/conventions where applicable and use **`gap = 5`** (NOT `12`).
   - `FindCluster(windows, rootHwnd, gap=5, epsilon=4)`: BFS where parallel edges are within `gap ± epsilon` and perpendicular overlap `> 0` (skip `Minimized`, `PinnedToScreen`, `Widget.Fixed`).
   - `ComputeSnap(movingRect, movingHwnds, neighbors, gap=5, snapThreshold=20)`: independent X/Y snap to neighbor edges+gap, aligned edges, and centers; returns snapped coords + `SnapGuide(bool IsVertical, double Position, double Start, double End)` list.
@@ -47,7 +47,7 @@ Branch: `feat/driftwm-parity` | Base commit: `ed41128` | Started: 2026-12-17
   - Tests: `Tests\SnapClusterTests.cs` (single, pair, L-shape, disjoint islands, epsilon, X/Y snap, proportional resize clamp, negative coords, snap stops).
   - Implemented as pure `Source\Core\SnapCluster.cs`; build succeeds; **583 passed**, 0 failed/skipped.
 
-- [x] **4.2** — Integrate snap clusters into drag, resize, overview, and focus (`feat(clusters): integrate snap clusters into drag, resize, and focus`)
+- [x] **4.2** — Integrate snap clusters into drag, resize, overview, and focus (`feat(clusters): integrate snap clusters into drag, resize, and focus`) — COMMIT: 125ecfc
   - Keep existing `Alt+LMB` live snap (`#11` top-edge poke), `Alt+RMB` percentage edge-zone delta resize (`#12`), resize snap (`#14`), and `Shift+Alt+MMB` (`#13`) intact.
   - Global `Alt+LMB`: holding Shift moves the connected cluster; ordinary single-window drag uses `SnapCluster.ComputeSnap` guides and retains `WindowSnap` top-poke/screen-edge behavior.
   - Global `Alt+RMB`: holding Shift applies proportional cluster resize while preserving the existing edge-zone controller and `WindowSnap` resize snapping.
@@ -56,7 +56,7 @@ Branch: `feat/driftwm-parity` | Base commit: `ed41128` | Started: 2026-12-17
   - Cluster membership remains in gesture/navigation behavior, but focus no longer centers or minimally scrolls the camera based on cluster membership.
   - Integration tests cover cluster move, proportional resize, camera-jump drag-along, snap-stop, overview cluster filtering and list transforms. Build succeeds; **590 passed**, 0 failed/skipped.
 
-- [x] **4.3** — Render snap guide lines and cluster highlight (`feat(overlay): render snap guide lines and cluster highlight`)
+- [x] **4.3** — Render snap guide lines and cluster highlight (`feat(overlay): render snap guide lines and cluster highlight`) — COMMIT: eafc2d6
   - Reuse the project's existing overlay renderer (D3D11 or GDI+ from `DRIFTWM_ARCHITECTURE.md` — do NOT add a second renderer).
   - Existing D3D11 `GridRenderer` renders active `SnapGuide` lines and cluster bounds from `Canvas` state; capped structured buffers are synchronized with the render thread, clear safely for null/empty state, and are released on disposal.
   - Shader compilation failures now surface compiler diagnostics instead of silently disabling the overlay.
@@ -64,7 +64,7 @@ Branch: `feat/driftwm-parity` | Base commit: `ed41128` | Started: 2026-12-17
 
 #### Phase 5 — Edge Pan
 
-- [x] **5.1** — Pure `EdgePanController` with inter-monitor dwell delay (`feat(edgepan): add pure EdgePanController with inter-monitor dwell delay`)
+- [x] **5.1** — Pure `EdgePanController` with inter-monitor dwell delay (`feat(edgepan): add pure EdgePanController with inter-monitor dwell delay`) — COMMIT: 9d21c43
   - Config: `Enabled`, `EdgeThicknessPx=4`, `SpeedPxPerSec=900`, `InterMonitorDelayMs=200`.
   - `Tick(cursorX, cursorY, monitors, nowMs, isDraggingWindow)` returns `(int dx, int dy)` with sub-pixel accumulators; clamp `dt` to `50ms`.
   - Edges touching another monitor (seam) require dwelling `InterMonitorDelayMs` before panning and reset on leave.
@@ -166,7 +166,9 @@ Branch: `feat/driftwm-parity` | Base commit: `ed41128` | Started: 2026-12-17
 - `Alt+RMB` — Edge-zone delta resize (`#12`) + resize snap (`#14`)
 - `Alt+M` — Fit toggle on OS-focused window (camera/zoom untouched)
 - `Shift+Alt+MMB` — Shrink/stretch/teleport rework (`#13`)
-- `Ctrl+Alt+F` — Pseudo-fullscreen toggle (`MessageWindow` id `25`)
+- `Alt+1..9` — jump to bookmark slot 1–9 (`MessageWindow` ids `30–38`); `Alt+Shift+F1..F9` — save bookmark (ids `39–47`); `Alt+A` — Home toggle (id `48`).
+- `Ctrl+Alt+A/D/W/S` — directional-navigation aliases (W=up, A=left, S=down, D=right; ids `55–58`), same cone search as `Ctrl+Alt+Arrows` (ids `4–7`).
+- `Ctrl+Alt+F` — RETIRED 2026-12-19: pseudo-fullscreen removed as a duplicate of Alt+M; `MessageWindow` id `25` stays unassigned — do not reuse it.
 - `Shift+Ctrl+Alt+Arrows` — `NudgeWindow` `40px` (`MessageWindow` ids `26–29`)
 - `Ctrl+Alt+Space` — optional MRU cycle (hold; release Space to activate; `EnableMruSwitcher=true`). The system `Alt+Tab` remains unchanged.
 - `Ctrl+Shift+Arrow` — move the front-most tracked window to the next snap stop (5px gap; distinct from navigation/nudge).
@@ -179,6 +181,7 @@ Branch: `feat/driftwm-parity` | Base commit: `ed41128` | Started: 2026-12-17
 - Step 2.3 hotkeys: pseudo-fullscreen = Ctrl+Alt+F (NOT Alt+F — Alt+F is the File-menu mnemonic in most Windows apps and a global registration would steal it everywhere); nudge = Shift+Ctrl+Alt+Arrow (Ctrl+Alt+Arrow already belongs to window navigation; the save family owns Shift+Ctrl+Alt+digits, arrows were free). Ids 25-29, no new collisions.
 - Step 2.3: TogglePseudoFullscreen does NOT move the camera (unlike Alt+M) — the window's world rect is the camera-inverse projection of the monitor's full Bounds, so it covers that monitor at any zoom. The spec's "auto-exit on any camera change but NOT by Toggle itself" is satisfied structurally: Toggle never calls SetView, so it cannot trigger the reset. The reset handler restores the saved rect and calls canvas.Commit() so the real windows reproject synchronously.
 - Step 2.3: single-window invariant — pressing the hotkey on a second window rolls back the first. Pinned targets are also ignored (consistent with fit/fill; pinned windows don't move with the camera). Nudge targets the front-most tracked window by ZOrder stamp (same signal as Alt+M), not OS focus; nudging a pseudo-fullscreen window moves its world rect but keeps the flag — the next camera change restores the PRE-pfs rect (the nudge is lost). No config flags for these hotkeys (spec did not require any).
+- Removal (2026-12-19, user-confirmed): pseudo-fullscreen (Ctrl+Alt+F, step 2.3) was removed as a duplicate of Alt+M. Gone: `TogglePseudoFullscreen`/`OnCameraChanged`/`RestorePseudoFullscreen`/`BoundsFor` from `WindowLayoutActions`, `PseudoFullscreenHotkey` from `IInputRouter`/`Win32InputRouter`/`FakeInputRouter`, and `Tests\PseudoFullscreenTests.cs` (18 tests) together with the feature. `MessageWindow` id 25 is retired (unassigned, not reused — Ctrl+Alt+E ToggleCursorPan took id 59); nudge ids 26–29 unchanged. Baseline 621 → 603.
 - AD-HOC batch (2026-12-18, user request): Alt+LMB live snap is a whole-rect shift — the triggered edge lands on the neighbour edge ± 5px gap (threshold 20px), the window keeps its size; screen edges snap flush and a top-edge poke maximizes to the working area; the snap is re-applied on release so it survives the gesture end. Alt+RMB resize hit-tests the grab point into an edge/corner zone (12px threshold; interior grab takes the nearest edge) and resizes by the cursor's DELTA from the grab point, so the grabbed edge follows the mouse direction instead of jumping to it. Alt+M now targets the OS foreground window (IWindowApi.GetForegroundWindow) and never touches the camera/zoom — repeated presses only toggle the focused window's rect; no focus = no-op. Shift+Alt+MMB (ShrinkToMinimumSpace) shrinks the window under the cursor to 400x300 in place when the space around it can hold it, else teleports to the nearest neighbour-adjacent free spot (5px gap) and takes that neighbour's size. ToggleFillFreeSpace remains as a tested model method but the hotkey no longer calls it (kept per the never-delete-tests rule).
 - AD-HOC batch 2, part 2 (2026-12-18, user request): Shift+Alt+MMB is now StretchOrTeleport — it stretches the window into the largest free rect on its monitor (working area minus neighbours, 5px gap) when that rect is at least 400x300, else teleports it to the nearest neighbour-adjacent spot in space (5px gap, possibly off-screen) and copies that neighbour's size; the old shrink-to-400x300-in-place behaviour is gone. Ctrl+Alt+1-5 (MoveFocusedWindow) spreads the moved window to the right of the windows already in the target zone (5px gap, zone top edge); the row keeps extending right past the zone edge when the zone fills up, so windows never stack at the zone origin.
 - AD-HOC batch 2, part 3 (2026-12-18, user request): #16 position persistence — WindowPositionStore (window_positions.json in the config dir; two key tiers: "process|title" primary, bare "process" fallback; Set writes both tiers, TryGet checks primary then fallback). WindowManager.SavePositions() runs in TrayApp.OnExit BEFORE _wm.Reset() — Reset would otherwise overwrite the saved arrangement with post-clamp monitor positions. RestoreSavedPosition runs in DiscoverNewWindows between RegisterWindow and ApplyWindowRules, so an explicit rule still wins over a saved position. Saved in world coords; at startup the camera is identity so world==screen. #17 exit-to-monitors: the EXISTING WindowManager.Reset() already implements it (off-screen tracked windows clamped into the nearest monitor by centre distance, size unchanged, minimized/pinned/hidden skipped; TrayApp.OnExit calls it) — verified, not recreated; added a size-preservation assertion to Reset_BringsOffScreenWindowsBackWhereTheUserCanReachThem. Known limitation: Reset skips minimized windows (IsWindowActive), so a minimized off-screen window stays off-screen until restored — still reachable via taskbar/Alt-Tab.
@@ -196,6 +199,7 @@ Branch: `feat/driftwm-parity` | Base commit: `ed41128` | Started: 2026-12-17
 - xUnit tests (post-ad-hoc-batch-2 gestures+gaps): 537 passed, 0 failed, 0 skipped (+7 WindowSnapTests net: mouse-poke ×2, resize-snap ×6, one old top-poke test retargeted; +2 WindowGestureControllerTests corner/centre-band; +1 WindowGestureCoordinatorTests resize-snap; retargeted for the 5px gap: WindowPlacementSolverTests ×5, WindowLayoutActionsTests ×4, WindowManagerRuleTests ×2) (2026-12-18).
 - xUnit tests (post-ad-hoc-batch-2 MMB+workspace): 540 passed, 0 failed, 0 skipped (+1 WindowLayoutActionsTests StretchOrTeleport_NeighbourAbove, +2 WorkspaceManagerTests spread tests; retargeted: 4 ShrinkToMinimumSpace tests → StretchOrTeleport semantics) (2026-12-18).
 - xUnit tests (post-ad-hoc-batch-2 persistence): 551 passed, 0 failed, 0 skipped (+7 WindowPositionStoreTests store tests, +4 WM integration tests in the same file; +2 size assertions in Reset_BringsOffScreenWindowsBackWhereTheUserCanReachThem for #17 no-resize) (2026-12-18).
+- xUnit tests (post-pseudo-fullscreen-removal, 2026-12-19): 603 passed, 0 failed, 0 skipped — phases 3–5.1, the audit, and the focus/resize/top-gap fixes grew the suite 551 → 621 (per-step counts above and in `changes.md`); `Tests\PseudoFullscreenTests.cs` (18 tests) was then deleted together with the removed pseudo-fullscreen feature (621 → 603; removal user-confirmed 2026-12-19).
 - Build: `dotnet build --nologo -v q` succeeded, 0 warnings, 0 errors.
 
 ## Whole-codebase audit
@@ -211,13 +215,13 @@ Branch: `feat/driftwm-parity` | Base commit: `ed41128` | Started: 2026-12-17
 - Anti-loop: max 3 fix attempts per step, then revert step's uncommitted edits and stop.
 
 ## Manual Checks
-- [ ] Phase 4.3: drag/resize a snapped window and confirm the active guide line appears; Shift-drag/resize a cluster and confirm the bounding outline tracks it across monitors; clear the gesture/filter and confirm the visuals disappear. Repeat with the grid hidden and after a display/DPI change.
+- [x] Phase 4.3: drag/resize a snapped window and confirm the active guide line appears; Shift-drag/resize a cluster and confirm the bounding outline tracks it across monitors; clear the gesture/filter and confirm the visuals disappear. Repeat with the grid hidden and after a display/DPI change. ✅ 2026-12-18
 - [x] Step 2.1: Alt+LMB drag moves a tracked window globally (outside overview); Alt+RMB resize on WS_THICKFRAME window (quadrant-anchored, min 200x100); gesture does NOT start on Fixed-widget/pinned/untracked windows or when a rule passes alt+left/alt+right; Esc cancels and restores; click passes through to app when gesture rejected. ✅ 2026-12-18
 - [x] Step 2.2: Alt+M snaps the front-most window to its monitor's working area (multi-monitor: lands on the monitor the window was on); Alt+M again restores; Alt+M does nothing when no window is tracked. Shift+Alt+MMB grows the window under the cursor into the free space (gap respected, neighbours on any side excluded); again restores. Alt+MMB still pans (Shift is what separates the gestures). DisableFitHotkey/DisableFillFreeSpace in config.ini take effect on hot reload. ✅ 2026-12-18
 - [x] Step 2.3: Ctrl+Alt+F pseudo-fullscreens the front-most window over the monitor's FULL bounds (taskbar strip covered); any pan/zoom/jump (including Alt+M's camera move) restores it; second press restores immediately; pressing on a second window rolls back the first. Shift+Ctrl+Alt+Arrow nudges the front-most window 40 screen px per press regardless of zoom; nothing happens when no window is tracked. ✅ 2026-12-18
 - [x] AD-HOC batch: Alt+LMB drag snaps to neighbour windows with a 5px gap, flush to screen edges, and maximizes when the cursor pokes the monitor top (mouse-driven, not window-edge); snap survives release. Alt+RMB grab on a side resizes only that edge (delta-following, no jump); corner grab resizes both axes (AltSnap percentage bands). Alt+M fits the focused window only (no focus = nothing), camera never jumps on repeated presses. Shift+Alt+MMB stretches the window into the largest free rect on its monitor (≥400x300), else teleports it to the nearest neighbour-adjacent spot and copies that neighbour's size. Ctrl+Alt+1-5 spreads the moved window to the right of the windows already in the zone (no stacking at the zone origin). ✅ 2026-12-18
-- [ ] AD-HOC batch 2 part 3: arrange windows, exit via tray → restart: windows return at their saved world positions (keyed process+title; a renamed title falls back to the process tier). Exit also clamps off-screen windows onto the nearest monitors without resizing (#17). Inspect %APPDATA%\CanvasWindowComposer\window_positions.json.
-- [ ] App launches, tray icon appears, single-instance mutex works.
+- [x] AD-HOC batch 2 part 3: arrange windows, exit via tray → restart: windows return at their saved world positions (keyed process+title; a renamed title falls back to the process tier). Exit also clamps off-screen windows onto the nearest monitors without resizing (#17). Inspect %APPDATA%\CanvasWindowComposer\window_positions.json. ✅ 2026-12-18
+- [x] App launches, tray icon appears, single-instance mutex works. ✅ 2026-12-18
 - [ ] Overview mode: pan/zoom/inertia, grid renders via D3D11 (no flicker on DPI change).
 - [ ] Minimap overlay renders and updates on window move/resize.
 - [ ] Hotkeys: Win+Arrow snap, Ctrl+Alt+G arrange, WS teleport/move/save (Shift+Ctrl+Alt+1-5), Esc.
