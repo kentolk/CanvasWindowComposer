@@ -59,6 +59,8 @@ internal sealed class Win32InputRouter : IInputRouter, IDisposable
     public event Action? ArrangeGridHotkey;
     public event Action? FitWindowHotkey;
     public event Action<int, int>? FillFreeSpaceRequested;
+    public event Action? PseudoFullscreenHotkey;
+    public event Action<NavDirection>? NudgeRequested;
 
     public event Action<int>? WorkspaceTeleport;
     public event Action<int>? WorkspaceMoveWindow;
@@ -115,6 +117,8 @@ internal sealed class Win32InputRouter : IInputRouter, IDisposable
             onMoveWindow:  slot => WorkspaceMoveWindow?.Invoke(slot),
             onReassign:    slot => WorkspaceReassign?.Invoke(slot));
         _msgWindow.RegisterCloseWindowHandler(() => CloseWindowHotkey?.Invoke());
+        _msgWindow.RegisterPseudoFullscreenHandler(() => PseudoFullscreenHotkey?.Invoke());
+        _msgWindow.RegisterNudgeHandlers(direction => NudgeRequested?.Invoke(direction));
         ApplyHotkeyConfig();
 
         config.Changed += OnConfigChanged;

@@ -6,10 +6,13 @@ namespace CanvasDesktop;
 /// <summary>
 /// Toggle-style layout actions: FitWindow (Alt+M) snaps a window to the
 /// working area of the monitor it is on; FillFreeSpace (Shift+Alt+middle
-/// click) grows it into the largest free rectangle on that monitor. Each
-/// action remembers the WorldRect a window had before its first toggle, so
-/// toggling again restores it. Pure model code — the consumer
-/// (<see cref="CanvasNavigator"/>) pushes the result to real windows.
+/// click) grows it into the largest free rectangle on that monitor;
+/// PseudoFullscreen (Ctrl+Alt+F) covers the monitor's full bounds and
+/// auto-exits on the next camera change. NudgeWindow shifts a window by a
+/// fixed screen-space step. Each toggle remembers the WorldRect a window
+/// had before its first toggle, so toggling again restores it. Pure model
+/// code — the consumer (<see cref="CanvasNavigator"/>) pushes the result to
+/// real windows.
 /// </summary>
 internal sealed class WindowLayoutActions : IDisposable
 {
@@ -18,22 +21,32 @@ internal sealed class WindowLayoutActions : IDisposable
     /// </summary>
     public const double DefaultGapPx = 12.0;
 
+    /// <summary>
+    /// Default screen-space step of <see cref="NudgeWindow"/>.
+    /// </summary>
+    public const double DefaultNudgeStepPx = 40.0;
+
     private readonly Canvas _canvas;
     private readonly TrackedWindowMetadata? _metadata;
     private readonly Dictionary<IntPtr, WorldRect> _savedFit = new();
     private readonly Dictionary<IntPtr, WorldRect> _savedFill = new();
+    private readonly Dictionary<IntPtr, WorldRect> _savedPfs = new();
+    private IntPtr _pseudoFullscreenHwnd;
 
     public WindowLayoutActions(Canvas canvas, TrackedWindowMetadata? metadata = null)
     {
         _canvas = canvas;
         _metadata = metadata;
         canvas.WindowRemoved += OnWindowRemoved;
+        canvas.CameraChanged += OnCameraChanged;
     }
 
     private void OnWindowRemoved(IntPtr hWnd)
     {
         _savedFit.Remove(hWnd);
         _savedFill.Remove(hWnd);
+        _savedPfs.Remove(hWnd);
+        if (_pseudoFullscreenHwnd == hWnd) _pseudoFullscreenHwnd = IntPtr.Zero;
     }
 
     /// <summary>
@@ -125,6 +138,90 @@ internal sealed class WindowLayoutActions : IDisposable
     }
 
     /// <summary>
+    /// Pseudo-fullscreen toggle: the first press saves the window's WorldRect
+    /// and expands it over the FULL bounds of the monitor it is on — not just
+    /// the working area, so the taskbar strip is covered too. The world rect is
+    /// the camera-inverse projection of the monitor bounds, so the window's
+    /// screen projection lands on that monitor at any zoom; the camera itself
+    /// does not move. Any later camera change (pan, zoom, jump) shifts the
+    /// projection off the monitor, so <see cref="OnCameraChanged"/> auto-exits
+    /// pseudo-fullscreen and restores the saved rect. The second press restores
+    /// it immediately. Only one window is pseudo-fullscreen at a time.
+    /// </summary>
+    public void TogglePseudoFullscreen(IScreens screens, IntPtr hWnd)
+    {
+        if (!IsEligibleTarget(hWnd)) return;
+        if (_metadata?.GetWidgetMode(hWnd) == WidgetMode.Fixed) return;
+
+        if (_pseudoFullscreenHwnd == hWnd)
+        {
+            RestorePseudoFullscreen();
+            return;
+        }
+
+        // Single-window invariant: leaving the previous one expanded would
+        // strand it over a monitor with no way back except a camera change.
+        if (_pseudoFullscreenHwnd != IntPtr.Zero)
+            RestorePseudoFullscreen();
+
+        var current = _canvas.Windows[hWnd];
+        _savedPfs[hWnd] = current;
+        _pseudoFullscreenHwnd = hWnd;
+
+        var (sx, sy) = _canvas.WorldToScreen(current.X, current.Y);
+        var bounds = BoundsFor(screens, sx, sy);
+
+        // World rect = inverse projection of the monitor bounds at the current
+        // camera/zoom, so the window projects onto the full monitor.
+        var (wx, wy) = _canvas.ScreenToWorld(bounds.X, bounds.Y);
+        var (ww, wh) = _canvas.ScreenToWorldSize(bounds.Width, bounds.Height);
+        _canvas.SetWindow(hWnd, wx, wy, ww, wh);
+    }
+
+    /// <summary>
+    /// Shift a tracked window by <paramref name="stepPx"/> screen pixels —
+    /// stepPx / zoom in world units — in <paramref name="direction"/>. No-op
+    /// for untracked windows.
+    /// </summary>
+    public static void NudgeWindow(Canvas canvas, IntPtr hWnd, NavDirection direction, double stepPx = DefaultNudgeStepPx)
+    {
+        if (!canvas.HasWindow(hWnd)) return;
+
+        double step = stepPx / canvas.Zoom;
+        var r = canvas.Windows[hWnd];
+        switch (direction)
+        {
+            case NavDirection.Left:  r.X -= step; break;
+            case NavDirection.Right: r.X += step; break;
+            case NavDirection.Up:    r.Y -= step; break;
+            case NavDirection.Down:  r.Y += step; break;
+        }
+        canvas.SetWindow(hWnd, r.X, r.Y, r.W, r.H);
+    }
+
+    /// <summary>
+    /// Auto-exit: any camera change moves the pseudo-fullscreen window's
+    /// projection off the monitor, so restore the saved rect and commit it to
+    /// the real windows. Toggle itself never changes the camera, so it cannot
+    /// trigger this — the "not by Toggle itself" exclusion is structural.
+    /// </summary>
+    private void OnCameraChanged()
+    {
+        if (_pseudoFullscreenHwnd == IntPtr.Zero) return;
+        RestorePseudoFullscreen();
+        _canvas.Commit();
+    }
+
+    private void RestorePseudoFullscreen()
+    {
+        if (_pseudoFullscreenHwnd == IntPtr.Zero) return;
+        if (_savedPfs.TryGetValue(_pseudoFullscreenHwnd, out var original))
+            _canvas.SetWindow(_pseudoFullscreenHwnd, original.X, original.Y, original.W, original.H);
+        _savedPfs.Remove(_pseudoFullscreenHwnd);
+        _pseudoFullscreenHwnd = IntPtr.Zero;
+    }
+
+    /// <summary>
     /// A window the layout actions may act on: tracked, ordinary (not
     /// minimized), and not pinned. Pinned windows deliberately do not move
     /// with the camera, so fitting one would desync the model from the screen.
@@ -141,26 +238,35 @@ internal sealed class WindowLayoutActions : IDisposable
     /// one whose centre is nearest when the point is outside every monitor.
     /// </summary>
     private static ScreenRect WorkingAreaFor(IScreens screens, int screenX, int screenY)
+        => ContainingOrNearest(screens.AllWorkingAreas, screenX, screenY);
+
+    /// <summary>
+    /// The full bounds of the monitor containing the screen point, or the
+    /// one whose centre is nearest when the point is outside every monitor.
+    /// </summary>
+    private static ScreenRect BoundsFor(IScreens screens, int screenX, int screenY)
+        => ContainingOrNearest(screens.AllBounds, screenX, screenY);
+
+    private static ScreenRect ContainingOrNearest(IReadOnlyList<ScreenRect> monitors, int screenX, int screenY)
     {
-        var areas = screens.AllWorkingAreas;
-        foreach (var wa in areas)
+        foreach (var m in monitors)
         {
-            if (screenX >= wa.X && screenX < wa.Right &&
-                screenY >= wa.Y && screenY < wa.Bottom)
-                return wa;
+            if (screenX >= m.X && screenX < m.Right &&
+                screenY >= m.Y && screenY < m.Bottom)
+                return m;
         }
 
         ScreenRect best = default;
         double bestDist = double.MaxValue;
-        foreach (var wa in areas)
+        foreach (var m in monitors)
         {
-            double cx = wa.X + wa.Width / 2.0 - screenX;
-            double cy = wa.Y + wa.Height / 2.0 - screenY;
+            double cx = m.X + m.Width / 2.0 - screenX;
+            double cy = m.Y + m.Height / 2.0 - screenY;
             double dist = cx * cx + cy * cy;
             if (dist < bestDist)
             {
                 bestDist = dist;
-                best = wa;
+                best = m;
             }
         }
         return best;
@@ -230,7 +336,10 @@ internal sealed class WindowLayoutActions : IDisposable
     public void Dispose()
     {
         _canvas.WindowRemoved -= OnWindowRemoved;
+        _canvas.CameraChanged -= OnCameraChanged;
         _savedFit.Clear();
         _savedFill.Clear();
+        _savedPfs.Clear();
+        _pseudoFullscreenHwnd = IntPtr.Zero;
     }
 }

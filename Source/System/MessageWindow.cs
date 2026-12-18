@@ -28,12 +28,24 @@ internal sealed class MessageWindow : NativeWindow, IDisposable
     // Alt+M FitWindow. Id 24: the working-space families occupy 9-23.
     private const int HOTKEY_FIT = 24;
 
+    // Ctrl+Alt+F pseudo-fullscreen (id 25) and Shift+Ctrl+Alt+Arrow nudge
+    // (ids 26-29). Ctrl+Alt rather than Alt+F for pseudo-fullscreen because
+    // Alt+F is the File-menu mnemonic in most Windows apps and a global
+    // registration would steal it everywhere; Shift+Ctrl+Alt+Arrow for nudge
+    // because Ctrl+Alt+Arrow already belongs to window navigation.
+    private const int HOTKEY_PSEUDO_FULLSCREEN = 25;
+    private const int HOTKEY_NUDGE_LEFT = 26;
+    private const int HOTKEY_NUDGE_RIGHT = 27;
+    private const int HOTKEY_NUDGE_UP = 28;
+    private const int HOTKEY_NUDGE_DOWN = 29;
+
     private const uint VK_D1 = 0x31;
     private const uint VK_F15 = 0x7E;
 
     private const uint VK_S = 0x53;
     private const uint VK_Q = 0x51;
     private const uint VK_M = 0x4D;
+    private const uint VK_F = 0x46;
     private const uint VK_ESCAPE = 0x1B;
     private const uint VK_LEFT = 0x25;
     private const uint VK_UP = 0x26;
@@ -63,6 +75,12 @@ internal sealed class MessageWindow : NativeWindow, IDisposable
 
     private Action? _onFitWindowHotkey;
     private bool _fitRegistered;
+
+    private Action? _onPseudoFullscreen;
+    private bool _pfsRegistered;
+
+    private Action<NavDirection>? _onNudge;
+    private bool _nudgeRegistered;
 
     public MessageWindow()
     {
@@ -111,6 +129,51 @@ internal sealed class MessageWindow : NativeWindow, IDisposable
         _onFitWindowHotkey = onFitWindow;
         const HOT_KEY_MODIFIERS modifiers = HOT_KEY_MODIFIERS.MOD_ALT | HOT_KEY_MODIFIERS.MOD_NOREPEAT;
         _fitRegistered = ApplyHotkey(_fitRegistered, onFitWindow != null, HOTKEY_FIT, modifiers, VK_M);
+    }
+
+    /// <summary>
+    /// Point the Ctrl+Alt+F pseudo-fullscreen hotkey at the given callback.
+    /// A null callback releases it. Ctrl+Alt rather than Alt+F because Alt+F
+    /// is the File-menu mnemonic in most Windows apps.
+    /// </summary>
+    public void RegisterPseudoFullscreenHandler(Action? onPseudoFullscreen)
+    {
+        _onPseudoFullscreen = onPseudoFullscreen;
+        const HOT_KEY_MODIFIERS modifiers =
+            HOT_KEY_MODIFIERS.MOD_CONTROL | HOT_KEY_MODIFIERS.MOD_ALT | HOT_KEY_MODIFIERS.MOD_NOREPEAT;
+        _pfsRegistered = ApplyHotkey(_pfsRegistered, onPseudoFullscreen != null, HOTKEY_PSEUDO_FULLSCREEN, modifiers, VK_F);
+    }
+
+    /// <summary>
+    /// Point the Shift+Ctrl+Alt+Arrow nudge hotkeys at the given callback.
+    /// The save family already owns Shift+Ctrl+Alt+digits; arrows are free.
+    /// A null callback releases all four.
+    /// </summary>
+    public void RegisterNudgeHandlers(Action<NavDirection>? onNudge)
+    {
+        _onNudge = onNudge;
+        bool wanted = onNudge != null;
+        if (wanted == _nudgeRegistered) return;
+
+        const HOT_KEY_MODIFIERS modifiers =
+            HOT_KEY_MODIFIERS.MOD_CONTROL | HOT_KEY_MODIFIERS.MOD_SHIFT
+            | HOT_KEY_MODIFIERS.MOD_ALT | HOT_KEY_MODIFIERS.MOD_NOREPEAT;
+
+        if (!wanted)
+        {
+            PInvoke.UnregisterHotKey((HWND)Handle, HOTKEY_NUDGE_LEFT);
+            PInvoke.UnregisterHotKey((HWND)Handle, HOTKEY_NUDGE_RIGHT);
+            PInvoke.UnregisterHotKey((HWND)Handle, HOTKEY_NUDGE_UP);
+            PInvoke.UnregisterHotKey((HWND)Handle, HOTKEY_NUDGE_DOWN);
+            _nudgeRegistered = false;
+            return;
+        }
+
+        PInvoke.RegisterHotKey((HWND)Handle, HOTKEY_NUDGE_LEFT, modifiers, VK_LEFT);
+        PInvoke.RegisterHotKey((HWND)Handle, HOTKEY_NUDGE_RIGHT, modifiers, VK_RIGHT);
+        PInvoke.RegisterHotKey((HWND)Handle, HOTKEY_NUDGE_UP, modifiers, VK_UP);
+        PInvoke.RegisterHotKey((HWND)Handle, HOTKEY_NUDGE_DOWN, modifiers, VK_DOWN);
+        _nudgeRegistered = true;
     }
 
     /// <summary>Register or unregister one hotkey to match <paramref name="wanted"/>. Returns the new state.</summary>
@@ -277,6 +340,21 @@ internal sealed class MessageWindow : NativeWindow, IDisposable
                 case HOTKEY_FIT:
                     _onFitWindowHotkey?.Invoke();
                     return;
+                case HOTKEY_PSEUDO_FULLSCREEN:
+                    _onPseudoFullscreen?.Invoke();
+                    return;
+                case HOTKEY_NUDGE_LEFT:
+                    _onNudge?.Invoke(NavDirection.Left);
+                    return;
+                case HOTKEY_NUDGE_RIGHT:
+                    _onNudge?.Invoke(NavDirection.Right);
+                    return;
+                case HOTKEY_NUDGE_UP:
+                    _onNudge?.Invoke(NavDirection.Up);
+                    return;
+                case HOTKEY_NUDGE_DOWN:
+                    _onNudge?.Invoke(NavDirection.Down);
+                    return;
                 case >= HOTKEY_WS_TELEPORT and <= HOTKEY_WS_TELEPORT + WorkingSpaces.SlotCount - 1:
                     _onWorkspaceTeleport?.Invoke(m.WParam.ToInt32() - HOTKEY_WS_TELEPORT + 1);
                     return;
@@ -304,6 +382,10 @@ internal sealed class MessageWindow : NativeWindow, IDisposable
             PInvoke.UnregisterHotKey((HWND)Handle, HOTKEY_CLOSE_F15);
         if (_fitRegistered)
             PInvoke.UnregisterHotKey((HWND)Handle, HOTKEY_FIT);
+        if (_pfsRegistered)
+            PInvoke.UnregisterHotKey((HWND)Handle, HOTKEY_PSEUDO_FULLSCREEN);
+        if (_nudgeRegistered)
+            RegisterNudgeHandlers(null);
         if (_navRegistered)
             RegisterNavigationHandlers(null, null);
         if (_wsRegistered)

@@ -54,6 +54,12 @@ internal interface IInputRouter
     /// </summary>
     event Action<int, int>? FillFreeSpaceRequested;
 
+    /// <summary>Ctrl+Alt+F: pseudo-fullscreen the front-most tracked window.</summary>
+    event Action? PseudoFullscreenHotkey;
+
+    /// <summary>Shift+Ctrl+Alt+Arrow: nudge the front-most tracked window.</summary>
+    event Action<NavDirection>? NudgeRequested;
+
     /// <summary>Shift+Alt+1-5: teleport the camera to Working Space slot (1-5).</summary>
     event Action<int>? WorkspaceTeleport;
 
