@@ -126,8 +126,10 @@ public class WindowGestureControllerTests
         var c = new WindowGestureController();
         c.BeginResize(HWnd, 100, 250, Rect, resizable: true, WidgetMode.None);
 
-        // Dragging the left edge 350px right would leave 50px of width: floor wins.
+        // Dragging the left edge past the minimum keeps the right edge fixed.
         Assert.Equal(new WindowRect(300, 100, 200, 300), c.Update(450, 250));
+        Assert.Equal(new WindowRect(300, 100, 200, 300), c.Update(500, 250));
+        Assert.Equal(new WindowRect(300, 100, 200, 300), c.Update(600, 250));
     }
 
     [Fact]

@@ -336,9 +336,7 @@ internal sealed class WindowGestureCoordinator : IDisposable
 
         if (_clusterHwnds.Count > 1)
         {
-            if (wasResizing)
-                ApplyClusterResize(final);
-            else
+            if (!wasResizing)
                 ApplyClusterMove(final);
             FinishGesture();
             return;
@@ -347,18 +345,20 @@ internal sealed class WindowGestureCoordinator : IDisposable
         _target = IntPtr.Zero;
         _resizing = false;
 
-        // The controller's final rect is the free-move one; the snap is what the
-        // user saw during the drag, so re-apply it here and keep it on release.
+        // Drag snaps are finalized on release. Resize geometry (including any
+        // edge snap) was already applied on each mouse-move event; replaying the
+        // raw controller rect here would undo that geometry and resize twice.
         if (!wasResizing)
         {
             var snap = SnapCluster.ComputeSnap(final, new[] { target }, ExternalNeighbours());
             final = WindowSnap.SnapDragged(
                 snap.Rect, NeighbourRects(target), _screens, _lastCursorX, _lastCursorY);
             SetActiveVisuals(final == snap.Rect ? snap.Guides : Array.Empty<SnapGuide>());
+
+            _canvas.SetWindowFromScreen(target, final.X, final.Y, final.W, final.H);
+            CommitRealWindow(target, final.W != _original.W || final.H != _original.H);
         }
 
-        _canvas.SetWindowFromScreen(target, final.X, final.Y, final.W, final.H);
-        CommitRealWindow(target, wasResizing || final.W != _original.W || final.H != _original.H);
         FinishGesture();
     }
 

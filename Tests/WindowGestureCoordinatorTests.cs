@@ -243,6 +243,22 @@ public class WindowGestureCoordinatorTests : IDisposable
     }
 
     [Fact]
+    public void AltLeftDrag_WindowTopReachingMonitorEdge_SnapsWithGapWhenCursorIsAway()
+    {
+        IntPtr hWnd = AddTrackedWindow();
+
+        Assert.True(_input.AltLeftDownFilter!(200, 200));
+        _input.RaiseWindowGestureMoved(200, 108);
+
+        Assert.Equal(100, _api.Windows[hWnd].X);
+        Assert.Equal(WindowSnap.GapPx, _api.Windows[hWnd].Y);
+        Assert.Equal(400, _api.Windows[hWnd].W);
+        Assert.Equal(300, _api.Windows[hWnd].H);
+
+        _input.RaiseWindowGestureEnded();
+    }
+
+    [Fact]
     public void AltLeftDrag_LeftEdgeFlush()
     {
         IntPtr hWnd = AddTrackedWindow();
@@ -331,6 +347,25 @@ public class WindowGestureCoordinatorTests : IDisposable
         Assert.Equal(495, _api.Windows[hWnd].W);
 
         _input.RaiseWindowGestureEnded();
+    }
+
+    [Fact]
+    public void AltRightResize_ReleaseDoesNotReapplyRawRectOrSnap()
+    {
+        IntPtr hWnd = AddTrackedWindow();
+        _api.AddWindow((IntPtr)43, 600, 100, 400, 300, 1, ThickFrame);
+        _wm.RegisterWindow((IntPtr)43);
+
+        Assert.True(_input.AltRightDownFilter!(500, 250));
+        _input.RaiseWindowGestureMoved(580, 250);
+        var appliedRect = _api.GetWindowRect(hWnd);
+        int invalidationsDuringResize = _api.InvalidatedWindows.Count;
+
+        _input.RaiseWindowGestureEnded();
+
+        Assert.Equal((100, 100, 495, 300), appliedRect);
+        Assert.Equal(appliedRect, _api.GetWindowRect(hWnd));
+        Assert.Equal(invalidationsDuringResize, _api.InvalidatedWindows.Count);
     }
 
     [Fact]

@@ -5,8 +5,8 @@ namespace CanvasDesktop;
 
 /// <summary>
 /// Pure snap geometry for the Alt+LMB drag and Alt+RMB resize gestures: the
-/// dragged rect's edges click to neighbouring windows with a fixed gap, flush
-/// to the screen edges, and a mouse poke against a monitor's top edge
+/// dragged rect's edges click to neighbouring windows with a fixed gap, snap
+/// to the screen edges with a top inset, and a mouse poke against a monitor's top edge
 /// maximizes to that monitor's working area. No Win32/WinForms — the caller
 /// supplies screen-space rects.
 /// </summary>
@@ -29,14 +29,14 @@ internal static class WindowSnap
     {
         var r = dragged;
         SnapToNeighbours(ref r, neighbours, gapPx, thresholdPx);
-        SnapToScreenEdges(ref r, screens, thresholdPx, cursorX, cursorY);
+        SnapToScreenEdges(ref r, screens, gapPx, thresholdPx, cursorX, cursorY);
         return r;
     }
 
     /// <summary>
     /// AltSnap ResizeSnap, adapted: while an Alt+RMB resize drags one edge,
     /// that edge clicks to the facing neighbour edges (kept <paramref name="gapPx"/>
-    /// away) and flush to the monitor edges. An edge only snaps while the
+    /// away) and snap to the monitor edges (with the top inset). An edge only snaps while the
     /// dragged rect's perpendicular range overlaps the snap target's (within
     /// <paramref name="thresholdPx"/>), so edges do not grab across a gap.
     /// A Centre axis never snaps — AltSnap leaves centre resizes unsnapped.
@@ -51,9 +51,9 @@ internal static class WindowSnap
         int thresholdPx = ThresholdPx)
     {
         var r = resized;
-        if (axisX != ResizeAxis.Center)
+        if (axisX != ResizeAxis.Center && r.W > Canvas.MinWindowWidth)
             SnapResizeX(ref r, neighbours, screens, axisX == ResizeAxis.Min, axisX == ResizeAxis.Max, gapPx, thresholdPx);
-        if (axisY != ResizeAxis.Center)
+        if (axisY != ResizeAxis.Center && r.H > Canvas.MinWindowHeight)
             SnapResizeY(ref r, neighbours, screens, axisY == ResizeAxis.Min, axisY == ResizeAxis.Max, gapPx, thresholdPx);
         return r;
     }
@@ -96,21 +96,21 @@ internal static class WindowSnap
     }
 
     /// <summary>
-    /// The mouse-based top poke: when the cursor sits within
-    /// <paramref name="threshold"/> of a monitor's top edge, the window
-    /// maximizes to that monitor's working area. Otherwise the dragged rect's
-    /// edges flush to the monitor holding its centre.
+    /// When the cursor reaches a monitor's top edge, the window maximizes to
+    /// that monitor's working area. Otherwise the dragged rect's edges snap to
+    /// the monitor holding its centre, keeping the configured inset at the top.
     /// </summary>
-    private static void SnapToScreenEdges(ref WindowRect r, IScreens screens, int threshold, int cursorX, int cursorY)
+    private static void SnapToScreenEdges(ref WindowRect r, IScreens screens, int gap, int threshold, int cursorX, int cursorY)
     {
         var bounds = screens.AllBounds;
         var areas = screens.AllWorkingAreas;
 
         for (int i = 0; i < bounds.Count; i++)
         {
-            if (cursorX >= bounds[i].X && cursorX < bounds[i].Right &&
+            bool cursorAtTop = cursorX >= bounds[i].X && cursorX < bounds[i].Right &&
                 cursorY >= bounds[i].Y && cursorY < bounds[i].Bottom &&
-                Math.Abs(cursorY - bounds[i].Y) <= threshold)
+                Math.Abs(cursorY - bounds[i].Y) <= threshold;
+            if (cursorAtTop)
             {
                 r = new WindowRect(areas[i].X, areas[i].Y, areas[i].Width, areas[i].Height);
                 return;
@@ -133,6 +133,8 @@ internal static class WindowSnap
         var m = bounds[index];
         if (Math.Abs((r.Y + r.H) - m.Bottom) <= threshold)
             r = new WindowRect(r.X, r.Y, r.W, m.Bottom - r.Y);
+        if (Math.Abs(r.Y - m.Y) <= threshold)
+            r = new WindowRect(r.X, m.Y + gap, r.W, r.H);
         if (Math.Abs(r.X - m.X) <= threshold)
             r = new WindowRect(m.X, r.Y, r.W, r.H);
         if (Math.Abs((r.X + r.W) - m.Right) <= threshold)
@@ -161,7 +163,12 @@ internal static class WindowSnap
                 double d = Math.Abs(r.X - m.X);
                 if (d <= threshold && d < best) { best = d; target = m.X; }
             }
-            if (!double.IsNaN(target)) r = new WindowRect((int)target, r.Y, r.W, r.H);
+            if (!double.IsNaN(target))
+            {
+                int width = r.X + r.W - (int)target;
+                if (width >= Canvas.MinWindowWidth)
+                    r = new WindowRect((int)target, r.Y, width, r.H);
+            }
         }
         if (snapRight)
         {
@@ -179,7 +186,12 @@ internal static class WindowSnap
                 double d = Math.Abs((r.X + r.W) - m.Right);
                 if (d <= threshold && d < best) { best = d; targetEdge = m.Right; }
             }
-            if (!double.IsNaN(targetEdge)) r = new WindowRect(r.X, r.Y, (int)(targetEdge - r.X), r.H);
+            if (!double.IsNaN(targetEdge))
+            {
+                int width = (int)(targetEdge - r.X);
+                if (width >= Canvas.MinWindowWidth)
+                    r = new WindowRect(r.X, r.Y, width, r.H);
+            }
         }
     }
 
@@ -200,10 +212,16 @@ internal static class WindowSnap
             foreach (var m in screens.AllBounds)
             {
                 if (!OverlapsTolerant(r.X, r.X + r.W, m.X, m.Right, threshold)) continue;
-                double d = Math.Abs(r.Y - m.Y);
-                if (d <= threshold && d < best) { best = d; target = m.Y; }
+                double monitorTopWithGap = m.Y + gap;
+                double d = Math.Abs(r.Y - monitorTopWithGap);
+                if (d <= threshold && d < best) { best = d; target = monitorTopWithGap; }
             }
-            if (!double.IsNaN(target)) r = new WindowRect(r.X, (int)target, r.W, r.H);
+            if (!double.IsNaN(target))
+            {
+                int height = r.Y + r.H - (int)target;
+                if (height >= Canvas.MinWindowHeight)
+                    r = new WindowRect(r.X, (int)target, r.W, height);
+            }
         }
         if (snapBottom)
         {
@@ -221,7 +239,12 @@ internal static class WindowSnap
                 double d = Math.Abs((r.Y + r.H) - m.Bottom);
                 if (d <= threshold && d < best) { best = d; targetEdge = m.Bottom; }
             }
-            if (!double.IsNaN(targetEdge)) r = new WindowRect(r.X, r.Y, r.W, (int)(targetEdge - r.Y));
+            if (!double.IsNaN(targetEdge))
+            {
+                int height = (int)(targetEdge - r.Y);
+                if (height >= Canvas.MinWindowHeight)
+                    r = new WindowRect(r.X, r.Y, r.W, height);
+            }
         }
     }
 

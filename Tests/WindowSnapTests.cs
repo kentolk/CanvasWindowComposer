@@ -61,15 +61,26 @@ public class WindowSnapTests
     }
 
     [Fact]
-    public void SnapDragged_WindowEdgeAtTopButMouseAway_DoesNotMaximize()
+    public void SnapDragged_WindowEdgeAtTop_SnapsWithGapWithoutMaximizing()
     {
-        // The old window-edge trigger is gone: a window whose top edge sits at
-        // the monitor top stays put while the cursor is elsewhere.
-        var dragged = new WindowRect(100, 5, 300, 200);
+        // The grab point can be far below the top edge when the window reaches
+        // the monitor top. This aligns the window without triggering maximize.
+        var dragged = new WindowRect(100, 8, 300, 200);
 
         var r = WindowSnap.SnapDragged(dragged, new List<WindowRect>(), Screens, 250, 500);
 
-        Assert.Equal(new WindowRect(100, 5, 300, 200), r);
+        Assert.Equal(new WindowRect(100, WindowSnap.GapPx, 300, 200), r);
+    }
+
+    [Fact]
+    public void SnapDragged_TopMonitorEdge_UsesConfiguredGap()
+    {
+        var dragged = new WindowRect(100, 8, 300, 200);
+
+        var r = WindowSnap.SnapDragged(
+            dragged, new List<WindowRect>(), Screens, 250, 500, gapPx: 10);
+
+        Assert.Equal(10, r.Y);
     }
 
     [Fact]
@@ -112,7 +123,7 @@ public class WindowSnapTests
             ResizeAxis.Min, ResizeAxis.Center);
 
         Assert.Equal(255, r.X);
-        Assert.Equal(655, r.X + r.W);
+        Assert.Equal(670, r.X + r.W);
     }
 
     [Fact]
@@ -170,6 +181,42 @@ public class WindowSnapTests
             ResizeAxis.Center, ResizeAxis.Min);
 
         Assert.Equal(255, r.Y);
-        Assert.Equal(555, r.Y + r.H);
+        Assert.Equal(570, r.Y + r.H);
+    }
+
+    [Fact]
+    public void SnapResize_TopEdgeOntoMonitor_LeavesTheGap()
+    {
+        var resized = new WindowRect(100, 15, 400, 300);
+
+        var r = WindowSnap.SnapResize(resized, new List<WindowRect>(), Screens,
+            ResizeAxis.Center, ResizeAxis.Min);
+
+        Assert.Equal(WindowSnap.GapPx, r.Y);
+        Assert.Equal(315, r.Y + r.H);
+    }
+
+    [Fact]
+    public void SnapResize_MinimumSize_DoesNotPullMovingEdgeBack()
+    {
+        var resized = new WindowRect(300, 100, Canvas.MinWindowWidth, 300);
+        var neighbour = new WindowRect(135, 100, 150, 100);
+
+        var r = WindowSnap.SnapResize(resized, Rects(neighbour), Screens,
+            ResizeAxis.Min, ResizeAxis.Center);
+
+        Assert.Equal(resized, r);
+    }
+
+    [Fact]
+    public void SnapResize_MinimumSize_DoesNotPullTopEdgeBack()
+    {
+        var resized = new WindowRect(100, 300, 400, Canvas.MinWindowHeight);
+        var neighbour = new WindowRect(100, 135, 100, 150);
+
+        var r = WindowSnap.SnapResize(resized, Rects(neighbour), Screens,
+            ResizeAxis.Center, ResizeAxis.Min);
+
+        Assert.Equal(resized, r);
     }
 }
