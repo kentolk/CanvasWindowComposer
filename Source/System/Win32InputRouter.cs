@@ -32,6 +32,7 @@ internal sealed class Win32InputRouter : IInputRouter, IDisposable
     private bool _hasPendingPan;
     private bool _dragJustEnded;
     private bool _zoomPending;
+    private bool _disposed;
 
     // WH_MOUSE_LL hook state (EnableMiddleButtonBlock). The delegate is held
     // in a field so it stays GC-rooted while the native hook references it.
@@ -187,6 +188,8 @@ internal sealed class Win32InputRouter : IInputRouter, IDisposable
     /// </summary>
     private void OnInputFrame()
     {
+        if (_disposed) return;
+
         bool any = false;
         while (_mouse.Events.TryDequeue(out var evt))
         {
@@ -621,6 +624,9 @@ internal sealed class Win32InputRouter : IInputRouter, IDisposable
 
     public void Dispose()
     {
+        if (_disposed) return;
+        _disposed = true;
+
         _config.Changed -= OnConfigChanged;
         DisableMiddleButtonBlock();
         UninstallRuleHooks();

@@ -74,6 +74,20 @@ public class ForegroundCoordinatorTests
     }
 
     [Fact]
+    public void Dispose_DetachesFromInputEvents()
+    {
+        var h = new Harness();
+        h.Canvas.SetWindow((IntPtr)1, 5000, 5000, 400, 300);
+        h.Foreground.Dispose();
+        double camBefore = h.Canvas.CamX;
+
+        h.Clock.Now = 10000;
+        h.Input.RaiseWindowFocused((IntPtr)1);
+
+        Assert.Equal(camBefore, h.Canvas.CamX);
+    }
+
+    [Fact]
     public void ClusterAwareFocus_SameClusterScrollsOnlyEnoughToRevealWindow()
     {
         var h = new Harness();

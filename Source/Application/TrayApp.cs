@@ -224,6 +224,7 @@ internal sealed class TrayApp : ApplicationContext
         _bgTimer.Stop();
         _bgTimer.Dispose();
         _gestures.Dispose();
+        _foreground.Dispose();
         _input.Dispose();
         _wm.SavePositions();
         _wm.Reset();
@@ -231,8 +232,9 @@ internal sealed class TrayApp : ApplicationContext
         _navigator.Dispose();
         _workspaces.Dispose();
         _overview.Dispose();
-        _search.Close();
-        _minimap.Close();
+        _desktops.Dispose();
+        _search.Dispose();
+        _minimap.Dispose();
         _vds.Dispose();
         _config.Dispose();
         _trayIcon.Visible = false;

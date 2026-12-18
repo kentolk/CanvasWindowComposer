@@ -23,7 +23,7 @@ internal sealed class MessageWindow : NativeWindow, IDisposable
     private const int HOTKEY_WS_TELEPORT = 9;
     private const int HOTKEY_WS_MOVE = 14;
     private const int HOTKEY_WS_SAVE = 19;
-    private const int HOTKEY_CLOSE_F15 = 20;
+    private const int HOTKEY_CLOSE_F15 = 54;
 
     // Alt+M FitWindow. Id 24: the working-space families occupy 9-23.
     private const int HOTKEY_FIT = 24;

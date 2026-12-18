@@ -10,7 +10,7 @@ namespace CanvasDesktop;
 /// desktops. Fires <see cref="AfterStateLoaded"/> once the new desktop's
 /// canvas is in place — the minimap subscribes to that for its bring-up flash.
 /// </summary>
-internal sealed class DesktopStateCache
+internal sealed class DesktopStateCache : IDisposable
 {
     private readonly Dictionary<Guid, CanvasState> _states = new();
     private readonly Canvas _canvas;
@@ -18,6 +18,7 @@ internal sealed class DesktopStateCache
     private readonly IOverviewController _overview;
     private readonly IVirtualDesktops _vds;
     private Guid _lastDesktopId;
+    private bool _disposed;
 
     public event Action? AfterStateLoaded;
 
@@ -32,8 +33,15 @@ internal sealed class DesktopStateCache
         vds.DesktopChanged += OnDesktopChanged;
     }
 
+    public void Dispose()
+    {
+        _disposed = true;
+        _vds.DesktopChanged -= OnDesktopChanged;
+    }
+
     private void OnDesktopChanged(Guid newDesktopId)
     {
+        if (_disposed) return;
         _overview.CancelInertia();
 
         if (_lastDesktopId != Guid.Empty)

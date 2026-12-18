@@ -14,6 +14,28 @@ public class WindowManagerTests
         return (canvas, api, wm);
     }
 
+    [Fact]
+    public void Dispose_DetachesFromCanvasAndInputEvents()
+    {
+        var canvas = new Canvas();
+        var api = new FakeWindowApi();
+        var input = new FakeInputRouter();
+        var clock = new FakeClock(start: 1000);
+        var wm = new WindowManager(canvas, api, new FakeAppConfig(), input, clock);
+        canvas.SetWindow((IntPtr)1, 500, 300, 400, 300);
+        api.AddWindow((IntPtr)1, 500, 300, 400, 300);
+
+        wm.Dispose();
+        api.LastBatch.Clear();
+        var zOrder = canvas.Windows[(IntPtr)1].ZOrder;
+
+        canvas.SetCamera(50, 0);
+        input.RaiseWindowFocused((IntPtr)1);
+
+        Assert.Empty(api.LastBatch);
+        Assert.Equal(zOrder, canvas.Windows[(IntPtr)1].ZOrder);
+    }
+
     // ==================== REPROJECT ====================
 
     [Fact]

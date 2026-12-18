@@ -130,6 +130,19 @@ public class DesktopStateCacheTests
     }
 
     [Fact]
+    public void Dispose_DetachesFromDesktopChanges()
+    {
+        var h = new Harness(initialDesktop: GuidA);
+        h.Canvas.SetWindow((IntPtr)1, 100, 100, 400, 300);
+        h.Cache.Dispose();
+
+        h.Vds.SwitchTo(GuidB);
+
+        Assert.True(h.Canvas.HasWindow((IntPtr)1));
+        Assert.Equal(0, h.Overview.CancelInertiaCalls);
+    }
+
+    [Fact]
     public void Switch_UsesNotifiedDesktopIdNotTheLatestPolledOne()
     {
         var h = new Harness(initialDesktop: GuidA);

@@ -158,7 +158,14 @@ internal sealed class VirtualDesktopService : IVirtualDesktops, IDisposable
     public void Dispose()
     {
         _stop.Set();
-        _pollThread?.Join(TimeSpan.FromSeconds(1));
+        if (_pollThread != null && !_pollThread.Join(TimeSpan.FromSeconds(1)))
+        {
+            // The poller may still be inside a COM call or waiting on this
+            // event. Keep both alive until process teardown rather than race
+            // Dispose/ReleaseComObject against the worker.
+            return;
+        }
+
         _stop.Dispose();
         if (_manager != null)
             Marshal.ReleaseComObject(_manager);

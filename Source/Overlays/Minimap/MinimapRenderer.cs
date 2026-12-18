@@ -456,6 +456,7 @@ float4 PSMain(VSOut input) : SV_Target
     private volatile bool _alive = true;
     private volatile bool _renderThreadIdle = true;
     private readonly System.Threading.ManualResetEventSlim _wakeEvent = new(false);
+    private readonly object _runLock = new();
     private System.Threading.Thread? _renderThread;
 
     // Fixed from Initialize. Set once before any render, so no volatile.
@@ -580,13 +581,22 @@ float4 PSMain(VSOut input) : SV_Target
 
     public void Start()
     {
-        _running = true;
-        _wakeEvent.Set();
+        lock (_runLock)
+        {
+            if (!_alive) return;
+            _running = true;
+            _wakeEvent.Set();
+        }
     }
 
     public void Stop()
     {
-        _running = false;
+        lock (_runLock)
+        {
+            if (!_alive) return;
+            _running = false;
+            _wakeEvent.Reset();
+        }
     }
 
     public void StartThread()
@@ -611,8 +621,6 @@ float4 PSMain(VSOut input) : SV_Target
             {
                 RenderFrame();
             }
-
-            _wakeEvent.Reset();
         }
         _renderThreadIdle = true;
     }
@@ -621,10 +629,24 @@ float4 PSMain(VSOut input) : SV_Target
     {
         if (_swapChain == null || (_width == width && _height == height)) return;
 
-        bool wasRunning = _running;
-        _running = false;
-        _wakeEvent.Reset();
-        while (!_renderThreadIdle) System.Threading.Thread.Yield();
+        bool wasRunning;
+        lock (_runLock)
+        {
+            wasRunning = _running;
+            _running = false;
+            _wakeEvent.Reset();
+        }
+
+        var spin = System.Diagnostics.Stopwatch.StartNew();
+        while (!_renderThreadIdle)
+        {
+            if (spin.ElapsedMilliseconds > RenderThreadJoinTimeoutMs)
+            {
+                if (wasRunning) Start();
+                return;
+            }
+            System.Threading.Thread.Yield();
+        }
 
         _width = width;
         _height = height;
@@ -633,11 +655,7 @@ float4 PSMain(VSOut input) : SV_Target
         _swapChain.ResizeBuffers(1, (uint)width, (uint)height, Format.R8G8B8A8_UNorm, 0);
         CreateRenderTarget();
 
-        if (wasRunning)
-        {
-            _running = true;
-            _wakeEvent.Set();
-        }
+        if (wasRunning) Start();
     }
 
     private void RenderFrame()
@@ -707,9 +725,12 @@ float4 PSMain(VSOut input) : SV_Target
 
     public void Dispose()
     {
-        _alive = false;
-        _running = false;
-        _wakeEvent.Set();
+        lock (_runLock)
+        {
+            _alive = false;
+            _running = false;
+            _wakeEvent.Set();
+        }
 
         // Only reclaim once the render thread is provably gone: disposing these
         // underneath a thread still inside RenderFrame throws on that thread,

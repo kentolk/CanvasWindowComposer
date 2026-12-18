@@ -17,6 +17,7 @@ internal sealed class WindowManager : IDisposable
 
     private readonly Canvas _canvas;
     private readonly IWindowApi _win32;
+    private readonly IInputRouter _input;
     private readonly IAppConfig _config;
     private readonly IClock _clock;
     private readonly IVirtualDesktops? _vds;
@@ -62,6 +63,7 @@ internal sealed class WindowManager : IDisposable
 
     private bool _suspendReconcile;
     private bool _reconcilePending;
+    private bool _disposed;
 
     /// <summary>
     /// While true, <see cref="Reconcile"/> and <see cref="ReconcileWindow"/>
@@ -101,6 +103,7 @@ internal sealed class WindowManager : IDisposable
     {
         _canvas = canvas;
         _win32 = win32;
+        _input = input;
         _config = config;
         _clock = clock ?? SystemClock.Instance;
         _vds = vds;
@@ -133,6 +136,23 @@ internal sealed class WindowManager : IDisposable
 
     public void Dispose()
     {
+        if (_disposed) return;
+        _disposed = true;
+
+        _canvas.Committed       -= OnCommitted;
+        _canvas.CameraChanged   -= OnCameraChanged;
+        _canvas.CollapseChanged -= OnReprojectWindowEvent;
+        _canvas.MaximizeChanged -= OnReprojectWindowEvent;
+
+        _input.WindowMinimized -= OnWindowMinimizedEvent;
+        _input.WindowRestored  -= OnWindowRestoredEvent;
+        _input.WindowDestroyed -= OnWindowDestroyedEvent;
+        _input.WindowShown     -= OnWindowShownEvent;
+        _input.WindowMoved     -= OnWindowMovedEvent;
+        _input.WindowFocused   -= OnWindowFocusedEvent;
+        _input.AltTabStarted   -= OnAltTabStarted;
+        _input.AltTabEnded     -= OnAltTabEnded;
+
         RestoreRuleOpacity();
         _projection?.Dispose();
     }

@@ -32,8 +32,9 @@ internal sealed class MinimapOverlay : Form
     private const int WS_EX_NOACTIVATE = 0x08000000;
 
     private readonly Canvas _canvas;
+    private readonly IInputRouter _input;
+    private readonly DesktopStateCache _desktops;
     private readonly IScreens _screens;
-    private readonly IWindowApi _win32;
 
     private readonly MinimapRenderer _renderer = new();
     private readonly Action _applyFadeOnUi;
@@ -42,6 +43,8 @@ internal sealed class MinimapOverlay : Form
     private long _touchTicks;
     private double _lastAppliedOpacity = -1;
     private int _fadeUpdateQueued;
+    private bool _subscriptionsDetached;
+    private bool _rendererDisposed;
 
     // Scratch buffer reused across snapshots, refilled per snapshot by
     // sorting Canvas.Windows by WorldRect.ZOrder descending (topmost first).
@@ -74,7 +77,8 @@ internal sealed class MinimapOverlay : Form
         IWindowApi win32, IScreens? screens = null, WorkspaceManager? workspaces = null)
     {
         _canvas = canvas;
-        _win32 = win32;
+        _input = input;
+        _desktops = desktops;
         _workspaces = workspaces;
         _iconSlots = new IconSlotCache(
             win32, MinimapRenderer.IconSlotCount, MinimapRenderer.IconPx, _renderer.SetIcon);
@@ -94,13 +98,13 @@ internal sealed class MinimapOverlay : Form
         PositionOnScreen();
 
         canvas.CameraChanged       += NotifyCanvasChanged;
-        canvas.CollapseChanged     += _ => NotifyCanvasChanged();
-        canvas.MaximizeChanged     += _ => NotifyCanvasChanged();
-        canvas.PinnedChanged       += _ => NotifyCanvasChanged();
-        canvas.FrontChanged        += _ => RefreshSnapshotIfVisible();
-        input.DragStarted          += BringToFront;
-        desktops.AfterStateLoaded  += NotifyCanvasChanged;
-        canvas.WindowRemoved       += hWnd => _iconSlots.Forget(hWnd);
+        canvas.CollapseChanged     += OnCanvasWindowVisualChanged;
+        canvas.MaximizeChanged    += OnCanvasWindowVisualChanged;
+        canvas.PinnedChanged      += OnCanvasWindowVisualChanged;
+        canvas.FrontChanged       += OnCanvasFrontChanged;
+        _input.DragStarted        += BringToFront;
+        _desktops.AfterStateLoaded += NotifyCanvasChanged;
+        canvas.WindowRemoved      += OnCanvasWindowRemoved;
         if (workspaces != null)
             workspaces.ZonesChanged += NotifyCanvasChanged;
     }
@@ -199,14 +203,22 @@ internal sealed class MinimapOverlay : Form
     /// </summary>
     private void OnRendererFrameTick()
     {
-        if (!IsHandleCreated) return;
+        if (_rendererDisposed || IsDisposed || !IsHandleCreated) return;
         if (Interlocked.Exchange(ref _fadeUpdateQueued, 1) != 0) return;
-        BeginInvoke(_applyFadeOnUi);
+        try
+        {
+            BeginInvoke(_applyFadeOnUi);
+        }
+        catch (InvalidOperationException)
+        {
+            Interlocked.Exchange(ref _fadeUpdateQueued, 0);
+        }
     }
 
     private void ApplyFadeOnUi()
     {
         _fadeUpdateQueued = 0;
+        if (IsDisposed) return;
 
         long elapsed = Environment.TickCount64 - _touchTicks;
         double fadeProgress = Math.Clamp((elapsed - HoldMs) / (double)FadeMs, 0.0, 1.0);
@@ -235,6 +247,37 @@ internal sealed class MinimapOverlay : Form
         );
     }
 
+    private void OnCanvasWindowVisualChanged(IntPtr _) => NotifyCanvasChanged();
+
+    private void OnCanvasFrontChanged(IntPtr _) => RefreshSnapshotIfVisible();
+
+    private void OnCanvasWindowRemoved(IntPtr hWnd) => _iconSlots.Forget(hWnd);
+
+    private void DetachSubscriptions()
+    {
+        if (_subscriptionsDetached) return;
+        _subscriptionsDetached = true;
+
+        _canvas.CameraChanged -= NotifyCanvasChanged;
+        _canvas.CollapseChanged -= OnCanvasWindowVisualChanged;
+        _canvas.MaximizeChanged -= OnCanvasWindowVisualChanged;
+        _canvas.PinnedChanged -= OnCanvasWindowVisualChanged;
+        _canvas.FrontChanged -= OnCanvasFrontChanged;
+        _canvas.WindowRemoved -= OnCanvasWindowRemoved;
+        _input.DragStarted -= BringToFront;
+        _desktops.AfterStateLoaded -= NotifyCanvasChanged;
+        if (_workspaces != null)
+            _workspaces.ZonesChanged -= NotifyCanvasChanged;
+    }
+
+    private void DisposeRenderer()
+    {
+        if (_rendererDisposed) return;
+        _rendererDisposed = true;
+        _renderer.OnFrameTick = null;
+        _renderer.Dispose();
+    }
+
     protected override void OnFormClosing(FormClosingEventArgs e)
     {
         if (e.CloseReason == CloseReason.UserClosing)
@@ -243,7 +286,18 @@ internal sealed class MinimapOverlay : Form
             return;
         }
 
-        _renderer.Dispose();
+        DetachSubscriptions();
+        DisposeRenderer();
         base.OnFormClosing(e);
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+        {
+            DetachSubscriptions();
+            DisposeRenderer();
+        }
+        base.Dispose(disposing);
     }
 }

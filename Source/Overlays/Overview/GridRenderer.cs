@@ -802,12 +802,16 @@ float4 PSMain(VSOut input) : SV_Target
         // thread wedged in Present — a monitor pulled mid-DPI-change will do
         // it — must not hang the whole app. On timeout we skip the resize and
         // leave the swap chain at its old size rather than resizing it out
-        // from under a thread that is still drawing.
+        // from under a thread that is still drawing; resume it on timeout.
         var spin = System.Diagnostics.Stopwatch.StartNew();
         while (!_renderThreadIdle)
         {
             if (spin.ElapsedMilliseconds > RenderThreadJoinTimeoutMs)
+            {
+                if (wasRunning)
+                    Start(_renderCamX, _renderCamY, _renderZoom);
                 return;
+            }
             System.Threading.Thread.Yield();
         }
 

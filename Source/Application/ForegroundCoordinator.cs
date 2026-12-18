@@ -9,12 +9,13 @@ namespace CanvasDesktop;
 /// focus blips. When a focused window is genuinely off-screen, recenter the
 /// canvas on it.
 /// </summary>
-internal sealed class ForegroundCoordinator
+internal sealed class ForegroundCoordinator : IDisposable
 {
     private const long ForegroundSuppressionMs = 500;
 
     private readonly Canvas _canvas;
     private readonly IOverviewController _overview;
+    private readonly IInputRouter _input;
     private readonly IClock _clock;
     private readonly IScreens _screens;
     private readonly IAppConfig _config;
@@ -45,6 +46,7 @@ internal sealed class ForegroundCoordinator
     {
         _canvas = canvas;
         _overview = overview;
+        _input = input;
         _clock = clock;
         _screens = screens;
         _config = config;
@@ -61,6 +63,15 @@ internal sealed class ForegroundCoordinator
         input.WindowFocused   += OnWindowFocused;
         input.WindowMinimized += OnWindowMinimized;
         input.WindowRestored  += OnWindowRestored;
+    }
+
+    public void Dispose()
+    {
+        _overview.BeforeModeChanged -= OnOverviewModeChanged;
+        _canvas.WindowRemoved -= OnTrackedWindowRemoved;
+        _input.WindowFocused -= OnWindowFocused;
+        _input.WindowMinimized -= OnWindowMinimized;
+        _input.WindowRestored -= OnWindowRestored;
     }
 
     private void OnOverviewModeChanged(OverviewMode from, OverviewMode to)
