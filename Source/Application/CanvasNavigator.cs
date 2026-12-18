@@ -209,7 +209,7 @@ internal sealed class CanvasNavigator : IDisposable
     {
         BookmarkPoint? point = _bookmarks.GetBookmark(slot.ToString(System.Globalization.CultureInfo.InvariantCulture));
         if (point is not null)
-            JumpToPoint(point);
+            JumpToPoint(point, moveDraggedWindow: true);
     }
 
     private void OnBookmarkSave(int slot)
@@ -224,7 +224,8 @@ internal sealed class CanvasNavigator : IDisposable
 
     private void OnHomeToggle()
     {
-        JumpToPoint(_bookmarks.ToggleHome(_canvas.CamX, _canvas.CamY, _canvas.Zoom));
+        JumpToPoint(_bookmarks.ToggleHome(_canvas.CamX, _canvas.CamY, _canvas.Zoom),
+            moveDraggedWindow: true);
     }
 
     private void OnSpatialNavigate(NavDirection direction)
@@ -315,6 +316,16 @@ internal sealed class CanvasNavigator : IDisposable
         _spatialOrigin = null;
     }
 
+    public void PreviewMruSelection(IntPtr hWnd)
+    {
+        if (!_canvas.Windows.TryGetValue(hWnd, out var world) ||
+            world.PinnedToScreen || world.State == WindowState.Minimized)
+            return;
+
+        var (camX, camY) = CanvasNavigation.CameraToCenterOn(_canvas, _screens, world);
+        JumpToPoint(new BookmarkPoint("MRU", camX, camY, _canvas.Zoom));
+    }
+
     private void OnSpatialWindowRemoved(IntPtr hWnd)
     {
         if (_spatialOrigin is NavTarget target && !target.IsAnchor && target.HWnd == hWnd)
@@ -326,18 +337,26 @@ internal sealed class CanvasNavigator : IDisposable
         OnSpatialWindowRemoved(hWnd);
     }
 
-    private void JumpToPoint(BookmarkPoint destination)
+    private void JumpToPoint(BookmarkPoint destination, bool moveDraggedWindow = false)
     {
         var current = new BookmarkPoint("Current", _canvas.CamX, _canvas.CamY, _canvas.Zoom);
+        bool wasSuspendingReconcile = _wm.SuspendReconcile;
         _animator.Cancel();
         _frameTimer.Stop();
         _wm.SuspendReconcile = true;
 
-        _moveDraggedWindowWithCamera?.Invoke(current, destination);
+        try
+        {
+            if (moveDraggedWindow)
+                _moveDraggedWindowWithCamera?.Invoke(current, destination);
 
-        _canvas.SetView(destination.X, destination.Y, destination.Zoom);
-        _canvas.Commit();
-        _wm.SuspendReconcile = false;
+            _canvas.SetView(destination.X, destination.Y, destination.Zoom);
+            _canvas.Commit();
+        }
+        finally
+        {
+            _wm.SuspendReconcile = wasSuspendingReconcile;
+        }
     }
 
     /// <summary>

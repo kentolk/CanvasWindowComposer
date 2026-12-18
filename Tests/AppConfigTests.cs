@@ -110,6 +110,7 @@ public class AppConfigTests
         Assert.False(config.DisableZoomHotkey);
         Assert.False(config.DisableFitHotkey);
         Assert.False(config.DisableFillFreeSpace);
+        Assert.False(config.EnableMruSwitcher);
     }
 
     [Fact]
@@ -124,7 +125,8 @@ public class AppConfigTests
             "DisableMouseCurve=true",
             "DisableZoomHotkey=true",
             "DisableFitHotkey=true",
-            "DisableFillFreeSpace=true"));
+            "DisableFillFreeSpace=true",
+            "EnableMruSwitcher=true"));
 
         Assert.True(config.DisableSearch);
         Assert.True(config.DisableAltPan);
@@ -134,6 +136,7 @@ public class AppConfigTests
         Assert.True(config.DisableZoomHotkey);
         Assert.True(config.DisableFitHotkey);
         Assert.True(config.DisableFillFreeSpace);
+        Assert.True(config.EnableMruSwitcher);
     }
 
     // ==================== GRID COLUMNS (non-boolean setting) ====================

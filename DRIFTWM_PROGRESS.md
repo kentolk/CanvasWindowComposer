@@ -29,11 +29,12 @@ Branch: `feat/driftwm-parity` | Base commit: `ed41128` | Started: 2026-12-17
   - Tests: `Tests\SpatialNavigationTests.cs` (4 directions, diagonals, alignment preference, fallback half-plane, exclusions, anchors, empty result).
   - Bindings: `Ctrl+Alt+Shift+W/A/S/D` for cone-search Up/Left/Down/Right; existing `Ctrl+Alt+Arrow` and `Shift+Ctrl+Alt+Arrow` bindings remain unchanged. The new family is ignored while the overview is open.
 
-- [ ] **3.3** — Hold-to-commit MRU switcher and minimal-scroll hook (`feat(nav): add hold-to-commit MRU switcher and minimal-scroll hook`)
+- [x] **3.3** — Hold-to-commit MRU switcher and minimal-scroll hook (`feat(nav): add hold-to-commit MRU switcher and minimal-scroll hook`)
   - Pure `MruTracker` subscribing to `Canvas.FrontChanged` and `Canvas.WindowRemoved`: `BeginCycle()`, `Step(bool forward)`, `Commit()`, `Cancel()` (skipping `PinnedToScreen`/`Widget` and optionally `Minimized`).
   - Optional hold-to-commit switcher gated by `IAppConfig.EnableMruSwitcher` (update all implementations and fakes; do not break OS `Alt+Tab`).
   - Optional `ClusterAwareFocus` mode + `Func<IntPtr, IntPtr, bool>? IsSameCluster` hook in `ForegroundCoordinator.cs` (same cluster = minimal scroll into view; different cluster = center; preserve default behavior for existing tests).
   - Tests: xUnit tests for `MruTracker` and new `ForegroundCoordinator` branches.
+  - Binding/behavior: opt-in with `EnableMruSwitcher=true`; hold `Ctrl+Alt+Space` to cycle, release Space to commit. Native `Alt+Tab` is not intercepted or altered.
 
 #### Phase 4 — Snap Clusters
 

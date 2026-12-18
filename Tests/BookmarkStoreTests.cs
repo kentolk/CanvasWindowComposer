@@ -83,6 +83,19 @@ public sealed class BookmarkStoreTests : IDisposable
         Assert.Equal(300, moved.H);
     }
 
+    [Fact]
+    public void RemoveBookmark_RemovesOnlyTheRequestedSlot()
+    {
+        var store = new BookmarkStore(PathName);
+        store.SaveBookmark("1", "One", 10, 20, 1);
+        store.SaveBookmark("2", "Two", 30, 40, 1);
+
+        Assert.True(store.RemoveBookmark("1"));
+        Assert.Null(store.GetBookmark("1"));
+        Assert.Equal("Two", store.GetBookmark("2")?.Name);
+        Assert.False(store.RemoveBookmark("1"));
+    }
+
     public void Dispose()
     {
         if (File.Exists(PathName))

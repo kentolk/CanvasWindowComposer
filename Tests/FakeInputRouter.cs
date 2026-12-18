@@ -27,6 +27,7 @@ internal sealed class FakeInputRouter : IInputRouter
     public event Action<int>? BookmarkSave;
     public event Action? HomeToggle;
     public event Action<NavDirection>? SpatialNavigateHotkey;
+    public event Action? MruSwitcherHotkey;
 
     public event Action? EscPressed;
 
@@ -239,6 +240,11 @@ internal sealed class FakeInputRouter : IInputRouter
     public void RaiseSpatialNavigate(NavDirection direction)
     {
         SpatialNavigateHotkey?.Invoke(direction);
+    }
+
+    public void RaiseMruSwitcherHotkey()
+    {
+        MruSwitcherHotkey?.Invoke();
     }
 
     public void RaiseOverviewHotkey()

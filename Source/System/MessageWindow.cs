@@ -45,6 +45,7 @@ internal sealed class MessageWindow : NativeWindow, IDisposable
     private const int HOTKEY_SPATIAL_RIGHT = 50;
     private const int HOTKEY_SPATIAL_UP = 51;
     private const int HOTKEY_SPATIAL_DOWN = 52;
+    private const int HOTKEY_MRU_SWITCHER = 53;
 
     private const uint VK_D1 = 0x31;
     private const uint VK_F15 = 0x7E;
@@ -63,6 +64,7 @@ internal sealed class MessageWindow : NativeWindow, IDisposable
     private const uint VK_F1 = 0x70;
     private const uint VK_W = 0x57;
     private const uint VK_D = 0x44;
+    private const uint VK_SPACE = 0x20;
 
 
     private Action? _onSearchHotkey;
@@ -99,6 +101,8 @@ internal sealed class MessageWindow : NativeWindow, IDisposable
     private bool _bookmarkRegistered;
     private Action<NavDirection>? _onSpatialNavigate;
     private bool _spatialNavigationRegistered;
+    private Action? _onMruSwitcher;
+    private bool _mruSwitcherRegistered;
 
     public MessageWindow()
     {
@@ -365,6 +369,29 @@ internal sealed class MessageWindow : NativeWindow, IDisposable
     }
 
     /// <summary>
+    /// Register Ctrl+Alt+Space for the opt-in MRU switcher. Alt+Tab remains
+    /// owned by Windows and is never registered or swallowed here.
+    /// </summary>
+    public void RegisterMruSwitcherHandler(Action? onStart)
+    {
+        _onMruSwitcher = onStart;
+        bool wanted = onStart != null;
+        if (wanted == _mruSwitcherRegistered) return;
+
+        if (!wanted)
+        {
+            PInvoke.UnregisterHotKey((HWND)Handle, HOTKEY_MRU_SWITCHER);
+            _mruSwitcherRegistered = false;
+            return;
+        }
+
+        const HOT_KEY_MODIFIERS modifiers =
+            HOT_KEY_MODIFIERS.MOD_CONTROL | HOT_KEY_MODIFIERS.MOD_ALT | HOT_KEY_MODIFIERS.MOD_NOREPEAT;
+        _mruSwitcherRegistered = PInvoke.RegisterHotKey(
+            (HWND)Handle, HOTKEY_MRU_SWITCHER, modifiers, VK_SPACE);
+    }
+
+    /// <summary>
     /// Register Esc as a global hotkey. Caller is responsible for pairing this
     /// with <see cref="DisableEscHotkey"/> when the gate (e.g. overview open)
     /// closes — Esc is heavily used by other apps and we shouldn't hold it
@@ -454,6 +481,9 @@ internal sealed class MessageWindow : NativeWindow, IDisposable
                 case HOTKEY_SPATIAL_DOWN:
                     _onSpatialNavigate?.Invoke(NavDirection.Down);
                     return;
+                case HOTKEY_MRU_SWITCHER:
+                    _onMruSwitcher?.Invoke();
+                    return;
                 case >= HOTKEY_BOOKMARK_JUMP and <= HOTKEY_BOOKMARK_JUMP + 8:
                     _onBookmarkJump?.Invoke(m.WParam.ToInt32() - HOTKEY_BOOKMARK_JUMP + 1);
                     return;
@@ -495,6 +525,8 @@ internal sealed class MessageWindow : NativeWindow, IDisposable
             RegisterBookmarkHandlers(null, null, null);
         if (_spatialNavigationRegistered)
             RegisterSpatialNavigationHandler(null);
+        if (_mruSwitcherRegistered)
+            RegisterMruSwitcherHandler(null);
         if (_navRegistered)
             RegisterNavigationHandlers(null, null);
         if (_wsRegistered)

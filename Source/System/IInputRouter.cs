@@ -81,6 +81,9 @@ internal interface IInputRouter
     /// <summary>Ctrl+Alt+Shift+W/A/S/D: directional cone search.</summary>
     event Action<NavDirection>? SpatialNavigateHotkey;
 
+    /// <summary>Ctrl+Alt+Space: start the opt-in hold-to-commit MRU cycle.</summary>
+    event Action? MruSwitcherHotkey;
+
     /// <summary>
     /// Raised when the user presses Esc while the Esc hotkey is enabled.
     /// Esc is registered/unregistered on demand (via <see cref="EnableEscHotkey"/>

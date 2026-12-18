@@ -69,6 +69,7 @@ internal sealed class Win32InputRouter : IInputRouter, IDisposable
     public event Action<int>? BookmarkSave;
     public event Action? HomeToggle;
     public event Action<NavDirection>? SpatialNavigateHotkey;
+    public event Action? MruSwitcherHotkey;
 
     public event Action? EscPressed;
 
@@ -172,6 +173,8 @@ internal sealed class Win32InputRouter : IInputRouter, IDisposable
             onOverviewHotkey: _config.DisableZoomHotkey ? null : () => OverviewHotkey?.Invoke());
         _msgWindow.RegisterFitWindowHandler(
             _config.DisableFitHotkey ? null : () => FitWindowHotkey?.Invoke());
+        _msgWindow.RegisterMruSwitcherHandler(
+            _config.EnableMruSwitcher ? () => MruSwitcherHotkey?.Invoke() : null);
     }
 
     /// <summary>
