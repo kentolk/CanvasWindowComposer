@@ -116,7 +116,7 @@ public class PseudoFullscreenTests
         var originalTarget = h.Canvas.Windows[Target];
 
         h.Actions.TogglePseudoFullscreen(h.Screens, Target);
-        h.Actions.ToggleFit(h.Screens, Other); // SetView fires CameraChanged
+        h.Canvas.Pan(200, 0); // a camera move from any source fires CameraChanged
 
         Assert.Equal(originalTarget, h.Canvas.Windows[Target]);
     }

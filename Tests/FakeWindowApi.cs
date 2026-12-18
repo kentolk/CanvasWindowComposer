@@ -62,6 +62,11 @@ internal sealed class FakeWindowApi : IWindowApi
 
     public IntPtr WindowFromPoint(int x, int y) => HitTest?.Invoke(x, y) ?? IntPtr.Zero;
 
+    /// <summary>Test hook: what <see cref="GetForegroundWindow"/> should return.</summary>
+    public IntPtr ForegroundWindow;
+
+    public IntPtr GetForegroundWindow() => ForegroundWindow;
+
 
     public string GetWindowTitle(IntPtr hWnd) =>
         Windows.TryGetValue(hWnd, out var w) ? w.Title : "";

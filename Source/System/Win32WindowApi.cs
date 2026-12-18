@@ -87,6 +87,12 @@ internal sealed class Win32WindowApi : IWindowApi
         return PInvoke.GetWindow((HWND)hWnd, GET_WINDOW_CMD.GW_OWNER);
     }
 
+    public IntPtr GetForegroundWindow()
+    {
+        HWND fg = PInvoke.GetForegroundWindow();
+        return fg == HWND.Null ? IntPtr.Zero : fg;
+    }
+
     public IntPtr WindowFromPoint(int x, int y)
     {
         HWND hit = PInvoke.WindowFromPoint(new System.Drawing.Point(x, y));

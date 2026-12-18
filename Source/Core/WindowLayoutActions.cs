@@ -69,12 +69,11 @@ internal sealed class WindowLayoutActions : IDisposable
     }
 
     /// <summary>
-    /// Fit toggle: the first press saves the window's WorldRect, resets zoom
-    /// to 1:1, centres the camera on the working area of the monitor the
-    /// window is on, and snaps the window to that working area. The second
-    /// press restores the saved rect. The camera move is what focuses the
-    /// view; the window's world rect is offset by the camera so its screen
-    /// projection lands on the working area of whichever monitor that is.
+    /// Fit toggle: the first press saves the window's WorldRect and snaps it
+    /// to the working area of the monitor it is on; the second press restores
+    /// the saved rect. The camera and zoom are never touched — the world rect
+    /// is the camera-inverse projection of the working area, so the window's
+    /// screen projection lands on that monitor at whatever zoom is current.
     /// </summary>
     public void ToggleFit(IScreens screens, IntPtr hWnd)
     {
@@ -93,11 +92,9 @@ internal sealed class WindowLayoutActions : IDisposable
         var (sx, sy) = _canvas.WorldToScreen(current.X, current.Y);
         var monitor = WorkingAreaFor(screens, sx, sy);
 
-        var view = screens.PrimaryWorkingArea;
-        double camX = monitor.X + monitor.Width / 2.0 - view.Width / 2.0;
-        double camY = monitor.Y + monitor.Height / 2.0 - view.Height / 2.0;
-        _canvas.SetView(camX, camY, 1.0);
-        _canvas.SetWindow(hWnd, camX + monitor.X, camY + monitor.Y, monitor.Width, monitor.Height);
+        var (wx, wy) = _canvas.ScreenToWorld(monitor.X, monitor.Y);
+        var (ww, wh) = _canvas.ScreenToWorldSize(monitor.Width, monitor.Height);
+        _canvas.SetWindow(hWnd, wx, wy, ww, wh);
     }
 
     /// <summary>
@@ -135,6 +132,102 @@ internal sealed class WindowLayoutActions : IDisposable
             _canvas.CamY + fy / zoom,
             fw / zoom,
             fh / zoom);
+    }
+
+    /// <summary>
+    /// Minimum size Shift+Alt+middle-click shrinks a window to when the space
+    /// around its current position can hold it.
+    /// </summary>
+    public const int MinimumShrinkWidthPx = 400;
+    public const int MinimumShrinkHeightPx = 300;
+
+    /// <summary>
+    /// Shift+Alt+middle-click: shrink the window to the minimum allowed size
+    /// in place when the space around its current position can hold it;
+    /// otherwise teleport it to the nearest neighbour-adjacent free spot (kept
+    /// <see cref="WindowSnap.GapPx"/> away) and take that neighbour's size.
+    /// </summary>
+    public void ShrinkToMinimumSpace(IntPtr hWnd)
+    {
+        if (!IsEligibleTarget(hWnd)) return;
+
+        var screen = _canvas.WorldToScreen(_canvas.Windows[hWnd]);
+        var neighbours = EligibleNeighbourRects(hWnd);
+
+        WindowRect target;
+        if (FitsWithClearance(screen, neighbours, MinimumShrinkWidthPx, MinimumShrinkHeightPx, WindowSnap.GapPx))
+            target = new WindowRect(screen.X, screen.Y, MinimumShrinkWidthPx, MinimumShrinkHeightPx);
+        else
+            target = NearestNeighbourPlacement(screen, neighbours, WindowSnap.GapPx);
+
+        var (wx, wy) = _canvas.ScreenToWorld(target.X, target.Y);
+        var (ww, wh) = _canvas.ScreenToWorldSize(target.W, target.H);
+        _canvas.SetWindow(hWnd, wx, wy, ww, wh);
+    }
+
+    /// <summary>
+    /// Screen-space rects of the other windows that count as layout obstacles:
+    /// ordinary (not minimized), not pinned, not fixed widgets.
+    /// </summary>
+    private List<WindowRect> EligibleNeighbourRects(IntPtr target)
+    {
+        var list = new List<WindowRect>();
+        foreach (var (hWnd, world) in _canvas.Windows)
+        {
+            if (hWnd == target) continue;
+            if (world.State != WindowState.Normal) continue;
+            if (world.PinnedToScreen) continue;
+            if (_metadata?.GetWidgetMode(hWnd) == WidgetMode.Fixed) continue;
+            list.Add(_canvas.WorldToScreen(world));
+        }
+        return list;
+    }
+
+    /// <summary>True when a w×h rect at <paramref name="target"/>'s position overlaps no neighbour's gap-expanded rect.</summary>
+    private static bool FitsWithClearance(WindowRect target, IReadOnlyList<WindowRect> neighbours, int w, int h, int gap)
+    {
+        var placed = new WindowRect(target.X, target.Y, w, h);
+        foreach (var n in neighbours)
+        {
+            var blocked = new WindowRect(n.X - gap, n.Y - gap, n.W + 2 * gap, n.H + 2 * gap);
+            if (placed.X < blocked.X + blocked.W && blocked.X < placed.X + placed.W &&
+                placed.Y < blocked.Y + blocked.H && blocked.Y < placed.Y + placed.H)
+                return false;
+        }
+        return true;
+    }
+
+    /// <summary>
+    /// The neighbour-adjacent placement (right, left, below, above each
+    /// neighbour, gap away) whose centre is nearest the target's centre. Its
+    /// size is the neighbour's size — that is what "resize like the window it
+    /// was snapped to" means here.
+    /// </summary>
+    private static WindowRect NearestNeighbourPlacement(WindowRect target, IReadOnlyList<WindowRect> neighbours, int gap)
+    {
+        WindowRect best = default;
+        double bestDist = double.MaxValue;
+        foreach (var n in neighbours)
+        {
+            foreach (var candidate in new[]
+            {
+                new WindowRect(n.X + n.W + gap, n.Y, n.W, n.H),
+                new WindowRect(n.X - gap - n.W, n.Y, n.W, n.H),
+                new WindowRect(n.X, n.Y + n.H + gap, n.W, n.H),
+                new WindowRect(n.X, n.Y - gap - n.H, n.W, n.H),
+            })
+            {
+                double cx = candidate.X + candidate.W / 2.0 - (target.X + target.W / 2.0);
+                double cy = candidate.Y + candidate.H / 2.0 - (target.Y + target.H / 2.0);
+                double dist = cx * cx + cy * cy;
+                if (dist < bestDist)
+                {
+                    bestDist = dist;
+                    best = candidate;
+                }
+            }
+        }
+        return best;
     }
 
     /// <summary>
@@ -291,14 +384,8 @@ internal sealed class WindowLayoutActions : IDisposable
         double fx = monitor.X, fy = monitor.Y;
         double fw = monitor.Width, fh = monitor.Height;
 
-        foreach (var (hWnd, world) in _canvas.Windows)
+        foreach (var obs in EligibleNeighbourRects(target))
         {
-            if (hWnd == target) continue;
-            if (world.State != WindowState.Normal) continue;
-            if (world.PinnedToScreen) continue;
-            if (_metadata?.GetWidgetMode(hWnd) == WidgetMode.Fixed) continue;
-
-            var obs = _canvas.WorldToScreen(world);
             double ex0 = obs.X - gap, ey0 = obs.Y - gap;
             double ex1 = obs.X + obs.W + gap, ey1 = obs.Y + obs.H + gap;
 

@@ -54,7 +54,7 @@ public class WindowLayoutActionsTests
     }
 
     [Fact]
-    public void ToggleFit_ResetsZoomToOne()
+    public void ToggleFit_DoesNotTouchCameraOrZoom()
     {
         using var h = new Harness();
         h.Canvas.SetView(0, 0, 0.5);
@@ -62,7 +62,12 @@ public class WindowLayoutActionsTests
 
         h.Actions.ToggleFit(h.Screens, Target);
 
-        Assert.Equal(1.0, h.Canvas.Zoom);
+        // The fit lands on the working area at whatever zoom is current, and
+        // the camera stays where it was — repeated presses never teleport it.
+        Assert.Equal(0.5, h.Canvas.Zoom);
+        Assert.Equal(0, h.Canvas.CamX);
+        Assert.Equal(0, h.Canvas.CamY);
+        Assert.Equal(new WindowRect(0, 0, 1920, 1040), h.ScreenOf(Target));
     }
 
     [Fact]
@@ -317,6 +322,57 @@ public class WindowLayoutActionsTests
         using var h = new Harness();
 
         h.Actions.ToggleFillFreeSpace(h.Screens, Target);
+
+        Assert.False(h.Canvas.HasWindow(Target));
+    }
+
+    // ==================== SHRINK TO MINIMUM SPACE (Shift+Alt+MMB) ====================
+
+    [Fact]
+    public void ShrinkToMinimumSpace_RoomAround_ShrinksInPlace()
+    {
+        using var h = new Harness();
+        h.Canvas.SetWindow(Target, 100, 100, 800, 600);
+
+        h.Actions.ShrinkToMinimumSpace(Target);
+
+        Assert.Equal(new WindowRect(100, 100, 400, 300), h.ScreenOf(Target));
+    }
+
+    [Fact]
+    public void ShrinkToMinimumSpace_NoRoom_TeleportsToNearestFreeSpotWithNeighbourSize()
+    {
+        using var h = new Harness();
+        h.Canvas.SetWindow(Target, 500, 300, 800, 600);
+        // Neighbour sits inside the 400x300 the target would take in place.
+        h.Canvas.SetWindow(Neighbour, 600, 400, 200, 200);
+
+        h.Actions.ShrinkToMinimumSpace(Target);
+
+        // Nearest free placement is right of the neighbour: (805,400) at the
+        // neighbour's own size.
+        Assert.Equal(new WindowRect(805, 400, 200, 200), h.ScreenOf(Target));
+    }
+
+    [Fact]
+    public void ShrinkToMinimumSpace_IgnoresPinnedNeighbour()
+    {
+        using var h = new Harness();
+        h.Canvas.SetWindow(Target, 100, 100, 800, 600);
+        h.Canvas.SetWindow(Neighbour, 200, 200, 200, 200);
+        h.Canvas.SetPinnedToScreen(Neighbour, true);
+
+        h.Actions.ShrinkToMinimumSpace(Target);
+
+        Assert.Equal(new WindowRect(100, 100, 400, 300), h.ScreenOf(Target));
+    }
+
+    [Fact]
+    public void ShrinkToMinimumSpace_UntrackedTarget_IsNoOp()
+    {
+        using var h = new Harness();
+
+        h.Actions.ShrinkToMinimumSpace(Target);
 
         Assert.False(h.Canvas.HasWindow(Target));
     }

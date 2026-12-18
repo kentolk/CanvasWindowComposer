@@ -45,6 +45,7 @@ internal sealed class CanvasNavigator : IDisposable
     private readonly WindowManager _wm;
     private readonly IScreens _screens;
     private readonly IInputRouter _input;
+    private readonly IWindowApi _win32;
     private readonly IAppConfig _config;
 
     private readonly CameraAnimator _animator;
@@ -59,6 +60,7 @@ internal sealed class CanvasNavigator : IDisposable
         Canvas canvas,
         WindowManager wm,
         IInputRouter input,
+        IWindowApi win32,
         IScreens screens,
         IAppConfig config,
         IClock? clock = null,
@@ -69,6 +71,7 @@ internal sealed class CanvasNavigator : IDisposable
         _wm = wm;
         _screens = screens;
         _input = input;
+        _win32 = win32;
         _config = config;
         _clock = clock ?? SystemClock.Instance;
         _animator = new CameraAnimator(canvas, clock);
@@ -130,28 +133,31 @@ internal sealed class CanvasNavigator : IDisposable
     }
 
     /// <summary>
-    /// Alt+M: fit the front-most tracked window to its monitor's working area.
-    /// The front-most signal is the canvas ZOrder stamp — the same one the
-    /// grid and the minimap use — so "front-most" here means whatever the
-    /// user most recently brought to front, not the OS focus.
+    /// Alt+M: fit the OS-focused window to its monitor's working area. No
+    /// focus means no target — the action does nothing rather than guessing a
+    /// window by ZOrder stamp. The camera is never touched, so repeated
+    /// presses only toggle the focused window's rect.
     /// </summary>
     private void OnFitWindow()
     {
-        IntPtr target = WindowLayoutActions.FrontMostTracked(_canvas);
+        IntPtr target = _win32.GetForegroundWindow();
         if (target == IntPtr.Zero) return;
+        if (!_canvas.HasWindow(target)) return;
         ApplyLayoutAction(() => _layout.ToggleFit(_screens, target));
     }
 
     /// <summary>
-    /// Shift+Alt+middle-click: fill the free space around the window under
-    /// the cursor. Untracked windows are left alone — the action is a canvas
-    /// layout change, and an untracked window has no canvas state to change.
+    /// Shift+Alt+middle-click: shrink the window under the cursor to the
+    /// minimum allowed size, teleporting it to the nearest free spot when no
+    /// such space exists around its current position. Untracked windows are
+    /// left alone — the action is a canvas layout change, and an untracked
+    /// window has no canvas state to change.
     /// </summary>
     private void OnFillFreeSpaceRequested(int screenX, int screenY)
     {
         IntPtr target = _wm.WindowAt(screenX, screenY);
         if (target == IntPtr.Zero) return;
-        ApplyLayoutAction(() => _layout.ToggleFillFreeSpace(_screens, target));
+        ApplyLayoutAction(() => _layout.ShrinkToMinimumSpace(target));
     }
 
     /// <summary>

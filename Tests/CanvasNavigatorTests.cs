@@ -141,7 +141,7 @@ public class CanvasNavigatorTests
         public GestureHarness()
         {
             Wm = new WindowManager(Canvas, Api, Config, Input, new FakeClock());
-            Navigator = new CanvasNavigator(Canvas, Wm, Input, Screens, Config, new FakeClock());
+            Navigator = new CanvasNavigator(Canvas, Wm, Input, Api, Screens, Config, new FakeClock());
         }
 
         /// <summary>Track a window and put it under the cursor for the hit test.</summary>
@@ -250,5 +250,45 @@ public class CanvasNavigatorTests
         h.Input.RaiseCenterRequested(500, 500);
 
         Assert.Equal(-120, h.Canvas.CamY);
+    }
+
+    // ============ Alt+M: fit the focused window, camera untouched ============
+
+    [Fact]
+    public void FitWindow_TargetsTheFocusedWindow()
+    {
+        using var h = new GestureHarness();
+        h.Canvas.SetWindow((IntPtr)7, 100, 100, 300, 200);
+        h.Api.ForegroundWindow = (IntPtr)7;
+
+        h.Input.RaiseFitWindowHotkey();
+
+        Assert.Equal(new WindowRect(0, 0, 1920, 1040), h.Canvas.WorldToScreen(h.Canvas.Windows[(IntPtr)7]));
+        Assert.Equal(0, h.Canvas.CamX);
+        Assert.Equal(0, h.Canvas.CamY);
+    }
+
+    [Fact]
+    public void FitWindow_NoFocus_IsNoOp()
+    {
+        using var h = new GestureHarness();
+        h.Canvas.SetWindow((IntPtr)7, 100, 100, 300, 200);
+        h.Api.ForegroundWindow = IntPtr.Zero;
+
+        h.Input.RaiseFitWindowHotkey();
+
+        Assert.Equal(new WindowRect(100, 100, 300, 200), h.Canvas.WorldToScreen(h.Canvas.Windows[(IntPtr)7]));
+    }
+
+    [Fact]
+    public void FitWindow_FocusOnUntrackedWindow_IsNoOp()
+    {
+        using var h = new GestureHarness();
+        h.Canvas.SetWindow((IntPtr)7, 100, 100, 300, 200);
+        h.Api.ForegroundWindow = (IntPtr)999; // focused but not on the canvas
+
+        h.Input.RaiseFitWindowHotkey();
+
+        Assert.Equal(new WindowRect(100, 100, 300, 200), h.Canvas.WorldToScreen(h.Canvas.Windows[(IntPtr)7]));
     }
 }

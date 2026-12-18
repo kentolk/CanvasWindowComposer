@@ -33,6 +33,9 @@ internal interface IWindowApi
     /// <summary>Top-level window under a screen point, or zero.</summary>
     IntPtr WindowFromPoint(int x, int y);
 
+    /// <summary>The OS foreground (focused) window, or zero when none.</summary>
+    IntPtr GetForegroundWindow();
+
 
     string GetWindowTitle(IntPtr hWnd);
 
