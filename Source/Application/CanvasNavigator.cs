@@ -5,8 +5,8 @@ using System.Windows.Forms;
 namespace CanvasDesktop;
 
 /// <summary>
-/// Ctrl+Alt+Arrow to glide the camera to the neighbouring window, Ctrl+Alt+G to
-/// lay the canvas out in a grid.
+/// Ctrl+Alt+Arrow/WASD to glide the camera to the neighbouring window,
+/// Ctrl+Alt+G to lay the canvas out in a grid.
 ///
 /// Owns the frame timer that drives <see cref="CameraAnimator"/>. Panning
 /// normally gets its smoothness from the overview overlay's live DWM thumbnails,
@@ -164,9 +164,9 @@ internal sealed class CanvasNavigator : IDisposable
     /// Shift+Alt+middle-click: stretch the window under the cursor into the
     /// largest free rect on its monitor, or teleport it to the nearest
     /// neighbour-adjacent spot (taking that neighbour's size) when the free
-    /// rect is smaller than 400x300. Untracked windows are left alone — the
-    /// action is a canvas layout change, and an untracked window has no canvas
-    /// state to change.
+    /// rect is smaller than 400x300; repeating the gesture restores its prior
+    /// rectangle. Untracked windows are left alone — the action is a canvas
+    /// layout change, and an untracked window has no canvas state to change.
     /// </summary>
     private void OnFillFreeSpaceRequested(int screenX, int screenY)
     {

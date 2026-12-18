@@ -342,6 +342,35 @@ public class WindowLayoutActionsTests
     }
 
     [Fact]
+    public void StretchOrTeleport_TwiceRestoresTheOriginalWorldRect()
+    {
+        using var h = new Harness();
+        h.Canvas.SetWindow(Target, 100, 100, 800, 600);
+        var original = h.Canvas.Windows[Target];
+
+        h.Actions.StretchOrTeleport(h.Screens, Target);
+        Assert.Equal(new WindowRect(0, 0, 1920, 1040), h.ScreenOf(Target));
+
+        h.Actions.StretchOrTeleport(h.Screens, Target);
+
+        Assert.Equal(original, h.Canvas.Windows[Target]);
+    }
+
+    [Fact]
+    public void StretchOrTeleport_WindowRemoved_ClearsTheSavedRect()
+    {
+        using var h = new Harness();
+        h.Canvas.SetWindow(Target, 100, 100, 800, 600);
+        h.Actions.StretchOrTeleport(h.Screens, Target);
+        h.Canvas.RemoveWindow(Target);
+        h.Canvas.SetWindow(Target, 50, 50, 100, 100);
+
+        h.Actions.StretchOrTeleport(h.Screens, Target);
+
+        Assert.Equal(new WindowRect(0, 0, 1920, 1040), h.ScreenOf(Target));
+    }
+
+    [Fact]
     public void StretchOrTeleport_NeighbourAbove_StretchesToTheFreeRectBelowIt()
     {
         using var h = new Harness();
@@ -368,6 +397,9 @@ public class WindowLayoutActionsTests
 
         // Nearest free spot: below the neighbour, at the neighbour's own size.
         Assert.Equal(new WindowRect(0, 805, 1920, 800), h.ScreenOf(Target));
+
+        h.Actions.StretchOrTeleport(h.Screens, Target);
+        Assert.Equal(new WindowRect(500, 300, 800, 600), h.ScreenOf(Target));
     }
 
     [Fact]

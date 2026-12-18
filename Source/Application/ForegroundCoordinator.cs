@@ -32,6 +32,7 @@ internal sealed class ForegroundCoordinator : IDisposable
     /// only blocks the next legitimate recentre.
     /// </summary>
     private IntPtr _lastFocusedHWnd;
+    private IntPtr _lastTrackedFocusedHWnd;
 
     public bool ClusterAwareFocus { get; set; }
     public Func<IntPtr, IntPtr, bool>? IsSameCluster { get; set; }
@@ -42,7 +43,8 @@ internal sealed class ForegroundCoordinator : IDisposable
         IInputRouter input,
         IClock clock,
         IScreens screens,
-        IAppConfig config)
+        IAppConfig config,
+        Func<IntPtr>? getForeground = null)
     {
         _canvas = canvas;
         _overview = overview;
@@ -50,6 +52,8 @@ internal sealed class ForegroundCoordinator : IDisposable
         _clock = clock;
         _screens = screens;
         _config = config;
+        _lastFocusedHWnd = getForeground?.Invoke() ?? IntPtr.Zero;
+        _lastTrackedFocusedHWnd = _lastFocusedHWnd;
 
         overview.BeforeModeChanged += OnOverviewModeChanged;
 
@@ -85,14 +89,18 @@ internal sealed class ForegroundCoordinator : IDisposable
         // Same reasoning: only a window we manage vanishing is worth suppressing
         // a camera move for.
         if (!_canvas.HasWindow(hWnd)) return;
-        if (!WasHoldingFocus(hWnd)) return;
-        _lastWindowLostTick = _clock.TickCount64;
+        if (WasHoldingFocus(hWnd))
+            _lastWindowLostTick = _clock.TickCount64;
+        if (_lastTrackedFocusedHWnd == hWnd)
+            _lastTrackedFocusedHWnd = IntPtr.Zero;
     }
 
     private void OnTrackedWindowRemoved(IntPtr hWnd)
     {
-        if (!WasHoldingFocus(hWnd)) return;
-        _lastWindowLostTick = _clock.TickCount64;
+        if (WasHoldingFocus(hWnd))
+            _lastWindowLostTick = _clock.TickCount64;
+        if (_lastTrackedFocusedHWnd == hWnd)
+            _lastTrackedFocusedHWnd = IntPtr.Zero;
     }
 
     /// <summary>
@@ -116,6 +124,8 @@ internal sealed class ForegroundCoordinator : IDisposable
     private void OnWindowRestored(IntPtr hWnd)
     {
         if (!_canvas.HasWindow(hWnd)) return;
+        if (_lastTrackedFocusedHWnd == hWnd)
+            _lastTrackedFocusedHWnd = IntPtr.Zero;
 
         // Restoring is the user explicitly asking for this window, not the kind
         // of transient focus blip the suppression window exists to absorb. Clear
@@ -127,11 +137,19 @@ internal sealed class ForegroundCoordinator : IDisposable
 
     private void OnWindowFocused(IntPtr hwnd)
     {
-        // Recorded ahead of every gate: this has to follow the real system
-        // foreground even on the events we decline to act on, or the next
-        // vanish can't tell whether it is losing focus or merely leaving.
-        IntPtr previousFocusedHWnd = _lastFocusedHWnd;
+        // Keep the actual system foreground for vanish suppression, including
+        // untracked shell surfaces, but only treat a new tracked HWND as a focus
+        // transition. Win+Space and similar shell flyouts can report the same
+        // app foreground again when they close; that is not a user focus change.
+        IntPtr previousTrackedFocusedHWnd = _lastTrackedFocusedHWnd;
         _lastFocusedHWnd = hwnd;
+
+        if (!_canvas.HasWindow(hwnd))
+            return;
+
+        _lastTrackedFocusedHWnd = hwnd;
+        if (previousTrackedFocusedHWnd == hwnd)
+            return;
 
         // Read per-event, not cached, so toggling it in the tray or editing
         // config.ini takes effect on the very next focus change.
@@ -154,8 +172,8 @@ internal sealed class ForegroundCoordinator : IDisposable
 
             var r = _canvas.WorldToScreen(world);
             bool sameCluster = ClusterAwareFocus &&
-                previousFocusedHWnd != IntPtr.Zero &&
-                IsSameCluster?.Invoke(previousFocusedHWnd, hwnd) == true;
+                previousTrackedFocusedHWnd != IntPtr.Zero &&
+                IsSameCluster?.Invoke(previousTrackedFocusedHWnd, hwnd) == true;
             bool moved = false;
             if (ClusterAwareFocus)
             {

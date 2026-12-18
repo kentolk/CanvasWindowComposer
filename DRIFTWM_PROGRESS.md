@@ -25,14 +25,15 @@ Branch: `feat/driftwm-parity` | Base commit: `ed41128` | Started: 2026-12-17
   - Extended the existing pure `CanvasNavigation`/`FindNeighbour` path with `NavTarget` and `FindNextInDirection`; no parallel `SpatialNavigation` implementation or duplicate key route.
   - Skip self, `Minimized`, `PinnedToScreen`, and `Widget` (`Fixed`/`Movable`).
   - Cone rule: vector from origin center to candidate center has `main > 0` and `|perp| <= main * 1.5` (fallback to half-plane `main > 0` when cone is empty); score = `main + perp * 2.0`.
-  - Existing `Ctrl+Alt+Arrow` keys now use cone search; `OverviewManager` arrows and `Shift+Ctrl+Alt+Arrow` nudge remain untouched. Existing overview-mode navigation handling remains in place.
+  - Existing `Ctrl+Alt+Arrow` keys now use cone search; added `Ctrl+Alt+W/A/S/D` with the same directions. `OverviewManager` arrows and `Shift+Ctrl+Alt+Arrow` nudge remain untouched.
   - Tests added to `Tests\CanvasNavigationTests.cs` (4 directions, alignment, fallback half-plane, exclusions, anchors, empty result).
-  - Bindings: existing `Ctrl+Alt+Left/Right/Up/Down`; no new global navigation hotkeys.
+  - Bindings: `Ctrl+Alt+Left/Right/Up/Down` and `Ctrl+Alt+A/D/W/S` (left/right/up/down).
 
 - [x] **3.3** — Hold-to-commit MRU switcher and minimal-scroll hook (`feat(nav): add hold-to-commit MRU switcher and minimal-scroll hook`)
   - Extended the existing `Canvas` Z-order/WindowRemoved tracking with MRU cycle operations; no parallel tracker. Candidates skip minimized, pinned, widgets, and navigation-excluded windows.
   - Optional `EnableMruSwitcher=false` config registers `Ctrl+Alt+Space`: hold to cycle every 100ms, release Space to activate. OS `Alt+Tab` is not intercepted or changed.
   - Optional `ForegroundCoordinator.ClusterAwareFocus` and `IsSameCluster` callback: same-cluster focus minimally scrolls a partially visible window into the primary work area; different-cluster focus centers it. Disabled by default, preserving prior behavior.
+  - Follow-up focus regression: seed the foreground at startup, retain the last tracked HWND across untracked shell flyouts, and ignore duplicate foreground events when Win+Space returns to the same app.
   - Tests added to `CanvasTests`, `AppConfigTests`, and `ForegroundCoordinatorTests`. Build succeeds; **572 passed**, 0 failed/skipped (baseline before Phase 3: 551).
 
 #### Phase 4 — Snap Clusters

@@ -5,8 +5,9 @@ namespace CanvasDesktop;
 
 /// <summary>
 /// Toggle-style layout actions: FitWindow (Alt+M) snaps a window to the
-/// working area of the monitor it is on; FillFreeSpace (Shift+Alt+middle
-/// click) grows it into the largest free rectangle on that monitor;
+/// working area of its monitor; StretchOrTeleport (Shift+Alt+middle click)
+/// grows a window into the largest free rectangle or teleports it beside a
+/// neighbour, restoring its original rect on the next press;
 /// PseudoFullscreen (Ctrl+Alt+F) covers the monitor's full bounds and
 /// auto-exits on the next camera change. NudgeWindow shifts a window by a
 /// fixed screen-space step. Each toggle remembers the WorldRect a window
@@ -30,6 +31,7 @@ internal sealed class WindowLayoutActions : IDisposable
     private readonly TrackedWindowMetadata? _metadata;
     private readonly Dictionary<IntPtr, WorldRect> _savedFit = new();
     private readonly Dictionary<IntPtr, WorldRect> _savedFill = new();
+    private readonly Dictionary<IntPtr, WorldRect> _savedStretchOrTeleport = new();
     private readonly Dictionary<IntPtr, WorldRect> _savedPfs = new();
     private IntPtr _pseudoFullscreenHwnd;
 
@@ -45,6 +47,7 @@ internal sealed class WindowLayoutActions : IDisposable
     {
         _savedFit.Remove(hWnd);
         _savedFill.Remove(hWnd);
+        _savedStretchOrTeleport.Remove(hWnd);
         _savedPfs.Remove(hWnd);
         if (_pseudoFullscreenHwnd == hWnd) _pseudoFullscreenHwnd = IntPtr.Zero;
     }
@@ -147,11 +150,19 @@ internal sealed class WindowLayoutActions : IDisposable
     /// <see cref="WindowSnap.GapPx"/> away) when that rect is at least
     /// MinimumFreeSpaceWidthPx×MinimumFreeSpaceHeightPx; otherwise teleport it
     /// to the nearest neighbour-adjacent spot in space (GapPx away, possibly
-    /// off-screen) and take that neighbour's size.
+    /// off-screen) and take that neighbour's size. Repeating the action restores
+    /// the original rectangle.
     /// </summary>
     public void StretchOrTeleport(IScreens screens, IntPtr hWnd)
     {
         if (!IsEligibleTarget(hWnd)) return;
+
+        if (_savedStretchOrTeleport.TryGetValue(hWnd, out var original))
+        {
+            _savedStretchOrTeleport.Remove(hWnd);
+            _canvas.SetWindow(hWnd, original.X, original.Y, original.W, original.H);
+            return;
+        }
 
         var screen = _canvas.WorldToScreen(_canvas.Windows[hWnd]);
         var neighbours = EligibleNeighbourRects(hWnd);
@@ -167,6 +178,7 @@ internal sealed class WindowLayoutActions : IDisposable
 
         var (wx, wy) = _canvas.ScreenToWorld(target.X, target.Y);
         var (ww, wh) = _canvas.ScreenToWorldSize(target.W, target.H);
+        _savedStretchOrTeleport[hWnd] = _canvas.Windows[hWnd];
         _canvas.SetWindow(hWnd, wx, wy, ww, wh);
     }
 
@@ -417,6 +429,7 @@ internal sealed class WindowLayoutActions : IDisposable
         _canvas.CameraChanged -= OnCameraChanged;
         _savedFit.Clear();
         _savedFill.Clear();
+        _savedStretchOrTeleport.Clear();
         _savedPfs.Clear();
         _pseudoFullscreenHwnd = IntPtr.Zero;
     }

@@ -39,7 +39,7 @@ internal interface IInputRouter
     /// </summary>
     event Action? CloseWindowHotkey;
 
-    /// <summary>Ctrl+Alt+Arrow: jump the camera to the neighbouring window.</summary>
+    /// <summary>Ctrl+Alt+Arrow or WASD: jump the camera to the neighbouring window.</summary>
     event Action<NavDirection>? NavigateHotkey;
 
     /// <summary>Ctrl+Alt+G: lay the canvas out in a grid.</summary>
@@ -49,8 +49,8 @@ internal interface IInputRouter
     event Action? FitWindowHotkey;
 
     /// <summary>
-    /// Shift+Alt+middle-click at a screen position: fill the free space
-    /// around the window under that point.
+    /// Shift+Alt+middle-click at a screen position: stretch or teleport the
+    /// window under that point; repeating the action restores its prior rect.
     /// </summary>
     event Action<int, int>? FillFreeSpaceRequested;
 

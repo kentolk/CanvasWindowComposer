@@ -16,6 +16,10 @@ internal sealed class MessageWindow : NativeWindow, IDisposable
     private const int HOTKEY_NAV_UP = 6;
     private const int HOTKEY_NAV_DOWN = 7;
     private const int HOTKEY_ARRANGE_GRID = 8;
+    private const int HOTKEY_NAV_W = 55;
+    private const int HOTKEY_NAV_A = 56;
+    private const int HOTKEY_NAV_S = 57;
+    private const int HOTKEY_NAV_D = 58;
 
     // Working spaces, three families of five (slots 1-5), ids contiguous:
     // Shift+Alt+1-5 teleport the camera, Ctrl+Alt+1-5 moves the focused
@@ -51,6 +55,7 @@ internal sealed class MessageWindow : NativeWindow, IDisposable
     private const uint VK_F15 = 0x7E;
 
     private const uint VK_S = 0x53;
+    private const uint VK_D = 0x44;
     private const uint VK_Q = 0x51;
     private const uint VK_M = 0x4D;
     private const uint VK_F = 0x46;
@@ -61,9 +66,17 @@ internal sealed class MessageWindow : NativeWindow, IDisposable
     private const uint VK_DOWN = 0x28;
     private const uint VK_G = 0x47;
     private const uint VK_A = 0x41;
+    private const uint VK_W = 0x57;
     private const uint VK_F1 = 0x70;
     private const uint VK_SPACE = 0x20;
 
+    private static readonly (int Id, uint Key, NavDirection Direction)[] WasdNavigationHotkeys =
+    {
+        (HOTKEY_NAV_W, VK_W, NavDirection.Up),
+        (HOTKEY_NAV_A, VK_A, NavDirection.Left),
+        (HOTKEY_NAV_S, VK_S, NavDirection.Down),
+        (HOTKEY_NAV_D, VK_D, NavDirection.Right)
+    };
 
     private Action? _onSearchHotkey;
     private Action? _onOverviewHotkey;
@@ -213,8 +226,8 @@ internal sealed class MessageWindow : NativeWindow, IDisposable
 
 
     /// <summary>
-    /// Register the canvas navigation hotkeys: Ctrl+Alt+Arrow to step between
-    /// windows, Ctrl+Alt+G to arrange the grid.
+    /// Register the canvas navigation hotkeys: Ctrl+Alt+Arrow or WASD to step
+    /// between windows, Ctrl+Alt+G to arrange the grid.
     ///
     /// Ctrl+Alt rather than the more obvious Win+Arrow because the shell owns
     /// Win+Arrow for Snap and RegisterHotKey fails with
@@ -240,6 +253,8 @@ internal sealed class MessageWindow : NativeWindow, IDisposable
             PInvoke.UnregisterHotKey((HWND)Handle, HOTKEY_NAV_RIGHT);
             PInvoke.UnregisterHotKey((HWND)Handle, HOTKEY_NAV_UP);
             PInvoke.UnregisterHotKey((HWND)Handle, HOTKEY_NAV_DOWN);
+            foreach (var hotkey in WasdNavigationHotkeys)
+                PInvoke.UnregisterHotKey((HWND)Handle, hotkey.Id);
             PInvoke.UnregisterHotKey((HWND)Handle, HOTKEY_ARRANGE_GRID);
             _navRegistered = false;
             return;
@@ -249,8 +264,23 @@ internal sealed class MessageWindow : NativeWindow, IDisposable
         PInvoke.RegisterHotKey((HWND)Handle, HOTKEY_NAV_RIGHT, modifiers, VK_RIGHT);
         PInvoke.RegisterHotKey((HWND)Handle, HOTKEY_NAV_UP, modifiers, VK_UP);
         PInvoke.RegisterHotKey((HWND)Handle, HOTKEY_NAV_DOWN, modifiers, VK_DOWN);
+        foreach (var hotkey in WasdNavigationHotkeys)
+            PInvoke.RegisterHotKey((HWND)Handle, hotkey.Id, modifiers, hotkey.Key);
         PInvoke.RegisterHotKey((HWND)Handle, HOTKEY_ARRANGE_GRID, modifiers, VK_G);
         _navRegistered = true;
+    }
+
+    internal static bool TryGetWasdNavigationDirection(int hotkeyId, out NavDirection direction)
+    {
+        foreach (var hotkey in WasdNavigationHotkeys)
+        {
+            if (hotkey.Id != hotkeyId) continue;
+            direction = hotkey.Direction;
+            return true;
+        }
+
+        direction = default;
+        return false;
     }
 
     /// <summary>
@@ -385,6 +415,12 @@ internal sealed class MessageWindow : NativeWindow, IDisposable
     {
         if (m.Msg == (int)PInvoke.WM_HOTKEY)
         {
+            if (TryGetWasdNavigationDirection(m.WParam.ToInt32(), out NavDirection wasdDirection))
+            {
+                _onNavigate?.Invoke(wasdDirection);
+                return;
+            }
+
             switch (m.WParam.ToInt32())
             {
                 case HOTKEY_SEARCH:

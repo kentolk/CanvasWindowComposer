@@ -16,9 +16,10 @@ public class ForegroundCoordinatorTests
         public FakeAppConfig Config = new();
         public ForegroundCoordinator Foreground = null!;
 
-        public Harness()
+        public Harness(IntPtr initialForeground = default)
         {
-            Foreground = new ForegroundCoordinator(Canvas, Overview, Input, Clock, Screens, Config);
+            Foreground = new ForegroundCoordinator(
+                Canvas, Overview, Input, Clock, Screens, Config, () => initialForeground);
         }
     }
 
@@ -58,6 +59,38 @@ public class ForegroundCoordinatorTests
         var (sx, sy) = h.Canvas.WorldToScreen(5200, 5150);
         Assert.InRange(sx, 1920 / 2 - 2, 1920 / 2 + 2);
         Assert.InRange(sy, 1040 / 2 - 2, 1040 / 2 + 2);
+    }
+
+    [Fact]
+    public void WindowFocused_SameTrackedWindowAfterTransientUntrackedFocus_DoesNotRecenterAgain()
+    {
+        var h = new Harness();
+        h.Canvas.SetWindow((IntPtr)1, 5000, 5000, 400, 300);
+        h.Clock.Now = 10000;
+
+        h.Input.RaiseWindowFocused((IntPtr)1);
+        h.Canvas.SetCamera(0, 0);
+
+        // A temporary shell flyout can receive foreground without being on
+        // the canvas, then return foreground to the same application window.
+        h.Input.RaiseWindowFocused((IntPtr)999);
+        h.Input.RaiseWindowFocused((IntPtr)1);
+
+        Assert.Equal(0, h.Canvas.CamX);
+        Assert.Equal(0, h.Canvas.CamY);
+    }
+
+    [Fact]
+    public void WindowFocused_InitialForegroundRepeatedAfterStartup_DoesNotRecenter()
+    {
+        var h = new Harness((IntPtr)1);
+        h.Canvas.SetWindow((IntPtr)1, 5000, 5000, 400, 300);
+        h.Clock.Now = 10000;
+
+        h.Input.RaiseWindowFocused((IntPtr)1);
+
+        Assert.Equal(0, h.Canvas.CamX);
+        Assert.Equal(0, h.Canvas.CamY);
     }
 
     [Fact]
@@ -295,6 +328,7 @@ public class ForegroundCoordinatorTests
     {
         var h = new Harness();
         h.Canvas.SetWindow((IntPtr)1, 5000, 5000, 400, 300);
+        h.Canvas.SetWindow((IntPtr)2, 100, 100, 400, 300);
         h.Clock.Now = 10000;
 
         h.Config.FollowFocusedWindows = false;
@@ -303,6 +337,7 @@ public class ForegroundCoordinatorTests
 
         // No Changed event, no reconstruction — flipping the flag is enough.
         h.Config.FollowFocusedWindows = true;
+        h.Input.RaiseWindowFocused((IntPtr)2);
         h.Input.RaiseWindowFocused((IntPtr)1);
         Assert.NotEqual(0, h.Canvas.CamX);
     }

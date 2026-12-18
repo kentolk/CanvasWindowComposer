@@ -39,4 +39,23 @@ public class MessageWindowHotkeyTests
                 Assert.True(occupied.Add(start + offset), $"Hotkey ID {start + offset} overlaps another registration.");
         }
     }
+
+    [Fact]
+    public void CtrlAltWasdHotkeysMapToTheFourNavigationDirections()
+    {
+        const BindingFlags flags = BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.DeclaredOnly;
+        var ids = typeof(MessageWindow).GetFields(flags)
+            .Where(field => field.IsLiteral && field.Name.StartsWith("HOTKEY_", StringComparison.Ordinal))
+            .ToDictionary(field => field.Name, field => Convert.ToInt32(field.GetRawConstantValue()));
+
+        Assert.True(MessageWindow.TryGetWasdNavigationDirection(ids["HOTKEY_NAV_W"], out var up));
+        Assert.Equal(NavDirection.Up, up);
+        Assert.True(MessageWindow.TryGetWasdNavigationDirection(ids["HOTKEY_NAV_A"], out var left));
+        Assert.Equal(NavDirection.Left, left);
+        Assert.True(MessageWindow.TryGetWasdNavigationDirection(ids["HOTKEY_NAV_S"], out var down));
+        Assert.Equal(NavDirection.Down, down);
+        Assert.True(MessageWindow.TryGetWasdNavigationDirection(ids["HOTKEY_NAV_D"], out var right));
+        Assert.Equal(NavDirection.Right, right);
+        Assert.False(MessageWindow.TryGetWasdNavigationDirection(ids["HOTKEY_NAV_LEFT"], out _));
+    }
 }

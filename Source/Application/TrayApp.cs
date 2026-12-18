@@ -56,7 +56,8 @@ internal sealed class TrayApp : ApplicationContext
             rules: rulesStore, metadata: windowMetadata, positions: positionsStore);
         _overview = new OverviewManager(_canvas, _wm, winApi, _input, _config, _screens, windowMetadata);
         _overview.Warmup();
-        _foreground = new ForegroundCoordinator(_canvas, _overview, _input, _clock, _screens, _config);
+        _foreground = new ForegroundCoordinator(
+            _canvas, _overview, _input, _clock, _screens, _config, winApi.GetForegroundWindow);
         _foreground.ClusterAwareFocus = true;
         _foreground.IsSameCluster = (from, to) =>
             SnapCluster.FindCluster(SnapCluster.FromCanvas(_canvas, windowMetadata), from).Contains(to);
