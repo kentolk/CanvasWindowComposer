@@ -72,6 +72,8 @@ internal interface IInputRouter
     event Action<int>? BookmarkJump;
     event Action<int>? BookmarkSave;
     event Action? HomeToggle;
+    /// <summary>Ctrl+Alt+Space: begin the optional hold-to-commit MRU cycle.</summary>
+    event Action? MruSwitcherHotkey;
 
     /// <summary>
     /// Raised when the user presses Esc while the Esc hotkey is enabled.

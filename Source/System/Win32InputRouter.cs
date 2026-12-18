@@ -68,6 +68,7 @@ internal sealed class Win32InputRouter : IInputRouter, IDisposable
     public event Action<int>? BookmarkJump;
     public event Action<int>? BookmarkSave;
     public event Action? HomeToggle;
+    public event Action? MruSwitcherHotkey;
 
     public event Action? EscPressed;
 
@@ -123,6 +124,8 @@ internal sealed class Win32InputRouter : IInputRouter, IDisposable
             onJump: slot => BookmarkJump?.Invoke(slot),
             onSave: slot => BookmarkSave?.Invoke(slot),
             onHome: () => HomeToggle?.Invoke());
+        _msgWindow.RegisterMruSwitcherHandler(
+            _config.EnableMruSwitcher ? () => MruSwitcherHotkey?.Invoke() : null);
         _msgWindow.RegisterCloseWindowHandler(() => CloseWindowHotkey?.Invoke());
         _msgWindow.RegisterPseudoFullscreenHandler(() => PseudoFullscreenHotkey?.Invoke());
         _msgWindow.RegisterNudgeHandlers(direction => NudgeRequested?.Invoke(direction));
@@ -170,6 +173,8 @@ internal sealed class Win32InputRouter : IInputRouter, IDisposable
             onOverviewHotkey: _config.DisableZoomHotkey ? null : () => OverviewHotkey?.Invoke());
         _msgWindow.RegisterFitWindowHandler(
             _config.DisableFitHotkey ? null : () => FitWindowHotkey?.Invoke());
+        _msgWindow.RegisterMruSwitcherHandler(
+            _config.EnableMruSwitcher ? () => MruSwitcherHotkey?.Invoke() : null);
     }
 
     /// <summary>

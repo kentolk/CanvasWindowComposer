@@ -101,6 +101,12 @@ internal interface IAppConfig
     bool DisableFillFreeSpace { get; }
 
     /// <summary>
+    /// Enables the separate Ctrl+Alt+Space MRU cycle. The Windows Alt+Tab
+    /// switcher remains owned by the operating system.
+    /// </summary>
+    bool EnableMruSwitcher { get; }
+
+    /// <summary>
     /// Raised after the backing config has been re-read, on the thread that owns
     /// the app (the UI thread for <see cref="AppConfig"/>). Flags that are only
     /// consulted once — hotkey registration, whether the mouse curve exists —
@@ -140,6 +146,7 @@ internal sealed class AppConfig : IAppConfig, IDisposable
     public string WindowPlacement { get; private set; } = "default";
     public bool DisableFitHotkey { get; private set; }
     public bool DisableFillFreeSpace { get; private set; }
+    public bool EnableMruSwitcher { get; private set; }
 
     // Reassigned Working Space positions, indexed by slot-1; null = default layout.
     private readonly (double X, double Y)?[] _workspacePositions =
@@ -185,6 +192,7 @@ internal sealed class AppConfig : IAppConfig, IDisposable
         WindowPlacement = ParseWindowPlacement(values);
         DisableFitHotkey = GetBool(values, "DisableFitHotkey", defaultValue: false);
         DisableFillFreeSpace = GetBool(values, "DisableFillFreeSpace", defaultValue: false);
+        EnableMruSwitcher = GetBool(values, "EnableMruSwitcher", defaultValue: false);
 
         for (int slot = 1; slot <= WorkingSpaces.SlotCount; slot++)
             _workspacePositions[slot - 1] = ParseWorkspacePosition(values, slot);
@@ -407,6 +415,10 @@ internal sealed class AppConfig : IAppConfig, IDisposable
 ; under the cursor into the largest free rectangle on its monitor; press
 ; again to restore). Alt+middle-click alone stays bound to pan.
 ;DisableFillFreeSpace=false
+
+; Optional hold-to-commit MRU switcher: hold Ctrl+Alt+Space to cycle,
+; release Space to activate. Windows Alt+Tab remains unchanged.
+;EnableMruSwitcher=false
 
 ; Working Spaces: five 5760x1080 zones (a three-monitor span) the camera
 ; teleports to with Shift+Alt+1-5. Shift+Ctrl+Alt+1-5 reassigns a zone to

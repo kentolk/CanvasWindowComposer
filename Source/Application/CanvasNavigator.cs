@@ -20,6 +20,7 @@ internal sealed class CanvasNavigator : IDisposable
 
     /// <summary>How often the edge watch samples the cursor and button state.</summary>
     private const int EdgePollMs = 50;
+    private const int MruPollMs = 100;
 
     /// <summary>
     /// How close to the edge counts. Deliberately tiny: the pointer stops at
@@ -55,7 +56,9 @@ internal sealed class CanvasNavigator : IDisposable
     private readonly IClock _clock;
     private readonly Timer _frameTimer;
     private readonly Timer _edgeTimer;
+    private readonly Timer _mruTimer;
     private readonly EdgeTrigger _edgeTrigger = new(EdgeDwellMs, EdgeRepeatMs);
+    private bool _mruCycling;
 
 
     public CanvasNavigator(
@@ -88,6 +91,8 @@ internal sealed class CanvasNavigator : IDisposable
 
         _edgeTimer = new Timer { Interval = EdgePollMs };
         _edgeTimer.Tick += OnEdgeTick;
+        _mruTimer = new Timer { Interval = MruPollMs };
+        _mruTimer.Tick += OnMruTick;
         ApplyEdgeConfig();
         config.Changed += OnConfigChanged;
 
@@ -99,6 +104,7 @@ internal sealed class CanvasNavigator : IDisposable
         input.FillFreeSpaceRequested += OnFillFreeSpaceRequested;
         input.PseudoFullscreenHotkey += OnPseudoFullscreen;
         input.NudgeRequested += OnNudge;
+        input.MruSwitcherHotkey += OnMruSwitcherHotkey;
 
         wm.WindowRegistered += OnWindowRegistered;
 
@@ -271,6 +277,66 @@ internal sealed class CanvasNavigator : IDisposable
             Navigate(edge.Value);
     }
 
+    private void OnMruSwitcherHotkey()
+    {
+        if (!_config.EnableMruSwitcher || _mruCycling)
+            return;
+
+        _canvas.BeginMruCycle(_metadata);
+        _mruCycling = _canvas.CurrentMruSelection.HasValue;
+        if (!_mruCycling)
+        {
+            _canvas.CancelMruCycle();
+            return;
+        }
+
+        PreviewMruSelection(_canvas.StepMruCycle(forward: true, _metadata));
+        _mruTimer.Start();
+    }
+
+    private void OnMruTick(object? sender, EventArgs e)
+    {
+        if (!_mruCycling)
+        {
+            _mruTimer.Stop();
+            return;
+        }
+
+        if (!_config.EnableMruSwitcher)
+        {
+            CancelMruCycle();
+            return;
+        }
+
+        if ((PInvoke.GetAsyncKeyState(0x20) & KeyStateDownBit) != 0)
+        {
+            PreviewMruSelection(_canvas.StepMruCycle(forward: true, _metadata));
+            return;
+        }
+
+        IntPtr? selected = _canvas.CommitMruCycle();
+        _mruCycling = false;
+        _mruTimer.Stop();
+        if (selected is IntPtr hWnd && _canvas.HasWindow(hWnd))
+            PInvoke.SetForegroundWindow((HWND)hWnd);
+    }
+
+    private void PreviewMruSelection(IntPtr? selection)
+    {
+        if (selection is not IntPtr hWnd || !_canvas.Windows.TryGetValue(hWnd, out var world))
+            return;
+
+        CanvasNavigation.CenterOnWindow(_canvas, _screens, world);
+        _canvas.Commit();
+    }
+
+    private void CancelMruCycle()
+    {
+        _canvas.CancelMruCycle();
+        _mruCycling = false;
+        _mruTimer.Stop();
+    }
+
     /// <summary>Which edge of its monitor the cursor is pressed against, if any.</summary>
     private NavDirection? EdgeUnderCursor()
     {
@@ -402,6 +468,7 @@ internal sealed class CanvasNavigator : IDisposable
         _input.FillFreeSpaceRequested -= OnFillFreeSpaceRequested;
         _input.PseudoFullscreenHotkey -= OnPseudoFullscreen;
         _input.NudgeRequested -= OnNudge;
+        _input.MruSwitcherHotkey -= OnMruSwitcherHotkey;
 
         _layout.Dispose();
         _wm.WindowRegistered -= OnWindowRegistered;
@@ -410,6 +477,8 @@ internal sealed class CanvasNavigator : IDisposable
         _frameTimer.Dispose();
         _edgeTimer.Stop();
         _edgeTimer.Dispose();
+        CancelMruCycle();
+        _mruTimer.Dispose();
 
     }
 }

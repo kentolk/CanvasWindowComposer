@@ -32,6 +32,9 @@ internal sealed class ForegroundCoordinator
     /// </summary>
     private IntPtr _lastFocusedHWnd;
 
+    public bool ClusterAwareFocus { get; set; }
+    public Func<IntPtr, IntPtr, bool>? IsSameCluster { get; set; }
+
     public ForegroundCoordinator(
         Canvas canvas,
         IOverviewController overview,
@@ -116,6 +119,7 @@ internal sealed class ForegroundCoordinator
         // Recorded ahead of every gate: this has to follow the real system
         // foreground even on the events we decline to act on, or the next
         // vanish can't tell whether it is losing focus or merely leaving.
+        IntPtr previousFocusedHWnd = _lastFocusedHWnd;
         _lastFocusedHWnd = hwnd;
 
         // Read per-event, not cached, so toggling it in the tray or editing
@@ -138,11 +142,27 @@ internal sealed class ForegroundCoordinator
                 return;
 
             var r = _canvas.WorldToScreen(world);
-            if (ShouldBringIntoView(r))
+            bool sameCluster = ClusterAwareFocus &&
+                previousFocusedHWnd != IntPtr.Zero &&
+                IsSameCluster?.Invoke(previousFocusedHWnd, hwnd) == true;
+            bool moved = false;
+            if (ClusterAwareFocus)
+            {
+                if (sameCluster)
+                    moved = CanvasNavigation.ScrollIntoViewMinimal(_canvas, _screens, world);
+                else
+                {
+                    CanvasNavigation.CenterOnWindow(_canvas, _screens, world);
+                    moved = true;
+                }
+            }
+            else if (ShouldBringIntoView(r))
             {
                 CanvasNavigation.CenterOnWindow(_canvas, _screens, world);
-                _canvas.Commit();
+                moved = true;
             }
+
+            if (moved) _canvas.Commit();
         }
     }
 

@@ -410,6 +410,43 @@ public class CanvasTests
     }
 
     [Fact]
+    public void MruCycle_UsesFrontOrderAndSkipsPinnedMinimizedAndWidgets()
+    {
+        var canvas = new Canvas();
+        var metadata = new TrackedWindowMetadata();
+        for (int i = 1; i <= 6; i++)
+            canvas.SetWindow((IntPtr)i, i * 100, 0, 100, 100);
+        canvas.BringToForeground((IntPtr)1);
+        canvas.BringToForeground((IntPtr)2);
+        canvas.BringToForeground((IntPtr)3);
+        canvas.SetPinnedToScreen((IntPtr)4, true);
+        canvas.CollapseWindow((IntPtr)5);
+        metadata.Set((IntPtr)6, WidgetMode.Fixed);
+
+        Assert.Equal((IntPtr)3, canvas.BeginMruCycle(metadata));
+        Assert.Equal((IntPtr)2, canvas.StepMruCycle(forward: true, metadata));
+        Assert.Equal((IntPtr)1, canvas.StepMruCycle(forward: true, metadata));
+        Assert.Equal((IntPtr)3, canvas.StepMruCycle(forward: true, metadata));
+        Assert.Equal((IntPtr)3, canvas.CommitMruCycle());
+        Assert.Null(canvas.CurrentMruSelection);
+    }
+
+    [Fact]
+    public void MruCycle_RemovesWindowThatClosesBeforeCommit()
+    {
+        var canvas = new Canvas();
+        canvas.SetWindow((IntPtr)1, 0, 0, 100, 100);
+        canvas.SetWindow((IntPtr)2, 100, 0, 100, 100);
+        canvas.BringToForeground((IntPtr)1);
+        canvas.BringToForeground((IntPtr)2);
+        canvas.BeginMruCycle();
+
+        canvas.RemoveWindow((IntPtr)2);
+
+        Assert.Equal((IntPtr)1, canvas.CommitMruCycle());
+    }
+
+    [Fact]
     public void CollapseWindow_StampsMinimizedZOrderSentinel()
     {
         var canvas = new Canvas();

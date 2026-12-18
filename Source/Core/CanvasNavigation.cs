@@ -74,6 +74,30 @@ internal static class CanvasNavigation
     }
 
     /// <summary>
+    /// Move only enough to bring the whole window inside the primary working
+    /// area. The window itself is not resized or repositioned.
+    /// </summary>
+    public static bool ScrollIntoViewMinimal(Canvas canvas, IScreens screens, WorldRect world)
+    {
+        var r = canvas.WorldToScreen(world);
+        var view = screens.PrimaryWorkingArea;
+        if (r.W <= 0 || r.H <= 0 || canvas.Zoom <= 0)
+            return false;
+
+        double right = r.X + r.W;
+        double bottom = r.Y + r.H;
+        double dx = r.X < 0 ? r.X / canvas.Zoom :
+            right > view.Width ? (right - view.Width) / canvas.Zoom : 0;
+        double dy = r.Y < 0 ? r.Y / canvas.Zoom :
+            bottom > view.Height ? (bottom - view.Height) / canvas.Zoom : 0;
+        if (dx == 0 && dy == 0)
+            return false;
+
+        canvas.SetCamera(canvas.CamX + dx, canvas.CamY + dy);
+        return true;
+    }
+
+    /// <summary>
     /// The largest fraction of any single monitor that <paramref name="r"/>
     /// covers, in the range 0..1. Zero means the window has no pixels anywhere.
     ///

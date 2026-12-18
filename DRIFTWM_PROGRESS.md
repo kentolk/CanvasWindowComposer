@@ -29,11 +29,11 @@ Branch: `feat/driftwm-parity` | Base commit: `ed41128` | Started: 2026-12-17
   - Tests added to `Tests\CanvasNavigationTests.cs` (4 directions, alignment, fallback half-plane, exclusions, anchors, empty result).
   - Bindings: existing `Ctrl+Alt+Left/Right/Up/Down`; no new global navigation hotkeys.
 
-- [ ] **3.3** — Hold-to-commit MRU switcher and minimal-scroll hook (`feat(nav): add hold-to-commit MRU switcher and minimal-scroll hook`)
-  - Pure `MruTracker` subscribing to `Canvas.FrontChanged` and `Canvas.WindowRemoved`: `BeginCycle()`, `Step(bool forward)`, `Commit()`, `Cancel()` (skipping `PinnedToScreen`/`Widget` and optionally `Minimized`).
-  - Optional hold-to-commit switcher gated by `IAppConfig.EnableMruSwitcher` (update all implementations and fakes; do not break OS `Alt+Tab`).
-  - Optional `ClusterAwareFocus` mode + `Func<IntPtr, IntPtr, bool>? IsSameCluster` hook in `ForegroundCoordinator.cs` (same cluster = minimal scroll into view; different cluster = center; preserve default behavior for existing tests).
-  - Tests: xUnit tests for `MruTracker` and new `ForegroundCoordinator` branches.
+- [x] **3.3** — Hold-to-commit MRU switcher and minimal-scroll hook (`feat(nav): add hold-to-commit MRU switcher and minimal-scroll hook`)
+  - Extended the existing `Canvas` Z-order/WindowRemoved tracking with MRU cycle operations; no parallel tracker. Candidates skip minimized, pinned, widgets, and navigation-excluded windows.
+  - Optional `EnableMruSwitcher=false` config registers `Ctrl+Alt+Space`: hold to cycle every 100ms, release Space to activate. OS `Alt+Tab` is not intercepted or changed.
+  - Optional `ForegroundCoordinator.ClusterAwareFocus` and `IsSameCluster` callback: same-cluster focus minimally scrolls a partially visible window into the primary work area; different-cluster focus centers it. Disabled by default, preserving prior behavior.
+  - Tests added to `CanvasTests`, `AppConfigTests`, and `ForegroundCoordinatorTests`. Build succeeds; **572 passed**, 0 failed/skipped (baseline before Phase 3: 551).
 
 #### Phase 4 — Snap Clusters
 
@@ -164,6 +164,7 @@ Branch: `feat/driftwm-parity` | Base commit: `ed41128` | Started: 2026-12-17
 - `Shift+Alt+MMB` — Shrink/stretch/teleport rework (`#13`)
 - `Ctrl+Alt+F` — Pseudo-fullscreen toggle (`MessageWindow` id `25`)
 - `Shift+Ctrl+Alt+Arrows` — `NudgeWindow` `40px` (`MessageWindow` ids `26–29`)
+- `Ctrl+Alt+Space` — optional MRU cycle (hold; release Space to activate; `EnableMruSwitcher=true`). The system `Alt+Tab` remains unchanged.
 
 ## Notes / limitations for next steps
 - Step 2.1: Esc-cancel works only while the global Esc hotkey is registered (OverviewInputs enables it in Zooming mode). Gesture cancel on focus-loss fires for ANY focus change away from the target (including Alt+Tab mid-drag). Gesture works inside the overview too (Alt+RMB does not clash with overview's plain-RMB resize). Shift+Alt+LMB is NOT intercepted yet — reserved for cluster drag in step 4.2.

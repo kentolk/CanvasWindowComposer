@@ -74,6 +74,42 @@ public class ForegroundCoordinatorTests
     }
 
     [Fact]
+    public void ClusterAwareFocus_SameClusterScrollsOnlyEnoughToRevealWindow()
+    {
+        var h = new Harness();
+        h.Canvas.SetWindow((IntPtr)1, 100, 100, 400, 300);
+        h.Canvas.SetWindow((IntPtr)2, 1600, 100, 400, 300);
+        h.Foreground.ClusterAwareFocus = true;
+        h.Foreground.IsSameCluster = (from, to) => from == (IntPtr)1 && to == (IntPtr)2;
+        h.Clock.Now = 10000;
+
+        h.Input.RaiseWindowFocused((IntPtr)1);
+        h.Input.RaiseWindowFocused((IntPtr)2);
+
+        var target = h.Canvas.WorldToScreen(h.Canvas.Windows[(IntPtr)2]);
+        Assert.Equal(1920, target.X + target.W);
+        Assert.NotEqual(840, h.Canvas.CamX);
+    }
+
+    [Fact]
+    public void ClusterAwareFocus_DifferentClusterCentersFocusedWindow()
+    {
+        var h = new Harness();
+        h.Canvas.SetWindow((IntPtr)1, 100, 100, 400, 300);
+        h.Canvas.SetWindow((IntPtr)2, 1000, 100, 400, 300);
+        h.Foreground.ClusterAwareFocus = true;
+        h.Foreground.IsSameCluster = (_, _) => false;
+        h.Clock.Now = 10000;
+
+        h.Input.RaiseWindowFocused((IntPtr)1);
+        h.Input.RaiseWindowFocused((IntPtr)2);
+
+        Assert.Equal(240, h.Canvas.CamX);
+        var center = h.Canvas.WorldToScreen(1200, 250);
+        Assert.Equal(960, center.x);
+    }
+
+    [Fact]
     public void WindowFocused_WithinSuppressionWindowAfterDestroy_DoesNotRecenter()
     {
         var h = new Harness();

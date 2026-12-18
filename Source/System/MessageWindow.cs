@@ -41,6 +41,7 @@ internal sealed class MessageWindow : NativeWindow, IDisposable
     private const int HOTKEY_BOOKMARK_JUMP = 30;
     private const int HOTKEY_BOOKMARK_SAVE = 39;
     private const int HOTKEY_HOME = 48;
+    private const int HOTKEY_MRU_SWITCHER = 49;
 
     private const uint VK_D1 = 0x31;
     private const uint VK_F15 = 0x7E;
@@ -57,6 +58,7 @@ internal sealed class MessageWindow : NativeWindow, IDisposable
     private const uint VK_G = 0x47;
     private const uint VK_A = 0x41;
     private const uint VK_F1 = 0x70;
+    private const uint VK_SPACE = 0x20;
 
 
     private Action? _onSearchHotkey;
@@ -92,6 +94,8 @@ internal sealed class MessageWindow : NativeWindow, IDisposable
     private readonly bool[] _bookmarkJumpRegistered = new bool[9];
     private readonly bool[] _bookmarkSaveRegistered = new bool[9];
     private bool _homeRegistered;
+    private Action? _onMruSwitcher;
+    private bool _mruSwitcherRegistered;
 
     public MessageWindow()
     {
@@ -313,6 +317,15 @@ internal sealed class MessageWindow : NativeWindow, IDisposable
         _homeRegistered = ApplyHotkey(_homeRegistered, onHome != null, HOTKEY_HOME, jumpMods, VK_A);
     }
 
+    public void RegisterMruSwitcherHandler(Action? onMruSwitcher)
+    {
+        _onMruSwitcher = onMruSwitcher;
+        const HOT_KEY_MODIFIERS modifiers =
+            HOT_KEY_MODIFIERS.MOD_CONTROL | HOT_KEY_MODIFIERS.MOD_ALT | HOT_KEY_MODIFIERS.MOD_NOREPEAT;
+        _mruSwitcherRegistered = ApplyHotkey(
+            _mruSwitcherRegistered, onMruSwitcher != null, HOTKEY_MRU_SWITCHER, modifiers, VK_SPACE);
+    }
+
     /// <summary>
     /// Register Esc as a global hotkey. Caller is responsible for pairing this
     /// with <see cref="DisableEscHotkey"/> when the gate (e.g. overview open)
@@ -391,6 +404,9 @@ internal sealed class MessageWindow : NativeWindow, IDisposable
                 case HOTKEY_HOME:
                     _onHome?.Invoke();
                     return;
+                case HOTKEY_MRU_SWITCHER:
+                    _onMruSwitcher?.Invoke();
+                    return;
                 case >= HOTKEY_BOOKMARK_JUMP and <= HOTKEY_BOOKMARK_JUMP + 8:
                     _onBookmarkJump?.Invoke(m.WParam.ToInt32() - HOTKEY_BOOKMARK_JUMP + 1);
                     return;
@@ -429,6 +445,7 @@ internal sealed class MessageWindow : NativeWindow, IDisposable
         if (_nudgeRegistered)
             RegisterNudgeHandlers(null);
         RegisterBookmarkHandlers(null, null, null);
+        RegisterMruSwitcherHandler(null);
         if (_navRegistered)
             RegisterNavigationHandlers(null, null);
         if (_wsRegistered)

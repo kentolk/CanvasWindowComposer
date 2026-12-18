@@ -34,6 +34,10 @@ internal sealed class Canvas
     private double _camX, _camY;
     private double _zoom = 1.0;
     private long _foregroundCounter;
+    private List<IntPtr> _mruCycle = new();
+    private int _mruCycleIndex;
+    private bool _mruCycling;
+    private TrackedWindowMetadata? _mruMetadata;
 
     private readonly Dictionary<IntPtr, WorldRect> _windows = new();
 
@@ -249,10 +253,88 @@ internal sealed class Canvas
 
     public bool HasWindow(IntPtr hWnd) => _windows.ContainsKey(hWnd);
 
+    public IntPtr? CurrentMruSelection
+    {
+        get
+        {
+            if (!_mruCycling) return null;
+            PruneMruCycle();
+            return _mruCycle.Count == 0 ? null : _mruCycle[_mruCycleIndex];
+        }
+    }
+
+    public IntPtr? BeginMruCycle(TrackedWindowMetadata? metadata = null)
+    {
+        _mruMetadata = metadata;
+        _mruCycle = new List<IntPtr>();
+        foreach (var (hWnd, world) in _windows)
+        {
+            if (IsMruEligible(hWnd, world, metadata))
+                _mruCycle.Add(hWnd);
+        }
+        _mruCycle.Sort((left, right) => _windows[right].ZOrder.CompareTo(_windows[left].ZOrder));
+        _mruCycleIndex = 0;
+        _mruCycling = true;
+        return CurrentMruSelection;
+    }
+
+    public IntPtr? StepMruCycle(bool forward, TrackedWindowMetadata? metadata = null)
+    {
+        if (!_mruCycling)
+            BeginMruCycle(metadata);
+
+        if (metadata is not null)
+            _mruMetadata = metadata;
+        PruneMruCycle();
+        if (_mruCycle.Count == 0)
+            return null;
+
+        _mruCycleIndex = ((_mruCycleIndex + (forward ? 1 : -1)) % _mruCycle.Count + _mruCycle.Count) % _mruCycle.Count;
+        return CurrentMruSelection;
+    }
+
+    public IntPtr? CommitMruCycle()
+    {
+        IntPtr? selected = CurrentMruSelection;
+        EndMruCycle();
+        return selected;
+    }
+
+    public void CancelMruCycle() => EndMruCycle();
+
+    private static bool IsMruEligible(IntPtr hWnd, WorldRect world, TrackedWindowMetadata? metadata) =>
+        world.State != WindowState.Minimized &&
+        !world.PinnedToScreen &&
+        (metadata?.GetWidgetMode(hWnd) ?? WidgetMode.None) == WidgetMode.None &&
+        !(metadata?.IsExcludedFromNavigation(hWnd) ?? false);
+
+    private void EndMruCycle()
+    {
+        _mruCycle.Clear();
+        _mruCycleIndex = 0;
+        _mruCycling = false;
+        _mruMetadata = null;
+    }
+
+    private void PruneMruCycle()
+    {
+        _mruCycle.RemoveAll(hWnd =>
+            !_windows.TryGetValue(hWnd, out var world) || !IsMruEligible(hWnd, world, _mruMetadata));
+        if (_mruCycle.Count == 0)
+            _mruCycleIndex = 0;
+        else
+            _mruCycleIndex %= _mruCycle.Count;
+    }
+
     public void RemoveWindow(IntPtr hWnd)
     {
         if (_windows.Remove(hWnd))
+        {
+            _mruCycle.Remove(hWnd);
+            if (_mruCycle.Count != 0)
+                _mruCycleIndex %= _mruCycle.Count;
             WindowRemoved?.Invoke(hWnd);
+        }
     }
 
 
@@ -290,6 +372,8 @@ internal sealed class Canvas
 
         r.PinnedToScreen = pinned;
         _windows[hWnd] = r;
+        if (pinned)
+            PruneMruCycle();
         PinnedChanged?.Invoke(hWnd);
     }
 
@@ -328,6 +412,8 @@ internal sealed class Canvas
         if (state == WindowState.Minimized)
             r.ZOrder = -1;
         _windows[hWnd] = r;
+        if (state == WindowState.Minimized)
+            PruneMruCycle();
 
         if (old == WindowState.Minimized || state == WindowState.Minimized)
             CollapseChanged?.Invoke(hWnd);
