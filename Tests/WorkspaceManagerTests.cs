@@ -225,6 +225,48 @@ public class WorkspaceManagerTests
         Assert.Equal(4000, h.Canvas.Windows[(IntPtr)7].Y);
     }
 
+    [Fact]
+    public void MoveFocusedWindow_SpreadsRightOfTheWindowsAlreadyInZone()
+    {
+        using var h = new Harness();
+        var (zx, zy) = WorkingSpaces.DefaultPosition(2);
+        // Two windows already sit side by side in zone 2.
+        h.Canvas.SetWindow((IntPtr)7, zx, zy, 800, 600);
+        h.Canvas.SetWindow((IntPtr)8, zx + 805, zy, 400, 300);
+        // The focused window comes from far away.
+        h.Canvas.SetWindow((IntPtr)9, 5000, 5000, 800, 600);
+        h.Foreground = (IntPtr)9;
+
+        h.Input.RaiseWorkspaceMoveWindow(2);
+
+        var w = h.Canvas.Windows[(IntPtr)9];
+        // Lands right of the rightmost zone window, 5px gap away, at the zone top.
+        Assert.Equal(zx + 805 + 400 + 5, w.X);
+        Assert.Equal(zy, w.Y);
+        // Size unchanged.
+        Assert.Equal(800, w.W);
+        Assert.Equal(600, w.H);
+    }
+
+    [Fact]
+    public void MoveFocusedWindow_IgnoresWindowsOutsideTheZone()
+    {
+        using var h = new Harness();
+        var (zx, zy) = WorkingSpaces.DefaultPosition(2);
+        // One window inside the zone, one far outside it.
+        h.Canvas.SetWindow((IntPtr)7, zx, zy, 800, 600);
+        h.Canvas.SetWindow((IntPtr)8, 5000, 5000, 400, 300);
+        h.Canvas.SetWindow((IntPtr)9, 0, 0, 800, 600);
+        h.Foreground = (IntPtr)9;
+
+        h.Input.RaiseWorkspaceMoveWindow(2);
+
+        var w = h.Canvas.Windows[(IntPtr)9];
+        // Only the in-zone window pushes the placement right.
+        Assert.Equal(zx + 800 + 5, w.X);
+        Assert.Equal(zy, w.Y);
+    }
+
     // ============ Config parsing ============
 
     [Fact]

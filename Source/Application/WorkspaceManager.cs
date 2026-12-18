@@ -94,8 +94,11 @@ internal sealed class WorkspaceManager : IDisposable
     }
 
     /// <summary>
-    /// Move the focused window into zone <paramref name="slot"/> — its world
-    /// top-left lands on the zone's, size unchanged. The camera does not move.
+    /// Move the focused window into zone <paramref name="slot"/> — spread to
+    /// the right of the windows already sitting in the zone (5px gap, zone top
+    /// edge), or to the zone's origin when it is empty. The row keeps extending
+    /// right past the zone edge when the zone fills up, so windows never stack
+    /// on each other. Size unchanged; the camera does not move.
     /// </summary>
     public void MoveFocusedWindow(int slot)
     {
@@ -108,11 +111,25 @@ internal sealed class WorkspaceManager : IDisposable
 
         var zone = Zone(slot);
 
+        // The next free slot in the row: past the right edge of every window
+        // already in the zone, kept DefaultGapPx away.
+        double x = zone.X;
+        foreach (var (hWnd, r) in _canvas.Windows)
+        {
+            if (hWnd == fg) continue;
+            if (!IntersectsZone(r, zone)) continue;
+            x = Math.Max(x, r.X + r.W + WindowPlacementSolver.DefaultGapPx);
+        }
+
         _wm.SuspendReconcile = true;
-        _canvas.SetWindow(fg, zone.X, zone.Y, world.W, world.H);
+        _canvas.SetWindow(fg, x, zone.Y, world.W, world.H);
         _wm.ApplyLayout(only: fg);
         _wm.SuspendReconcile = false;
     }
+
+    private static bool IntersectsZone(WorldRect r, (double X, double Y, double W, double H) zone) =>
+        r.X < zone.X + zone.W && zone.X < r.X + r.W &&
+        r.Y < zone.Y + zone.H && zone.Y < r.Y + r.H;
 
     /// <summary>
     /// Reassign zone <paramref name="slot"/> to the current camera position

@@ -147,17 +147,18 @@ internal sealed class CanvasNavigator : IDisposable
     }
 
     /// <summary>
-    /// Shift+Alt+middle-click: shrink the window under the cursor to the
-    /// minimum allowed size, teleporting it to the nearest free spot when no
-    /// such space exists around its current position. Untracked windows are
-    /// left alone — the action is a canvas layout change, and an untracked
-    /// window has no canvas state to change.
+    /// Shift+Alt+middle-click: stretch the window under the cursor into the
+    /// largest free rect on its monitor, or teleport it to the nearest
+    /// neighbour-adjacent spot (taking that neighbour's size) when the free
+    /// rect is smaller than 400x300. Untracked windows are left alone — the
+    /// action is a canvas layout change, and an untracked window has no canvas
+    /// state to change.
     /// </summary>
     private void OnFillFreeSpaceRequested(int screenX, int screenY)
     {
         IntPtr target = _wm.WindowAt(screenX, screenY);
         if (target == IntPtr.Zero) return;
-        ApplyLayoutAction(() => _layout.ShrinkToMinimumSpace(target));
+        ApplyLayoutAction(() => _layout.StretchOrTeleport(_screens, target));
     }
 
     /// <summary>

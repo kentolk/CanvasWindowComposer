@@ -326,53 +326,71 @@ public class WindowLayoutActionsTests
         Assert.False(h.Canvas.HasWindow(Target));
     }
 
-    // ==================== SHRINK TO MINIMUM SPACE (Shift+Alt+MMB) ====================
+    // ==================== STRETCH OR TELEPORT (Shift+Alt+MMB) ====================
 
     [Fact]
-    public void ShrinkToMinimumSpace_RoomAround_ShrinksInPlace()
+    public void StretchOrTeleport_RoomAround_StretchesToTheFreeRect()
     {
         using var h = new Harness();
         h.Canvas.SetWindow(Target, 100, 100, 800, 600);
 
-        h.Actions.ShrinkToMinimumSpace(Target);
+        h.Actions.StretchOrTeleport(h.Screens, Target);
 
-        Assert.Equal(new WindowRect(100, 100, 400, 300), h.ScreenOf(Target));
+        // No neighbours: the free rect is the whole working area, which is
+        // above the 400x300 minimum, so the window stretches into it.
+        Assert.Equal(new WindowRect(0, 0, 1920, 1040), h.ScreenOf(Target));
     }
 
     [Fact]
-    public void ShrinkToMinimumSpace_NoRoom_TeleportsToNearestFreeSpotWithNeighbourSize()
+    public void StretchOrTeleport_NeighbourAbove_StretchesToTheFreeRectBelowIt()
+    {
+        using var h = new Harness();
+        h.Canvas.SetWindow(Target, 500, 300, 400, 200);
+        h.Canvas.SetWindow(Neighbour, 500, 0, 400, 200);
+
+        h.Actions.StretchOrTeleport(h.Screens, Target);
+
+        // The neighbour leaves a 1920x835 free rect below it — above the
+        // 400x300 minimum, so the window stretches instead of teleporting.
+        Assert.Equal(new WindowRect(0, 205, 1920, 835), h.ScreenOf(Target));
+    }
+
+    [Fact]
+    public void StretchOrTeleport_NoRoom_TeleportsToNearestFreeSpotWithNeighbourSize()
     {
         using var h = new Harness();
         h.Canvas.SetWindow(Target, 500, 300, 800, 600);
-        // Neighbour sits inside the 400x300 the target would take in place.
-        h.Canvas.SetWindow(Neighbour, 600, 400, 200, 200);
+        // The neighbour covers the top 800px, leaving a 235px-tall free rect —
+        // below the 400x300 minimum, so the window teleports instead.
+        h.Canvas.SetWindow(Neighbour, 0, 0, 1920, 800);
 
-        h.Actions.ShrinkToMinimumSpace(Target);
+        h.Actions.StretchOrTeleport(h.Screens, Target);
 
-        // Nearest free placement is right of the neighbour: (805,400) at the
-        // neighbour's own size.
-        Assert.Equal(new WindowRect(805, 400, 200, 200), h.ScreenOf(Target));
+        // Nearest free spot: below the neighbour, at the neighbour's own size.
+        Assert.Equal(new WindowRect(0, 805, 1920, 800), h.ScreenOf(Target));
     }
 
     [Fact]
-    public void ShrinkToMinimumSpace_IgnoresPinnedNeighbour()
+    public void StretchOrTeleport_IgnoresPinnedNeighbour()
     {
         using var h = new Harness();
         h.Canvas.SetWindow(Target, 100, 100, 800, 600);
         h.Canvas.SetWindow(Neighbour, 200, 200, 200, 200);
         h.Canvas.SetPinnedToScreen(Neighbour, true);
 
-        h.Actions.ShrinkToMinimumSpace(Target);
+        h.Actions.StretchOrTeleport(h.Screens, Target);
 
-        Assert.Equal(new WindowRect(100, 100, 400, 300), h.ScreenOf(Target));
+        // The pinned neighbour is no obstacle: the window stretches over the
+        // whole working area.
+        Assert.Equal(new WindowRect(0, 0, 1920, 1040), h.ScreenOf(Target));
     }
 
     [Fact]
-    public void ShrinkToMinimumSpace_UntrackedTarget_IsNoOp()
+    public void StretchOrTeleport_UntrackedTarget_IsNoOp()
     {
         using var h = new Harness();
 
-        h.Actions.ShrinkToMinimumSpace(Target);
+        h.Actions.StretchOrTeleport(h.Screens, Target);
 
         Assert.False(h.Canvas.HasWindow(Target));
     }

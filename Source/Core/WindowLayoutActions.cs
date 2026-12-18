@@ -135,28 +135,33 @@ internal sealed class WindowLayoutActions : IDisposable
     }
 
     /// <summary>
-    /// Minimum size Shift+Alt+middle-click shrinks a window to when the space
-    /// around its current position can hold it.
+    /// Minimum free-rect size that makes Shift+Alt+middle-click stretch the
+    /// window into the free space instead of teleporting it elsewhere.
     /// </summary>
-    public const int MinimumShrinkWidthPx = 400;
-    public const int MinimumShrinkHeightPx = 300;
+    public const int MinimumFreeSpaceWidthPx = 400;
+    public const int MinimumFreeSpaceHeightPx = 300;
 
     /// <summary>
-    /// Shift+Alt+middle-click: shrink the window to the minimum allowed size
-    /// in place when the space around its current position can hold it;
-    /// otherwise teleport it to the nearest neighbour-adjacent free spot (kept
-    /// <see cref="WindowSnap.GapPx"/> away) and take that neighbour's size.
+    /// Shift+Alt+middle-click: stretch the window into the largest free rect
+    /// on its monitor (working area minus neighbours, each kept
+    /// <see cref="WindowSnap.GapPx"/> away) when that rect is at least
+    /// MinimumFreeSpaceWidthPx×MinimumFreeSpaceHeightPx; otherwise teleport it
+    /// to the nearest neighbour-adjacent spot in space (GapPx away, possibly
+    /// off-screen) and take that neighbour's size.
     /// </summary>
-    public void ShrinkToMinimumSpace(IntPtr hWnd)
+    public void StretchOrTeleport(IScreens screens, IntPtr hWnd)
     {
         if (!IsEligibleTarget(hWnd)) return;
 
         var screen = _canvas.WorldToScreen(_canvas.Windows[hWnd]);
         var neighbours = EligibleNeighbourRects(hWnd);
 
+        var monitor = WorkingAreaFor(screens, screen.X + screen.W / 2, screen.Y + screen.H / 2);
+        var (fx, fy, fw, fh) = ComputeFreeRect(hWnd, monitor, WindowSnap.GapPx);
+
         WindowRect target;
-        if (FitsWithClearance(screen, neighbours, MinimumShrinkWidthPx, MinimumShrinkHeightPx, WindowSnap.GapPx))
-            target = new WindowRect(screen.X, screen.Y, MinimumShrinkWidthPx, MinimumShrinkHeightPx);
+        if (fw >= MinimumFreeSpaceWidthPx && fh >= MinimumFreeSpaceHeightPx)
+            target = new WindowRect((int)fx, (int)fy, (int)fw, (int)fh);
         else
             target = NearestNeighbourPlacement(screen, neighbours, WindowSnap.GapPx);
 
@@ -181,20 +186,6 @@ internal sealed class WindowLayoutActions : IDisposable
             list.Add(_canvas.WorldToScreen(world));
         }
         return list;
-    }
-
-    /// <summary>True when a w×h rect at <paramref name="target"/>'s position overlaps no neighbour's gap-expanded rect.</summary>
-    private static bool FitsWithClearance(WindowRect target, IReadOnlyList<WindowRect> neighbours, int w, int h, int gap)
-    {
-        var placed = new WindowRect(target.X, target.Y, w, h);
-        foreach (var n in neighbours)
-        {
-            var blocked = new WindowRect(n.X - gap, n.Y - gap, n.W + 2 * gap, n.H + 2 * gap);
-            if (placed.X < blocked.X + blocked.W && blocked.X < placed.X + placed.W &&
-                placed.Y < blocked.Y + blocked.H && blocked.Y < placed.Y + placed.H)
-                return false;
-        }
-        return true;
     }
 
     /// <summary>
