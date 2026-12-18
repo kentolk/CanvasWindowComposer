@@ -12,58 +12,156 @@ Branch: `feat/driftwm-parity` | Base commit: `ed41128` | Started: 2026-12-17
 - [x] 2.3 — WindowLayoutActions extended (no separate controller): TogglePseudoFullscreen (Ctrl+Alt+F, front-most tracked window → FULL monitor Bounds incl. taskbar strip, world rect = camera-inverse projection so it covers the monitor at any zoom, camera untouched, single-window invariant, ignores Minimized/Pinned/Fixed-widget) with auto-exit on ANY canvas.CameraChanged (pan/zoom/jump) restoring the saved WorldRect + Commit; static NudgeWindow(canvas, hWnd, direction, stepPx=40) shifting stepPx/Zoom world px; MessageWindow ids 25 (Ctrl+Alt+F) + 26-29 (Shift+Ctrl+Alt+Arrows); IInputRouter/Win32InputRouter/FakeInputRouter events; CanvasNavigator consumer; xUnit tests (`feat(layout): add pseudo-fullscreen with auto-exit and nudge-window`) — COMMIT: f9dff4c
 - [x] AD-HOC 2026-12-18 (user request batch): Alt+LMB live snap (WindowSnap: neighbour edges 5px gap, threshold 20px, screen-edge flush, top-edge poke maximizes to the working area; whole-rect shift, applied on every move AND on release); Alt+RMB edge-zone delta resize (grab the side, not the corner; delta from grab point, no jump to cursor); Alt+M retargeted to the OS-focused window (IWindowApi.GetForegroundWindow) with the camera/zoom never touched; Shift+Alt+MMB retargeted to ShrinkToMinimumSpace (400x300 in place, else teleport to the nearest neighbour-adjacent free spot at that neighbour's size); xUnit tests — COMMIT: f6529d1 (gestures) + 97654b9 (layout/hotkeys)
 - [x] AD-HOC 2026-12-18 (batch 2, user request): cursor-driven top poke (#11), AltSnap percentage resize zones (#12), Alt+RMB resize snap (#14), all remaining 12px gaps → 5px — COMMIT: fd5d236; MMB stretch/teleport rework (#13) + workspace spread (#15) — COMMIT: a31ba44; position persistence (#16) + exit-to-monitors (#17, verified the existing Reset() solution instead of recreating) — COMMIT: this commit.
-- [ ] **3.2** — Directional cone search across tracked windows (`feat(nav): add directional cone search across windows`)
-  - Create pure `SpatialNavigation` (no Win32/WinForms) with `NavTarget(IntPtr HWnd, double X, double Y, double W, double H)` and `FindNextInDirection(origin, targets, direction)`.
-  - Windows ONLY (do NOT add bookmarks/anchors from deleted `3.1` and do NOT add `MruTracker` or `ForegroundCoordinator.IsSameCluster` from deleted `3.3`).
-  - Skip self, `Minimized`, `PinnedToScreen`, and `Widget` (`Fixed`/`Movable`).
-  - Cone rule: vector from origin center to candidate center must have `main > 0` and `|perp| <= main * 1.5` (fallback to half-plane `main > 0` if cone is empty); score = `main + perp * 2.0`.
-  - Wire non-conflicting directional hotkeys outside overview (verify existing bindings first; do NOT break `OverviewManager` arrows or `Shift+Ctrl+Alt+Arrows` nudge from `2.3`). Document chosen bindings in this file.
-  - Add xUnit tests (`Tests\SpatialNavigationTests.cs`): 4 directions, diagonals, alignment preference, fallback half-plane, exclusions, empty result.
 
-- [ ] **4.2** — Integrate snap clusters into drag, resize, and overview (`feat(clusters): integrate snap clusters into drag, resize, and overview`)
-  - Reuse existing `WindowSnap` and **`5px` gap** (do NOT revert `Alt+LMB` live snap, top-edge poke, `Alt+RMB` percentage edge-zone delta resize, resize snap, or `Shift+Alt+MMB`; do NOT recreate deleted `4.1` as a separate step).
-  - Add only the minimal cluster helper needed for this step: BFS adjacency (`5px` gap ± epsilon, perpendicular overlap > 0, skip `Minimized`/`PinnedToScreen`/`Fixed`), proportional row/column resize respecting `MinWindowWidth`/`MinWindowHeight` and `5px` gap, and next snap-stop calculation.
-  - Wire: `Shift+Alt+LMB` moves whole connected cluster; `Shift+Alt+RMB` resizes cluster proportionally; `OverviewManager` cluster-only filter mode; non-conflicting snap-stop arrow shortcut (do NOT conflict with `2.3` nudge or `3.2` cone search).
-  - Do NOT touch `ForegroundCoordinator.IsSameCluster` (deleted `3.3`) and do NOT add snap-guide/cluster-highlight rendering (deleted `4.3`).
-  - Add xUnit tests for cluster BFS, Shift-move, proportional resize clamp, and overview cluster filter.
+- [ ] **3.1** — Bookmarks, anchors, Home toggle, and drag-along jump (`feat(nav): add bookmarks, anchors, Home toggle, and drag-along jump`)
+  - Pure `BookmarkStore` (`System.Text.Json`, `bookmarks.json` next to `config.ini`): `Home` point `(X, Y, Zoom)` + previous-before-home toggle, `Bookmarks` dict (`"1"`..`"9"`), `Anchors` list `(Id, Name, X, Y)`.
+  - Methods: `SaveBookmark`, `GetBookmark`, `RemoveBookmark`, `ToggleHome`, `ComputeMoveWindowToBookmark`; tolerate missing/malformed JSON without crashing.
+  - Drag-along: if jumping to a bookmark/Home while dragging a window, shift the dragged window by the same camera delta.
+  - Non-conflicting hotkeys (verify bindings first; aim for `Alt+1..4` jump, `Alt+Shift+1..4` save, `Alt+A` Home toggle) and record exact bindings below.
+  - Tests: `Tests\BookmarkStoreTests.cs`.
+
+- [ ] **3.2** — Directional cone search across windows and anchors (`feat(nav): add directional cone search across windows and anchors`)
+  - Pure `SpatialNavigation` (no Win32/WinForms): `NavTarget(IntPtr HWnd, string? AnchorId, double X, double Y, double W, double H, bool IsAnchor)` and `FindNextInDirection(origin, targets, direction)`.
+  - Skip self, `Minimized`, `PinnedToScreen`, and `Widget` (`Fixed`/`Movable`).
+  - Cone rule: vector from origin center to candidate center has `main > 0` and `|perp| <= main * 1.5` (fallback to half-plane `main > 0` when cone is empty); score = `main + perp * 2.0`.
+  - Wire non-conflicting directional hotkeys outside overview (do NOT break `OverviewManager` arrows or `Shift+Ctrl+Alt+Arrows` nudge from `2.3`).
+  - Tests: `Tests\SpatialNavigationTests.cs` (4 directions, diagonals, alignment preference, fallback half-plane, exclusions, anchors, empty result).
+
+- [ ] **3.3** — Hold-to-commit MRU switcher and minimal-scroll hook (`feat(nav): add hold-to-commit MRU switcher and minimal-scroll hook`)
+  - Pure `MruTracker` subscribing to `Canvas.FrontChanged` and `Canvas.WindowRemoved`: `BeginCycle()`, `Step(bool forward)`, `Commit()`, `Cancel()` (skipping `PinnedToScreen`/`Widget` and optionally `Minimized`).
+  - Optional hold-to-commit switcher gated by `IAppConfig.EnableMruSwitcher` (update all implementations and fakes; do not break OS `Alt+Tab`).
+  - Optional `ClusterAwareFocus` mode + `Func<IntPtr, IntPtr, bool>? IsSameCluster` hook in `ForegroundCoordinator.cs` (same cluster = minimal scroll into view; different cluster = center; preserve default behavior for existing tests).
+  - Tests: xUnit tests for `MruTracker` and new `ForegroundCoordinator` branches.
+
+#### Phase 4 — Snap Clusters
+
+- [ ] **4.1** — Pure `SnapCluster` solver with magnetic snap and guides (`feat(clusters): add pure SnapCluster solver with magnetic snap and guides`)
+  - Zero Win32/WinForms; reuse existing `WindowSnap` constants/conventions where applicable and use **`gap = 5`** (NOT `12`).
+  - `FindCluster(windows, rootHwnd, gap=5, epsilon=4)`: BFS where parallel edges are within `gap ± epsilon` and perpendicular overlap `> 0` (skip `Minimized`, `PinnedToScreen`, `Widget.Fixed`).
+  - `ComputeSnap(movingRect, movingHwnds, neighbors, gap=5, snapThreshold=20)`: independent X/Y snap to neighbor edges+gap, aligned edges, and centers; returns snapped coords + `SnapGuide(bool IsVertical, double Position, double Start, double End)` list.
+  - `ResizeClusterProportional(clusterRects, resizedHwnd, newW, newH, gap=5, minW, minH)`.
+  - `FindNextSnapStop(windows, movingHwnd, direction, gap=5)`.
+  - Tests: `Tests\SnapClusterTests.cs` (single, pair, L-shape, disjoint islands, epsilon, X/Y snap, proportional resize clamp, negative coords, snap stops).
+
+- [ ] **4.2** — Integrate snap clusters into drag, resize, overview, and focus (`feat(clusters): integrate snap clusters into drag, resize, and focus`)
+  - Keep existing `Alt+LMB` live snap (`#11` top-edge poke), `Alt+RMB` percentage edge-zone delta resize (`#12`), resize snap (`#14`), and `Shift+Alt+MMB` (`#13`) intact.
+  - Global `Alt+LMB` drag: `Shift` moves whole cluster; single-window drag tracks active `SnapGuide` list.
+  - Global `Alt+RMB` resize: `Shift` calls `ResizeClusterProportional`.
+  - `OverviewManager`: cluster-enabled drag/resize + cluster-only filter mode.
+  - Non-conflicting snap-stop arrow shortcut (do NOT collide with `2.3` nudge or `3.2` cone search).
+  - Connect `ForegroundCoordinator.IsSameCluster` (from `3.3`).
+  - Tests: xUnit tests for cluster move/filter integration.
+
+- [ ] **4.3** — Render snap guide lines and cluster highlight (`feat(overlay): render snap guide lines and cluster highlight`)
+  - Reuse the project's existing overlay renderer (D3D11 or GDI+ from `DRIFTWM_ARCHITECTURE.md` — do NOT add a second renderer).
+  - Draw thin active `SnapGuide` lines and active cluster bounding-box highlight safely (handle null/empty lists; dispose resources cleanly).
+  - Add Manual Check entry below.
+
+#### Phase 5 — Edge Pan
+
+- [ ] **5.1** — Pure `EdgePanController` with inter-monitor dwell delay (`feat(edgepan): add pure EdgePanController with inter-monitor dwell delay`)
+  - Config: `Enabled`, `EdgeThicknessPx=4`, `SpeedPxPerSec=900`, `InterMonitorDelayMs=200`.
+  - `Tick(cursorX, cursorY, monitors, nowMs, isDraggingWindow)` returns `(int dx, int dy)` with sub-pixel accumulators; clamp `dt` to `50ms`.
+  - Edges touching another monitor (seam) require dwelling `InterMonitorDelayMs` before panning and reset on leave.
+  - Tests: `Tests\EdgePanControllerTests.cs` (outer edges, seams, corners, sub-pixel accumulator, huge `dt`, disabled state).
 
 - [ ] **5.2** — Wire edge pan and drag-past-edge scrolling (`feat(edgepan): wire edge pan and drag-past-edge scrolling`)
-  - Do NOT look for a separate `5.1` step — include the minimal pure edge-pan calculation directly here: `EdgeThicknessPx=4`, `SpeedPxPerSec=900`, `InterMonitorDelayMs=200` (dwell delay on seams touching another monitor, reset when leaving edge), sub-pixel accumulators, `dt` clamped to `50ms`.
-  - Wire to a UI timer (~120 Hz) running ONLY when cursor-pan is enabled OR a window is being dragged; manage `SuspendReconcile` around active edge panning, pan `Canvas`, and reproject windows.
-  - Ensure edge pan does NOT break cursor-driven top-edge poke maximize (`#11`) during `Alt+LMB` drag.
-  - Add `IAppConfig` flag + `ToggleCursorPan` action/hotkey (update all implementations and test fakes).
-  - Add xUnit tests for outer edges, inter-monitor seam dwell/reset, corners, sub-pixel accumulator, huge `dt`, and disabled state.
+  - UI timer (~120 Hz) running ONLY when cursor-pan is enabled OR a window is being dragged.
+  - Manage `SuspendReconcile` around active edge panning, pan `Canvas`, and reproject windows.
+  - Ensure edge pan does NOT break cursor-driven top-edge poke (`#11`) during `Alt+LMB` drag.
+  - Add `IAppConfig` flag + `ToggleCursorPan` action/hotkey (update all implementations and fakes).
+
+#### Phase 6 — IPC (Named Pipe) & CLI
+
+- [ ] **6.1** — Pure JSON line protocol and validation (`feat(ipc): add pure JSON line protocol and validation`)
+  - Pure `IpcProtocol` (`System.Text.Json`, NDJSON): `IpcRequest(Command, Args)` and `IpcResponse(Ok, Data, Error)`.
+  - Validate commands: `ping`, `state`, `focus`, `move`, `resize`, `fit`, `fill`, `fullscreen`, `nudge`, `pan`, `zoom`, `camera.set`, `bookmark.get`, `bookmark.set`, `bookmark.jump`, `bookmark.move`, `rules.reload`, `suspend`, `restore` (`"not_implemented"` until `7.2`), `screenshot`.
+  - `ParseRequest` / `SerializeResponse` must never throw unhandled exceptions.
+  - Tests: `Tests\IpcProtocolTests.cs`.
 
 - [ ] **6.2** — `NamedPipeServerStream` IPC server and dispatcher (`feat(ipc): add NamedPipeServerStream IPC server and dispatcher`)
-  - Do NOT look for deleted `6.1` or implement deleted `6.3` (`--msg` CLI / `docs\ipc.md`). Include minimal pure NDJSON `IpcRequest(Command, Args)` / `IpcResponse(Ok, Data, Error)` parsing and validation (never throwing unhandled exceptions).
-  - Add `IpcServer : IDisposable` using `NamedPipeServerStream` (configurable pipe name, default `'CanvasDesktop'`, `PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly`) and `IpcDispatcher` marshalling mutations to the UI thread with timeout and disposed-form safety.
-  - Support commands for features that actually exist in this branch: `ping`, `state`, `focus`, `move`, `resize`, `fit`, `fill`, `fullscreen`, `nudge`, `pan`, `zoom`, `camera.set`, `rules.reload`, `screenshot` (return error `"not_implemented"` for `suspend`/`restore` until `7.2`, and do NOT implement deleted `bookmark.*` commands).
-  - Gate startup by `IAppConfig.EnableIpc` (default `true`; update all implementations and test fakes).
-  - Add xUnit tests for NDJSON parse/validation plus an integration test with a unique pipe name (`ping`, `state`, `pan`, unknown command).
+  - `IpcServer : IDisposable` (configurable pipe name, default `"CanvasDesktop"`, `PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly`).
+  - `IpcDispatcher` marshalling mutations to the UI thread with timeout and disposed-form safety.
+  - Gate startup by `IAppConfig.EnableIpc` (default `true`; update all implementations and fakes).
+  - Tests: xUnit integration test using a unique pipe name (`ping`, `state`, `pan`, `bookmark.set`/`jump`, unknown command).
+
+- [ ] **6.3** — `--msg` CLI client mode and IPC docs (`feat(ipc): add --msg CLI client mode and IPC docs`)
+  - Handle `--msg <command> [jsonArgs]` at start of `Program.cs` BEFORE creating UI/mutex/tray (`NamedPipeClientStream`, 2s timeout, 1 NDJSON line, print JSON to `stdout`, exit `0` if `Ok`, `1` if `!Ok`, `2` on connection/arg error).
+  - Create `docs\ipc.md` documenting all commands with `cmd.exe`, PowerShell, and AutoHotkey examples.
+
+#### Phase 7 — Suspend & Session Restore
+
+- [ ] **7.1** — Pure `SessionStore` for suspended window entries (`feat(session): add pure SessionStore for suspended window entries`)
+  - Keep separate from existing AD-HOC position persistence (`#16`) — do NOT overwrite `#16`.
+  - Pure `SuspendedWindowEntry` and `SessionStore` (`System.Text.Json`, atomic temp-file write + `File.Move(..., overwrite: true)`, `session.json` next to `config.ini`).
+  - Add `IAppConfig.RestoreWindowsMode` (`"off"` | `"placeholders"` | `"relaunch"`, default `"off"`) and `SuspendOnClose` (`bool`, default `false`); update all implementations and fakes.
+  - `TryMatchDiscovered(pid, exePath, title)` prioritizing expected PID → exe+title → exe.
+  - Tests: `Tests\SessionStoreTests.cs`.
 
 - [ ] **7.2** — Window snapshot capture, suspend, and restore service (`feat(session): add window snapshot capture, suspend, and restore service`)
-  - Do NOT look for deleted `7.1`, do NOT overwrite existing position persistence (`#16`), and do NOT add ghost placeholder rendering on overlay (deleted `7.3`).
-  - Add `WindowSnapshotCapture` (`PrintWindow` with `PW_RENDERFULLCONTENT = 2`; safe `null` fallback; PNGs under `snapshots\` next to config; delete PNG on delete/restore).
-  - Add minimal suspend entry JSON store (atomic temp-file + `File.Move(..., overwrite: true)`) + `SuspendService`: `SuspendWindow` (safe against `AccessDenied` on elevated processes, polite `WM_CLOSE`), restore matching in `DiscoverNewWindows` (expected PID -> exe+title -> exe), optional relaunch gate (only if exe exists and non-widget), and wire IPC `suspend`/`restore` ONLY if `IpcDispatcher` from `6.2` exists.
-  - Add xUnit tests using fake snapshot/process-launch abstractions (never spawn real processes in tests).
+  - `WindowSnapshotCapture` (`PrintWindow` with `PW_RENDERFULLCONTENT = 2`; safe `null` fallback; PNGs under `snapshots\` next to `session.json`; delete PNG on delete/restore).
+  - `SuspendService`: `SuspendWindow` (safe against `AccessDenied` on elevated processes, polite `WM_CLOSE`), restore matching in `DiscoverNewWindows`, relaunch mode at startup (only if exe exists and non-widget), wire IPC `suspend` and `restore`.
+  - Tests: xUnit tests with fake snapshot/process-launch abstractions (do NOT spawn real processes).
+
+- [ ] **7.3** — Interactive ghost placeholders on overlay (`feat(overlay): render interactive ghost placeholders for suspended windows`)
+  - Render suspended placeholders in `OverviewOverlay`/`OverviewThumbnails` (translucent card with cached PNG or fallback rect, title, restore hint).
+  - Left-click restores entry; right/middle-click deletes entry and PNG. Dispose cached images/textures cleanly on removal and `Dispose()`.
+  - Add Manual Check entry below.
+
+#### Phase 8 — Overlays, Live Wallpaper & Smooth Zoom
+
+- [ ] **8.1** — Monitor outlines, bookmark pins, and Home marker on overlay (`feat(overlay): draw monitor outlines, bookmark pins, and Home marker`)
+  - Pure overlay coordinate projection helper for monitor outlines (all screens, including negative coordinates), bookmark pins, and `Home` crosshair.
+  - Draw them in `OverviewOverlay` using the existing renderer.
+  - Tests: xUnit tests (multi-monitor, negative coords, zoom scaling).
 
 - [ ] **8.2** — Optional `WorkerW` infinite canvas background host (`feat(wallpaper): add optional WorkerW infinite canvas background host`)
-  - Do NOT implement deleted `8.1` (monitor outlines/bookmark pins/Home marker) or deleted `8.3` (smooth zoom anchor/`ZoomClickThreshold`).
-  - Add `DesktopWallpaperHost : IDisposable` gated by `IAppConfig.EnableInfiniteWallpaper` (default `false`; update all implementations and test fakes).
-  - Send `0x052C` to `Progman`, handling BOTH classic sibling `WorkerW` and Windows 11 24H2+ child `WorkerW` layouts; if not found, log and disable safely without crashing.
-  - `SetParent` background window reusing the existing D3D11 grid renderer; support `WallpaperMode` (`'dot_grid'|'tile'|'shader'`), `WallpaperImagePath`, `WallpaperMirrorTile`, `WallpaperShaderPath`; sync to `Canvas.CameraChanged`; clean up completely in `Dispose()`.
-  - Record a Manual Check item (verify desktop icons and normal wallpaper remain intact after exit).
+  - `DesktopWallpaperHost : IDisposable` gated by `IAppConfig.EnableInfiniteWallpaper` (default `false`; update all implementations and fakes).
+  - Send `0x052C` to `Progman`, handling BOTH classic sibling `WorkerW` and Windows 11 24H2+ child `WorkerW` layouts; log and disable safely if not found.
+  - `SetParent` background window reusing existing D3D11 grid renderer; support `WallpaperMode` (`"dot_grid"` | `"tile"` | `"shader"`), `WallpaperImagePath`, `WallpaperMirrorTile`, `WallpaperShaderPath`; sync to `Canvas.CameraChanged`; clean up completely in `Dispose()`.
+  - Add Manual Check entry below (verify desktop icons and normal wallpaper stay intact on exit).
+
+- [ ] **8.3** — Smooth cursor-anchored zoom and click-through threshold (`feat(zoom): add smooth cursor-anchored zoom and click-through threshold`)
+  - Pure `ZoomAnimationAnchor` helper interpolating zoom toward target while keeping the same world point pinned under cursor, clamped to min/max zoom.
+  - Add `IAppConfig.ZoomClickThreshold` (default `0.5`; update all implementations and fakes): below threshold, left-click on overview window focuses/zooms to `1.0` or drags cleanly.
+  - Keep `OverviewMode.Hidden`/`Panning`/`Zooming` and existing tests intact.
+  - Tests: xUnit tests for `ZoomAnimationAnchor`.
+
+#### Phase 9 — Opt-In Polish & Minimap
+
+- [ ] **9.1** — Opt-in `unfocused_opacity` and `focus_follows_mouse` (`feat(polish): add opt-in unfocused_opacity and focus_follows_mouse`)
+  - Add `IAppConfig.UnfocusedOpacity` (default `1.0` = off) and `FocusFollowsMouse` (default `false`); update all implementations and fakes.
+  - Apply unfocused alpha skipping `PinnedToScreen`, fullscreen, and explicit per-window `Opacity` rules; ALWAYS restore original style/alpha on `Dispose`/`Reset`/removal.
+  - `FocusFollowsMouse` with `100ms` dwell delay respecting `OverviewMode == Hidden`, `pass_mouse`, and `Fixed` widgets; recheck after pan/zoom finishes.
 
 - [ ] **9.2** — Opt-in minimal border mode with style restoration (`feat(polish): add opt-in minimal border mode with style restoration`)
-  - Do NOT implement deleted `9.1` (`unfocused_opacity`/`focus_follows_mouse`) or deleted `9.3` (minimap enhancements).
-  - Add pure `BorderModeHelper` bit math + Win32 application ONLY for windows with explicit rule `BorderMode == "minimal"` (never global).
-  - Save original `GWL_STYLE` per HWND, strip `WS_CAPTION` (keeping `WS_THICKFRAME` when present), call `SWP_FRAMECHANGED`, and ALWAYS restore original style on `Dispose()`, `Reset()`, rule change, and window removal.
-  - Add xUnit tests for style bit computation and restoration.
+  - Pure `BorderModeHelper` bit math + Win32 application ONLY for windows with explicit rule `BorderMode == "minimal"` (never global).
+  - Save original `GWL_STYLE` per HWND, strip `WS_CAPTION` (keeping `WS_THICKFRAME` when present), call `SWP_FRAMECHANGED`, ALWAYS restore original style on `Dispose`/`Reset`/rule change/window removal.
+  - Tests: xUnit tests for style bit math and restoration.
+
+- [ ] **9.3** — Enhanced interactive minimap (`feat(minimap): show monitors, bookmarks, clusters, and add interactive mode`)
+  - Enhance existing minimap (`MinimapRenderer` / or compact opt-in `MinimapOverlay`) to draw windows, active cluster, monitor outlines, bookmarks, `Home` marker, and suspended placeholders.
+  - Support click-through vs interactive toggle (drag moves window via `Canvas`/reproject; middle-click sends `WM_CLOSE`).
+  - Add Manual Check entry below.
+
+#### Phase 10 — Release Verification & Docs
+
+- [ ] **10.1** — Verify Release build and `smoke_test.ahk` compatibility (`chore(release): verify Release build and smoke_test compatibility`)
+  - Run `dotnet build -c Release --nologo -v q` and `dotnet test --nologo -v m`.
+  - Verify `Tests\smoke_test.ahk` exe path and `Results:` format remain intact (do NOT break `smoke_test.ahk`).
+  - Fix only genuine build/regression issues; record results below.
 
 - [ ] **10.2** — Feature reference docs (`docs: add driftwm feature reference, configs, and manual test checklist`)
-  - Do NOT implement deleted `10.1` changes to `smoke_test.ahk`; simply run `dotnet build -c Release --nologo -v q` and `dotnet test --nologo -v m` to confirm the final state.
-  - Create `DRIFTWM_FEATURES.md` documenting ONLY features that actually exist and passed in this branch (`0.2`–`2.3`, both AD-HOC batches `#11`–`#17`, and each completed step among `3.2`–`9.2`): `config.ini` keys, `window_rules.json` schema (with Photoshop/Blender example), hotkey table, IPC command list (only if `6.2` exists), honest Windows limitations (`zoom != 1.0` requires DWM thumbnails, `+-32767` coord limits, single window position across 2 monitors, elevated windows require admin/UIAccess, UWP/WinUI3/Electron minimal borders), and consolidated Manual Checks.
-  - Do NOT document any removed feature (`3.1`, `3.3`, `4.1`, `4.3`, `5.1`, `6.1`, `6.3`, `7.1`, `7.3`, `8.1`, `8.3`, `9.1`, `9.3`, `10.1`).
+  - Create `DRIFTWM_FEATURES.md` documenting ONLY features that actually exist and passed in this branch: `config.ini` keys, `window_rules.json` schema (with Photoshop/Blender example), `bookmarks.json`, `session.json`, hotkey table (including AD-HOC behavior), link to `docs\ipc.md`, honest Windows limitations (live `zoom != 1.0` requires DWM thumbnails, `±32767` coords, single window position across 2 monitors, admin/UIAccess for elevated windows, UWP/WinUI3/Electron minimal borders), and consolidated Manual Checks.
+
+## Hotkeys Assigned (Update as Steps Complete)
+
+- `Alt+LMB` — Drag window (live `WindowSnap`, `5px` gap, cursor-driven top poke `#11`)
+- `Alt+RMB` — Edge-zone delta resize (`#12`) + resize snap (`#14`)
+- `Alt+M` — Fit toggle on OS-focused window (camera/zoom untouched)
+- `Shift+Alt+MMB` — Shrink/stretch/teleport rework (`#13`)
+- `Ctrl+Alt+F` — Pseudo-fullscreen toggle (`MessageWindow` id `25`)
+- `Shift+Ctrl+Alt+Arrows` — `NudgeWindow` `40px` (`MessageWindow` ids `26–29`)
 
 ## Notes / limitations for next steps
 - Step 2.1: Esc-cancel works only while the global Esc hotkey is registered (OverviewInputs enables it in Zooming mode). Gesture cancel on focus-loss fires for ANY focus change away from the target (including Alt+Tab mid-drag). Gesture works inside the overview too (Alt+RMB does not clash with overview's plain-RMB resize). Shift+Alt+LMB is NOT intercepted yet — reserved for cluster drag in step 4.2.
