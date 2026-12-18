@@ -1,5 +1,4 @@
 using System;
-using System.IO;
 using Xunit;
 using CanvasDesktop;
 
@@ -127,54 +126,6 @@ public class CanvasNavigatorTests
         Assert.Null(CanvasNavigation.FindNeighbour(new Canvas(), screens, NavDirection.Down));
     }
 
-    [Fact]
-    public void SpatialNavigateHotkey_CentersOnNextWindowFromFocusedWindow()
-    {
-        using var h = new GestureHarness();
-        h.Config.AutoGridNewWindows = false;
-        h.Canvas.SetWindow((IntPtr)1, 100, 100, 200, 200);
-        h.Canvas.SetWindow((IntPtr)2, 5000, 100, 200, 200);
-        h.Api.ForegroundWindow = (IntPtr)1;
-
-        h.Input.RaiseSpatialNavigate(NavDirection.Right);
-
-        Assert.Equal(4140, h.Canvas.CamX);
-        Assert.Equal(-320, h.Canvas.CamY);
-    }
-
-    [Fact]
-    public void BookmarkJumpMovesActiveDragAndPreservesExistingReconcileSuspension()
-    {
-        string path = Path.Combine(Path.GetTempPath(), $"bookmarks-{Guid.NewGuid():N}.json");
-        try
-        {
-            var bookmarks = new BookmarkStore(path);
-            bookmarks.SaveBookmark("1", "Saved", 800, 900, 1);
-            BookmarkPoint? from = null;
-            BookmarkPoint? to = null;
-            using var h = new GestureHarness(bookmarks, (current, destination) =>
-            {
-                from = current;
-                to = destination;
-            });
-            h.Canvas.SetView(100, 200, 1);
-            h.Wm.SuspendReconcile = true;
-
-            h.Input.RaiseBookmarkJump(1);
-
-            Assert.Equal(new BookmarkPoint("Current", 100, 200, 1), from);
-            Assert.Equal(new BookmarkPoint("Saved", 800, 900, 1), to);
-            Assert.True(h.Wm.SuspendReconcile);
-            Assert.Equal(800, h.Canvas.CamX);
-            Assert.Equal(900, h.Canvas.CamY);
-        }
-        finally
-        {
-            if (File.Exists(path))
-                File.Delete(path);
-        }
-    }
-
     // ============ Ctrl+Alt+middle-click: centre the window under the cursor ============
 
     private sealed class GestureHarness : IDisposable
@@ -187,13 +138,10 @@ public class CanvasNavigatorTests
         public WindowManager Wm;
         public CanvasNavigator Navigator;
 
-        public GestureHarness(
-            BookmarkStore? bookmarks = null,
-            Action<BookmarkPoint, BookmarkPoint>? moveDraggedWindowWithCamera = null)
+        public GestureHarness()
         {
             Wm = new WindowManager(Canvas, Api, Config, Input, new FakeClock());
-            Navigator = new CanvasNavigator(Canvas, Wm, Input, Api, Screens, Config, new FakeClock(),
-                bookmarks: bookmarks, moveDraggedWindowWithCamera: moveDraggedWindowWithCamera);
+            Navigator = new CanvasNavigator(Canvas, Wm, Input, Api, Screens, Config, new FakeClock());
         }
 
         /// <summary>Track a window and put it under the cursor for the hit test.</summary>

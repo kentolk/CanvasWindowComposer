@@ -16,10 +16,9 @@ public class ForegroundCoordinatorTests
         public FakeAppConfig Config = new();
         public ForegroundCoordinator Foreground = null!;
 
-        public Harness(bool clusterAwareFocus = false, Func<IntPtr, IntPtr, bool>? isSameCluster = null)
+        public Harness()
         {
-            Foreground = new ForegroundCoordinator(
-                Canvas, Overview, Input, Clock, Screens, Config, clusterAwareFocus, isSameCluster);
+            Foreground = new ForegroundCoordinator(Canvas, Overview, Input, Clock, Screens, Config);
         }
     }
 
@@ -112,42 +111,6 @@ public class ForegroundCoordinatorTests
 
         var (sx, _) = h.Canvas.WorldToScreen(5200, 5150);
         Assert.InRange(sx, 1920 / 2 - 2, 1920 / 2 + 2);
-    }
-
-    [Fact]
-    public void ClusterAwareFocus_SameClusterScrollsOnlyEnoughToRevealWindow()
-    {
-        (IntPtr from, IntPtr to) clusters = default;
-        var h = new Harness(clusterAwareFocus: true, isSameCluster: (from, to) =>
-        {
-            clusters = (from, to);
-            return true;
-        });
-        h.Canvas.SetWindow((IntPtr)1, 100, 100, 400, 300);
-        h.Canvas.SetWindow((IntPtr)2, 2500, 100, 400, 300);
-        h.Clock.Now = 10000;
-        h.Input.RaiseWindowFocused((IntPtr)1);
-
-        h.Input.RaiseWindowFocused((IntPtr)2);
-
-        Assert.Equal(((IntPtr)1, (IntPtr)2), clusters);
-        Assert.Equal(980, h.Canvas.CamX);
-        Assert.Equal(0, h.Canvas.CamY);
-    }
-
-    [Fact]
-    public void ClusterAwareFocus_DifferentClusterCentersWindow()
-    {
-        var h = new Harness(clusterAwareFocus: true, isSameCluster: (_, _) => false);
-        h.Canvas.SetWindow((IntPtr)1, 100, 100, 400, 300);
-        h.Canvas.SetWindow((IntPtr)2, 5000, 5000, 400, 300);
-        h.Clock.Now = 10000;
-        h.Input.RaiseWindowFocused((IntPtr)1);
-
-        h.Input.RaiseWindowFocused((IntPtr)2);
-
-        Assert.Equal(4240, h.Canvas.CamX);
-        Assert.Equal(4630, h.Canvas.CamY);
     }
 
     [Fact]

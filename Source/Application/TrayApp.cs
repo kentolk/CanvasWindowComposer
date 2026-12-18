@@ -30,7 +30,6 @@ internal sealed class TrayApp : ApplicationContext
     private readonly CanvasNavigator _navigator;
     private readonly WorkspaceManager _workspaces;
     private readonly WindowGestureCoordinator _gestures;
-    private readonly MruSwitcher _mruSwitcher;
     private bool _enabled = true;
 
     public TrayApp(IClock? clock = null, IScreens? screens = null)
@@ -58,16 +57,9 @@ internal sealed class TrayApp : ApplicationContext
         _overview.Warmup();
         _foreground = new ForegroundCoordinator(_canvas, _overview, _input, _clock, _screens, _config);
         _desktops = new DesktopStateCache(_canvas, _wm, _overview, _vds);
-        _gestures = new WindowGestureCoordinator(_canvas, _wm, _input, windowMetadata, rulesStore, winApi, _screens);
-        _navigator = new CanvasNavigator(_canvas, _wm, _input, winApi, _screens, _config, _clock, windowMetadata,
-            moveDraggedWindowWithCamera: _gestures.MoveDraggedWindowWithCameraDelta,
-            spatialNavigationAllowed: () => _overview.CurrentMode == OverviewMode.Hidden);
-        _mruSwitcher = new MruSwitcher(_canvas, windowMetadata, _config, _input, hWnd =>
-        {
-            if (_overview.CurrentMode == OverviewMode.Hidden)
-                _navigator.PreviewMruSelection(hWnd);
-        });
+        _navigator = new CanvasNavigator(_canvas, _wm, _input, winApi, _screens, _config, _clock, windowMetadata);
         _workspaces = new WorkspaceManager(_canvas, _wm, _input, _screens, _config);
+        _gestures = new WindowGestureCoordinator(_canvas, _wm, _input, windowMetadata, rulesStore, winApi, _screens);
 
         // Constructed last so they can self-subscribe to canvas/input/desktops events.
         _minimap = new MinimapOverlay(_canvas, _input, _desktops, winApi, _screens, _workspaces);
@@ -226,7 +218,6 @@ internal sealed class TrayApp : ApplicationContext
         _bgTimer.Stop();
         _bgTimer.Dispose();
         _gestures.Dispose();
-        _mruSwitcher.Dispose();
         _input.Dispose();
         _wm.SavePositions();
         _wm.Reset();

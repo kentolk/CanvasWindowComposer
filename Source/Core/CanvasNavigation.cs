@@ -60,31 +60,6 @@ internal static class CanvasNavigation
     }
 
     /// <summary>
-    /// Scroll the least distance needed to put the full window inside the
-    /// primary working-area viewport. Oversized windows are centred on that axis.
-    /// </summary>
-    public static void ScrollIntoViewMinimal(Canvas canvas, IScreens screens, WorldRect world)
-    {
-        var viewport = screens.PrimaryWorkingArea;
-        double viewW = viewport.Width / canvas.Zoom;
-        double viewH = viewport.Height / canvas.Zoom;
-        double camX = ScrollAxis(canvas.CamX, world.X, world.W, viewW);
-        double camY = ScrollAxis(canvas.CamY, world.Y, world.H, viewH);
-        canvas.SetCamera(camX, camY);
-    }
-
-    private static double ScrollAxis(double camera, double start, double extent, double viewportExtent)
-    {
-        if (extent >= viewportExtent)
-            return start + extent / 2 - viewportExtent / 2;
-        if (start < camera)
-            return start;
-        if (start + extent > camera + viewportExtent)
-            return start + extent - viewportExtent;
-        return camera;
-    }
-
-    /// <summary>
     /// The largest fraction of any single monitor that <paramref name="r"/>
     /// covers, in the range 0..1. Zero means the window has no pixels anywhere.
     ///

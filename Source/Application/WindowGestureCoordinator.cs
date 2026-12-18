@@ -213,17 +213,4 @@ internal sealed class WindowGestureCoordinator : IDisposable
     {
         if (_controller.IsActive && hWnd == _target) CancelGesture();
     }
-
-    /// <summary>
-    /// Move the active drag target with a camera jump so it remains at the same
-    /// screen position. Resizes and inactive gestures are intentionally ignored.
-    /// </summary>
-    public void MoveDraggedWindowWithCameraDelta(BookmarkPoint current, BookmarkPoint destination)
-    {
-        if (!_controller.IsActive || _resizing || !_canvas.Windows.TryGetValue(_target, out var world))
-            return;
-
-        world = BookmarkStore.ComputeMoveWindowToBookmark(world, current, destination);
-        _canvas.SetWindow(_target, world.X, world.Y, world.W, world.H);
-    }
 }

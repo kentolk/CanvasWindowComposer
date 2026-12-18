@@ -1,6 +1,4 @@
 using System;
-using System.Collections.Generic;
-using System.Linq;
 using System.Windows.Forms;
 
 namespace CanvasDesktop;
@@ -49,15 +47,10 @@ internal sealed class CanvasNavigator : IDisposable
     private readonly IInputRouter _input;
     private readonly IWindowApi _win32;
     private readonly IAppConfig _config;
-    private readonly TrackedWindowMetadata? _metadata;
-    private readonly Func<bool>? _spatialNavigationAllowed;
 
     private readonly CameraAnimator _animator;
     private readonly WindowLayoutActions _layout;
     private readonly IClock _clock;
-    private readonly BookmarkStore _bookmarks;
-    private readonly Action<BookmarkPoint, BookmarkPoint>? _moveDraggedWindowWithCamera;
-    private NavTarget? _spatialOrigin;
     private readonly Timer _frameTimer;
     private readonly Timer _edgeTimer;
     private readonly EdgeTrigger _edgeTrigger = new(EdgeDwellMs, EdgeRepeatMs);
@@ -71,10 +64,7 @@ internal sealed class CanvasNavigator : IDisposable
         IScreens screens,
         IAppConfig config,
         IClock? clock = null,
-        TrackedWindowMetadata? metadata = null,
-        BookmarkStore? bookmarks = null,
-        Action<BookmarkPoint, BookmarkPoint>? moveDraggedWindowWithCamera = null,
-        Func<bool>? spatialNavigationAllowed = null)
+        TrackedWindowMetadata? metadata = null)
     {
 
         _canvas = canvas;
@@ -83,11 +73,7 @@ internal sealed class CanvasNavigator : IDisposable
         _input = input;
         _win32 = win32;
         _config = config;
-        _metadata = metadata;
-        _spatialNavigationAllowed = spatialNavigationAllowed;
         _clock = clock ?? SystemClock.Instance;
-        _bookmarks = bookmarks ?? new BookmarkStore();
-        _moveDraggedWindowWithCamera = moveDraggedWindowWithCamera;
         _animator = new CameraAnimator(canvas, clock);
         _layout = new WindowLayoutActions(canvas, metadata);
 
@@ -107,15 +93,8 @@ internal sealed class CanvasNavigator : IDisposable
         input.FillFreeSpaceRequested += OnFillFreeSpaceRequested;
         input.PseudoFullscreenHotkey += OnPseudoFullscreen;
         input.NudgeRequested += OnNudge;
-        input.BookmarkJump += OnBookmarkJump;
-        input.BookmarkSave += OnBookmarkSave;
-        input.HomeToggle += OnHomeToggle;
-        input.SpatialNavigateHotkey += OnSpatialNavigate;
-        input.WindowFocused += OnSpatialFocusChanged;
 
         wm.WindowRegistered += OnWindowRegistered;
-        canvas.WindowRemoved += OnSpatialWindowRemoved;
-        canvas.PinnedChanged += OnSpatialWindowPinnedChanged;
 
     }
 
@@ -203,160 +182,6 @@ internal sealed class CanvasNavigator : IDisposable
         IntPtr target = WindowLayoutActions.FrontMostTracked(_canvas);
         if (target == IntPtr.Zero) return;
         ApplyLayoutAction(() => WindowLayoutActions.NudgeWindow(_canvas, target, direction));
-    }
-
-    private void OnBookmarkJump(int slot)
-    {
-        BookmarkPoint? point = _bookmarks.GetBookmark(slot.ToString(System.Globalization.CultureInfo.InvariantCulture));
-        if (point is not null)
-            JumpToPoint(point, moveDraggedWindow: true);
-    }
-
-    private void OnBookmarkSave(int slot)
-    {
-        _bookmarks.SaveBookmark(
-            slot.ToString(System.Globalization.CultureInfo.InvariantCulture),
-            $"Bookmark {slot}",
-            _canvas.CamX,
-            _canvas.CamY,
-            _canvas.Zoom);
-    }
-
-    private void OnHomeToggle()
-    {
-        JumpToPoint(_bookmarks.ToggleHome(_canvas.CamX, _canvas.CamY, _canvas.Zoom),
-            moveDraggedWindow: true);
-    }
-
-    private void OnSpatialNavigate(NavDirection direction)
-    {
-        if (_spatialNavigationAllowed is not null && !_spatialNavigationAllowed())
-            return;
-
-        NavTarget origin = GetSpatialOrigin();
-        var targets = new List<NavTarget>(_canvas.Windows.Count + _bookmarks.Anchors.Count);
-        foreach (var (hWnd, world) in _canvas.Windows)
-        {
-            WidgetMode widgetMode = _metadata?.GetWidgetMode(hWnd) ?? WidgetMode.None;
-            targets.Add(new NavTarget(
-                hWnd, null, world.X, world.Y, world.W, world.H, false,
-                world.State == WindowState.Minimized,
-                world.PinnedToScreen,
-                widgetMode,
-                _metadata?.IsExcludedFromNavigation(hWnd) ?? false));
-        }
-
-        foreach (var anchor in _bookmarks.Anchors)
-            targets.Add(new NavTarget(IntPtr.Zero, anchor.Id, anchor.X, anchor.Y, 0, 0, true));
-
-        NavTarget? next = SpatialNavigation.FindNextInDirection(origin, targets, direction);
-        if (next is not NavTarget target)
-            return;
-
-        _spatialOrigin = target;
-        if (target.IsAnchor)
-        {
-            var view = _screens.PrimaryWorkingArea;
-            double viewW = view.Width / _canvas.Zoom;
-            double viewH = view.Height / _canvas.Zoom;
-            JumpToPoint(new BookmarkPoint("Anchor", target.X - viewW / 2, target.Y - viewH / 2, _canvas.Zoom));
-            return;
-        }
-
-        if (_canvas.Windows.TryGetValue(target.HWnd, out var worldTarget))
-        {
-            var (camX, camY) = CanvasNavigation.CameraToCenterOn(_canvas, _screens, worldTarget);
-            JumpToPoint(new BookmarkPoint("Window", camX, camY, _canvas.Zoom));
-        }
-    }
-
-    private NavTarget GetSpatialOrigin()
-    {
-        if (_spatialOrigin is NavTarget previous)
-        {
-            if (previous.IsAnchor &&
-                _bookmarks.Anchors.Any(anchor => anchor.Id == previous.AnchorId))
-                return previous;
-            if (!previous.IsAnchor && _canvas.Windows.TryGetValue(previous.HWnd, out var previousWorld))
-            {
-                var previousTarget = ToNavTarget(previous.HWnd, previousWorld);
-                if (!previousTarget.IsMinimized && !previousTarget.PinnedToScreen &&
-                    previousTarget.WidgetMode == WidgetMode.None && !previousTarget.ExcludedFromNavigation)
-                    return previousTarget;
-            }
-            _spatialOrigin = null;
-        }
-
-        IntPtr foreground = _win32.GetForegroundWindow();
-        if (_canvas.Windows.TryGetValue(foreground, out var focusedWorld))
-        {
-            var target = ToNavTarget(foreground, focusedWorld);
-            if (!target.IsMinimized && !target.PinnedToScreen &&
-                target.WidgetMode == WidgetMode.None && !target.ExcludedFromNavigation)
-                return target;
-        }
-
-        var view = _screens.PrimaryWorkingArea;
-        return new NavTarget(
-            IntPtr.Zero, null,
-            _canvas.CamX + view.Width / (2 * _canvas.Zoom),
-            _canvas.CamY + view.Height / (2 * _canvas.Zoom),
-            0, 0, false);
-    }
-
-    private NavTarget ToNavTarget(IntPtr hWnd, WorldRect world) =>
-        new(hWnd, null, world.X, world.Y, world.W, world.H, false,
-            world.State == WindowState.Minimized,
-            world.PinnedToScreen,
-            _metadata?.GetWidgetMode(hWnd) ?? WidgetMode.None,
-            _metadata?.IsExcludedFromNavigation(hWnd) ?? false);
-
-    private void OnSpatialFocusChanged(IntPtr hWnd)
-    {
-        _spatialOrigin = null;
-    }
-
-    public void PreviewMruSelection(IntPtr hWnd)
-    {
-        if (!_canvas.Windows.TryGetValue(hWnd, out var world) ||
-            world.PinnedToScreen || world.State == WindowState.Minimized)
-            return;
-
-        var (camX, camY) = CanvasNavigation.CameraToCenterOn(_canvas, _screens, world);
-        JumpToPoint(new BookmarkPoint("MRU", camX, camY, _canvas.Zoom));
-    }
-
-    private void OnSpatialWindowRemoved(IntPtr hWnd)
-    {
-        if (_spatialOrigin is NavTarget target && !target.IsAnchor && target.HWnd == hWnd)
-            _spatialOrigin = null;
-    }
-
-    private void OnSpatialWindowPinnedChanged(IntPtr hWnd)
-    {
-        OnSpatialWindowRemoved(hWnd);
-    }
-
-    private void JumpToPoint(BookmarkPoint destination, bool moveDraggedWindow = false)
-    {
-        var current = new BookmarkPoint("Current", _canvas.CamX, _canvas.CamY, _canvas.Zoom);
-        bool wasSuspendingReconcile = _wm.SuspendReconcile;
-        _animator.Cancel();
-        _frameTimer.Stop();
-        _wm.SuspendReconcile = true;
-
-        try
-        {
-            if (moveDraggedWindow)
-                _moveDraggedWindowWithCamera?.Invoke(current, destination);
-
-            _canvas.SetView(destination.X, destination.Y, destination.Zoom);
-            _canvas.Commit();
-        }
-        finally
-        {
-            _wm.SuspendReconcile = wasSuspendingReconcile;
-        }
     }
 
     /// <summary>
@@ -560,16 +385,9 @@ internal sealed class CanvasNavigator : IDisposable
         _input.FillFreeSpaceRequested -= OnFillFreeSpaceRequested;
         _input.PseudoFullscreenHotkey -= OnPseudoFullscreen;
         _input.NudgeRequested -= OnNudge;
-        _input.BookmarkJump -= OnBookmarkJump;
-        _input.BookmarkSave -= OnBookmarkSave;
-        _input.HomeToggle -= OnHomeToggle;
-        _input.SpatialNavigateHotkey -= OnSpatialNavigate;
-        _input.WindowFocused -= OnSpatialFocusChanged;
 
         _layout.Dispose();
         _wm.WindowRegistered -= OnWindowRegistered;
-        _canvas.WindowRemoved -= OnSpatialWindowRemoved;
-        _canvas.PinnedChanged -= OnSpatialWindowPinnedChanged;
         _config.Changed -= OnConfigChanged;
         _frameTimer.Stop();
         _frameTimer.Dispose();

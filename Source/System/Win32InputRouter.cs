@@ -65,11 +65,6 @@ internal sealed class Win32InputRouter : IInputRouter, IDisposable
     public event Action<int>? WorkspaceTeleport;
     public event Action<int>? WorkspaceMoveWindow;
     public event Action<int>? WorkspaceReassign;
-    public event Action<int>? BookmarkJump;
-    public event Action<int>? BookmarkSave;
-    public event Action? HomeToggle;
-    public event Action<NavDirection>? SpatialNavigateHotkey;
-    public event Action? MruSwitcherHotkey;
 
     public event Action? EscPressed;
 
@@ -121,11 +116,6 @@ internal sealed class Win32InputRouter : IInputRouter, IDisposable
             onTeleport:    slot => WorkspaceTeleport?.Invoke(slot),
             onMoveWindow:  slot => WorkspaceMoveWindow?.Invoke(slot),
             onReassign:    slot => WorkspaceReassign?.Invoke(slot));
-        _msgWindow.RegisterBookmarkHandlers(
-            onJump: slot => BookmarkJump?.Invoke(slot),
-            onSave: slot => BookmarkSave?.Invoke(slot),
-            onHome: () => HomeToggle?.Invoke());
-        _msgWindow.RegisterSpatialNavigationHandler(direction => SpatialNavigateHotkey?.Invoke(direction));
         _msgWindow.RegisterCloseWindowHandler(() => CloseWindowHotkey?.Invoke());
         _msgWindow.RegisterPseudoFullscreenHandler(() => PseudoFullscreenHotkey?.Invoke());
         _msgWindow.RegisterNudgeHandlers(direction => NudgeRequested?.Invoke(direction));
@@ -173,8 +163,6 @@ internal sealed class Win32InputRouter : IInputRouter, IDisposable
             onOverviewHotkey: _config.DisableZoomHotkey ? null : () => OverviewHotkey?.Invoke());
         _msgWindow.RegisterFitWindowHandler(
             _config.DisableFitHotkey ? null : () => FitWindowHotkey?.Invoke());
-        _msgWindow.RegisterMruSwitcherHandler(
-            _config.EnableMruSwitcher ? () => MruSwitcherHotkey?.Invoke() : null);
     }
 
     /// <summary>

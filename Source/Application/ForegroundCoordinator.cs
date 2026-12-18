@@ -18,7 +18,6 @@ internal sealed class ForegroundCoordinator
     private readonly IClock _clock;
     private readonly IScreens _screens;
     private readonly IAppConfig _config;
-    private IntPtr _previousFocusedHWnd;
 
     private long _lastWindowLostTick;
     private long _lastOverlayClosedTick;
@@ -33,26 +32,19 @@ internal sealed class ForegroundCoordinator
     /// </summary>
     private IntPtr _lastFocusedHWnd;
 
-    public bool ClusterAwareFocus { get; set; }
-    public Func<IntPtr, IntPtr, bool>? IsSameCluster { get; set; }
-
     public ForegroundCoordinator(
         Canvas canvas,
         IOverviewController overview,
         IInputRouter input,
         IClock clock,
         IScreens screens,
-        IAppConfig config,
-        bool clusterAwareFocus = false,
-        Func<IntPtr, IntPtr, bool>? isSameCluster = null)
+        IAppConfig config)
     {
         _canvas = canvas;
         _overview = overview;
         _clock = clock;
         _screens = screens;
         _config = config;
-        ClusterAwareFocus = clusterAwareFocus;
-        IsSameCluster = isSameCluster;
 
         overview.BeforeModeChanged += OnOverviewModeChanged;
 
@@ -124,7 +116,6 @@ internal sealed class ForegroundCoordinator
         // Recorded ahead of every gate: this has to follow the real system
         // foreground even on the events we decline to act on, or the next
         // vanish can't tell whether it is losing focus or merely leaving.
-        _previousFocusedHWnd = _lastFocusedHWnd;
         _lastFocusedHWnd = hwnd;
 
         // Read per-event, not cached, so toggling it in the tray or editing
@@ -149,12 +140,7 @@ internal sealed class ForegroundCoordinator
             var r = _canvas.WorldToScreen(world);
             if (ShouldBringIntoView(r))
             {
-                bool sameCluster = ClusterAwareFocus &&
-                    IsSameCluster?.Invoke(_previousFocusedHWnd, hwnd) == true;
-                if (sameCluster)
-                    CanvasNavigation.ScrollIntoViewMinimal(_canvas, _screens, world);
-                else
-                    CanvasNavigation.CenterOnWindow(_canvas, _screens, world);
+                CanvasNavigation.CenterOnWindow(_canvas, _screens, world);
                 _canvas.Commit();
             }
         }

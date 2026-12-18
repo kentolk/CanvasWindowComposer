@@ -18,7 +18,6 @@ internal sealed class FakeAppConfig : IAppConfig
     public string WindowPlacement { get; set; } = "default";
     public bool DisableFitHotkey { get; set; }
     public bool DisableFillFreeSpace { get; set; }
-    public bool EnableMruSwitcher { get; set; }
 
     private readonly Dictionary<int, (double X, double Y)> _workspaces = new();
 

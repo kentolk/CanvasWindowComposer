@@ -13,28 +13,25 @@ Branch: `feat/driftwm-parity` | Base commit: `ed41128` | Started: 2026-12-17
 - [x] AD-HOC 2026-12-18 (user request batch): Alt+LMB live snap (WindowSnap: neighbour edges 5px gap, threshold 20px, screen-edge flush, top-edge poke maximizes to the working area; whole-rect shift, applied on every move AND on release); Alt+RMB edge-zone delta resize (grab the side, not the corner; delta from grab point, no jump to cursor); Alt+M retargeted to the OS-focused window (IWindowApi.GetForegroundWindow) with the camera/zoom never touched; Shift+Alt+MMB retargeted to ShrinkToMinimumSpace (400x300 in place, else teleport to the nearest neighbour-adjacent free spot at that neighbour's size); xUnit tests — COMMIT: f6529d1 (gestures) + 97654b9 (layout/hotkeys)
 - [x] AD-HOC 2026-12-18 (batch 2, user request): cursor-driven top poke (#11), AltSnap percentage resize zones (#12), Alt+RMB resize snap (#14), all remaining 12px gaps → 5px — COMMIT: fd5d236; MMB stretch/teleport rework (#13) + workspace spread (#15) — COMMIT: a31ba44; position persistence (#16) + exit-to-monitors (#17, verified the existing Reset() solution instead of recreating) — COMMIT: this commit.
 
-- [x] **3.1** — Bookmarks, anchors, Home toggle, and drag-along jump (`feat(nav): add bookmarks, anchors, Home toggle, and drag-along jump`)
+- [ ] **3.1** — Bookmarks, anchors, Home toggle, and drag-along jump (`feat(nav): add bookmarks, anchors, Home toggle, and drag-along jump`)
   - Pure `BookmarkStore` (`System.Text.Json`, `bookmarks.json` next to `config.ini`): `Home` point `(X, Y, Zoom)` + previous-before-home toggle, `Bookmarks` dict (`"1"`..`"9"`), `Anchors` list `(Id, Name, X, Y)`.
   - Methods: `SaveBookmark`, `GetBookmark`, `RemoveBookmark`, `ToggleHome`, `ComputeMoveWindowToBookmark`; tolerate missing/malformed JSON without crashing.
   - Drag-along: if jumping to a bookmark/Home while dragging a window, shift the dragged window by the same camera delta.
   - Non-conflicting hotkeys (verify bindings first; aim for `Alt+1..4` jump, `Alt+Shift+1..4` save, `Alt+A` Home toggle) and record exact bindings below.
   - Tests: `Tests\BookmarkStoreTests.cs`.
-  - Bindings: `Alt+1..9` jumps, `Alt+Shift+F1..F9` saves, `Alt+A` toggles Home. The F-key save family avoids the existing `Shift+Alt+1..5` Working Space teleport bindings.
 
-- [x] **3.2** — Directional cone search across windows and anchors (`feat(nav): add directional cone search across windows and anchors`)
+- [ ] **3.2** — Directional cone search across windows and anchors (`feat(nav): add directional cone search across windows and anchors`)
   - Pure `SpatialNavigation` (no Win32/WinForms): `NavTarget(IntPtr HWnd, string? AnchorId, double X, double Y, double W, double H, bool IsAnchor)` and `FindNextInDirection(origin, targets, direction)`.
   - Skip self, `Minimized`, `PinnedToScreen`, and `Widget` (`Fixed`/`Movable`).
   - Cone rule: vector from origin center to candidate center has `main > 0` and `|perp| <= main * 1.5` (fallback to half-plane `main > 0` when cone is empty); score = `main + perp * 2.0`.
   - Wire non-conflicting directional hotkeys outside overview (do NOT break `OverviewManager` arrows or `Shift+Ctrl+Alt+Arrows` nudge from `2.3`).
   - Tests: `Tests\SpatialNavigationTests.cs` (4 directions, diagonals, alignment preference, fallback half-plane, exclusions, anchors, empty result).
-  - Bindings: `Ctrl+Alt+Shift+W/A/S/D` for cone-search Up/Left/Down/Right; existing `Ctrl+Alt+Arrow` and `Shift+Ctrl+Alt+Arrow` bindings remain unchanged. The new family is ignored while the overview is open.
 
-- [x] **3.3** — Hold-to-commit MRU switcher and minimal-scroll hook (`feat(nav): add hold-to-commit MRU switcher and minimal-scroll hook`)
+- [ ] **3.3** — Hold-to-commit MRU switcher and minimal-scroll hook (`feat(nav): add hold-to-commit MRU switcher and minimal-scroll hook`)
   - Pure `MruTracker` subscribing to `Canvas.FrontChanged` and `Canvas.WindowRemoved`: `BeginCycle()`, `Step(bool forward)`, `Commit()`, `Cancel()` (skipping `PinnedToScreen`/`Widget` and optionally `Minimized`).
   - Optional hold-to-commit switcher gated by `IAppConfig.EnableMruSwitcher` (update all implementations and fakes; do not break OS `Alt+Tab`).
   - Optional `ClusterAwareFocus` mode + `Func<IntPtr, IntPtr, bool>? IsSameCluster` hook in `ForegroundCoordinator.cs` (same cluster = minimal scroll into view; different cluster = center; preserve default behavior for existing tests).
   - Tests: xUnit tests for `MruTracker` and new `ForegroundCoordinator` branches.
-  - Binding/behavior: opt-in with `EnableMruSwitcher=true`; hold `Ctrl+Alt+Space` to cycle, release Space to commit. Native `Alt+Tab` is not intercepted or altered.
 
 #### Phase 4 — Snap Clusters
 
