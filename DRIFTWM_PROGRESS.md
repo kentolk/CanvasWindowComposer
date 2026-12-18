@@ -32,7 +32,7 @@ Branch: `feat/driftwm-parity` | Base commit: `ed41128` | Started: 2026-12-17
 - [x] **3.3** — Hold-to-commit MRU switcher and minimal-scroll hook (`feat(nav): add hold-to-commit MRU switcher and minimal-scroll hook`)
   - Extended the existing `Canvas` Z-order/WindowRemoved tracking with MRU cycle operations; no parallel tracker. Candidates skip minimized, pinned, widgets, and navigation-excluded windows.
   - Optional `EnableMruSwitcher=false` config registers `Ctrl+Alt+Space`: hold to cycle every 100ms, release Space to activate. OS `Alt+Tab` is not intercepted or changed.
-  - Optional `ForegroundCoordinator.ClusterAwareFocus` and `IsSameCluster` callback: same-cluster focus minimally scrolls a partially visible window into the primary work area; different-cluster focus centers it. Disabled by default, preserving prior behavior.
+  - Removed automatic cluster-aware camera movement on focus. `FollowFocusedWindows` is now opt-in and defaults to false; when explicitly enabled it only brings fully off-screen windows into view.
   - Follow-up focus regression: seed the foreground at startup, retain the last tracked HWND across untracked shell flyouts, and ignore duplicate foreground events when Win+Space returns to the same app.
   - Tests added to `CanvasTests`, `AppConfigTests`, and `ForegroundCoordinatorTests`. Build succeeds; **572 passed**, 0 failed/skipped (baseline before Phase 3: 551).
 
@@ -53,7 +53,7 @@ Branch: `feat/driftwm-parity` | Base commit: `ed41128` | Started: 2026-12-17
   - Global `Alt+RMB`: holding Shift applies proportional cluster resize while preserving the existing edge-zone controller and `WindowSnap` resize snapping.
   - `OverviewManager`: Shift-drag/Shift-resize connected windows; `C` toggles a cluster-only list rooted at the selected (or topmost) window. Existing overview arrows are unchanged.
   - Snap stops: `Ctrl+Shift+Arrow` moves the front-most window to the next adjacent stop with a 5px gap; distinct from `Ctrl+Alt+Arrow` navigation and `Shift+Ctrl+Alt+Arrow` nudge.
-  - Connected the existing `ForegroundCoordinator.IsSameCluster` hook to `SnapCluster` in `TrayApp`.
+  - Cluster membership remains in gesture/navigation behavior, but focus no longer centers or minimally scrolls the camera based on cluster membership.
   - Integration tests cover cluster move, proportional resize, camera-jump drag-along, snap-stop, overview cluster filtering and list transforms. Build succeeds; **590 passed**, 0 failed/skipped.
 
 - [x] **4.3** — Render snap guide lines and cluster highlight (`feat(overlay): render snap guide lines and cluster highlight`)

@@ -6,8 +6,8 @@ namespace CanvasDesktop;
 /// Foreground-suppression policy: ignore <see cref="IInputRouter.WindowFocused"/>
 /// events that fire shortly after a tracked window vanishes (minimize/destroy)
 /// or an overview overlay closes, so the camera doesn't recenter on transient
-/// focus blips. When a focused window is genuinely off-screen, recenter the
-/// canvas on it.
+/// focus blips. Optional follow-focus only brings a wholly off-screen window
+/// into view when explicitly enabled in configuration.
 /// </summary>
 internal sealed class ForegroundCoordinator : IDisposable
 {
@@ -33,9 +33,6 @@ internal sealed class ForegroundCoordinator : IDisposable
     /// </summary>
     private IntPtr _lastFocusedHWnd;
     private IntPtr _lastTrackedFocusedHWnd;
-
-    public bool ClusterAwareFocus { get; set; }
-    public Func<IntPtr, IntPtr, bool>? IsSameCluster { get; set; }
 
     public ForegroundCoordinator(
         Canvas canvas,
@@ -164,35 +161,19 @@ internal sealed class ForegroundCoordinator : IDisposable
             now - _lastOverlayClosedTick < ForegroundSuppressionMs)
             return;
 
-        if (_canvas.HasWindow(hwnd))
+        var world = _canvas.Windows[hwnd];
+        if (world.PinnedToScreen)
+            return;
+
+        var r = _canvas.WorldToScreen(world);
+        bool moved = false;
+        if (ShouldBringIntoView(r))
         {
-            var world = _canvas.Windows[hwnd];
-            if (world.PinnedToScreen)
-                return;
-
-            var r = _canvas.WorldToScreen(world);
-            bool sameCluster = ClusterAwareFocus &&
-                previousTrackedFocusedHWnd != IntPtr.Zero &&
-                IsSameCluster?.Invoke(previousTrackedFocusedHWnd, hwnd) == true;
-            bool moved = false;
-            if (ClusterAwareFocus)
-            {
-                if (sameCluster)
-                    moved = CanvasNavigation.ScrollIntoViewMinimal(_canvas, _screens, world);
-                else
-                {
-                    CanvasNavigation.CenterOnWindow(_canvas, _screens, world);
-                    moved = true;
-                }
-            }
-            else if (ShouldBringIntoView(r))
-            {
-                CanvasNavigation.CenterOnWindow(_canvas, _screens, world);
-                moved = true;
-            }
-
-            if (moved) _canvas.Commit();
+            CanvasNavigation.CenterOnWindow(_canvas, _screens, world);
+            moved = true;
         }
+
+        if (moved) _canvas.Commit();
     }
 
     /// <summary>

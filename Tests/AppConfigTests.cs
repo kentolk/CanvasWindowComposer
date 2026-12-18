@@ -111,6 +111,7 @@ public class AppConfigTests
         Assert.False(config.DisableFitHotkey);
         Assert.False(config.DisableFillFreeSpace);
         Assert.False(config.EnableMruSwitcher);
+        Assert.False(config.FollowFocusedWindows);
     }
 
     [Fact]
@@ -126,6 +127,7 @@ public class AppConfigTests
             "DisableZoomHotkey=true",
             "DisableFitHotkey=true",
             "DisableFillFreeSpace=true",
+            "FollowFocusedWindows=true",
             "EnableMruSwitcher=true"));
 
         Assert.True(config.DisableSearch);
@@ -136,6 +138,7 @@ public class AppConfigTests
         Assert.True(config.DisableZoomHotkey);
         Assert.True(config.DisableFitHotkey);
         Assert.True(config.DisableFillFreeSpace);
+        Assert.True(config.FollowFocusedWindows);
         Assert.True(config.EnableMruSwitcher);
     }
 

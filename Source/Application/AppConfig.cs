@@ -67,13 +67,10 @@ internal interface IAppConfig
     void SetWorkspacePosition(int slot, double x, double y);
 
     /// <summary>
-    /// Whether focusing a window with no pixels on any monitor brings the camera
-    /// to it. On, a taskbar-icon click or Alt-Tab travels to a window parked
-    /// elsewhere on the canvas, which would otherwise hold focus while the user
-    /// had no idea where it went. A window with anything at all on screen is left
-    /// alone — they clicked what they could see, so moving the view would be the
-    /// surprise. Off, the camera never moves by itself; reach windows with Alt+S,
-    /// the minimap, or Ctrl+Alt+arrows instead.
+    /// Opt-in: whether focusing a window with no pixels on any monitor brings
+    /// the camera to it. Off by default so normal clicks and transient shell
+    /// focus changes (for example Win+Space) never move the camera. When enabled,
+    /// taskbar or Alt-Tab activation can bring an off-screen window into view.
     ///
     /// Does not gate Ctrl+Alt+middle-click, which is the user asking outright.
     /// </summary>
@@ -142,7 +139,7 @@ internal sealed class AppConfig : IAppConfig, IDisposable
     public int GridColumns { get; private set; } = GridArranger.DefaultColumns;
     public bool EnableDragEdgeNavigation { get; private set; }
     public bool AutoGridNewWindows { get; private set; } = true;
-    public bool FollowFocusedWindows { get; private set; } = true;
+    public bool FollowFocusedWindows { get; private set; }
     public string WindowPlacement { get; private set; } = "default";
     public bool DisableFitHotkey { get; private set; }
     public bool DisableFillFreeSpace { get; private set; }
@@ -188,7 +185,7 @@ internal sealed class AppConfig : IAppConfig, IDisposable
             GridArranger.MinColumns, GridArranger.MaxColumns);
         EnableDragEdgeNavigation = GetBool(values, "EnableDragEdgeNavigation", defaultValue: false);
         AutoGridNewWindows = GetBool(values, "AutoGridNewWindows", defaultValue: true);
-        FollowFocusedWindows = GetBool(values, "FollowFocusedWindows", defaultValue: true);
+        FollowFocusedWindows = GetBool(values, "FollowFocusedWindows", defaultValue: false);
         WindowPlacement = ParseWindowPlacement(values);
         DisableFitHotkey = GetBool(values, "DisableFitHotkey", defaultValue: false);
         DisableFillFreeSpace = GetBool(values, "DisableFillFreeSpace", defaultValue: false);
@@ -398,11 +395,10 @@ internal sealed class AppConfig : IAppConfig, IDisposable
 ; Dialogs and fixed-size windows are never auto-placed either way.
 ;AutoGridNewWindows=true
 
-; Bring the camera to a focused window that is entirely off screen - a taskbar
-; icon click or Alt-Tab for a window parked elsewhere on the canvas. A window
-; with anything at all on screen is never chased. Set false to stop the camera
-; moving on its own; Ctrl+Alt+middle-click still works either way.
-;FollowFocusedWindows=true
+; Optional: bring the camera to a focused window that is entirely off screen
+; after a taskbar click or Alt-Tab. Disabled by default: normal clicks and
+; transient shell focus changes (such as Win+Space) do not move the camera.
+;FollowFocusedWindows=false
 
 ; Window placement mode for newly opened windows: 'default' or 'auto'.
 ;WindowPlacement=default

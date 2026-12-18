@@ -18,6 +18,7 @@ public class ForegroundCoordinatorTests
 
         public Harness(IntPtr initialForeground = default)
         {
+            Config.FollowFocusedWindows = true;
             Foreground = new ForegroundCoordinator(
                 Canvas, Overview, Input, Clock, Screens, Config, () => initialForeground);
         }
@@ -121,39 +122,33 @@ public class ForegroundCoordinatorTests
     }
 
     [Fact]
-    public void ClusterAwareFocus_SameClusterScrollsOnlyEnoughToRevealWindow()
+    public void WindowFocused_PartiallyVisibleWindowDoesNotCauseCameraMovement()
     {
         var h = new Harness();
         h.Canvas.SetWindow((IntPtr)1, 100, 100, 400, 300);
         h.Canvas.SetWindow((IntPtr)2, 1600, 100, 400, 300);
-        h.Foreground.ClusterAwareFocus = true;
-        h.Foreground.IsSameCluster = (from, to) => from == (IntPtr)1 && to == (IntPtr)2;
         h.Clock.Now = 10000;
 
         h.Input.RaiseWindowFocused((IntPtr)1);
+        double cameraBefore = h.Canvas.CamX;
         h.Input.RaiseWindowFocused((IntPtr)2);
 
-        var target = h.Canvas.WorldToScreen(h.Canvas.Windows[(IntPtr)2]);
-        Assert.Equal(1920, target.X + target.W);
-        Assert.NotEqual(840, h.Canvas.CamX);
+        Assert.Equal(cameraBefore, h.Canvas.CamX);
     }
 
     [Fact]
-    public void ClusterAwareFocus_DifferentClusterCentersFocusedWindow()
+    public void WindowFocused_VisibleWindowInDifferentClusterDoesNotCenterCamera()
     {
         var h = new Harness();
         h.Canvas.SetWindow((IntPtr)1, 100, 100, 400, 300);
         h.Canvas.SetWindow((IntPtr)2, 1000, 100, 400, 300);
-        h.Foreground.ClusterAwareFocus = true;
-        h.Foreground.IsSameCluster = (_, _) => false;
         h.Clock.Now = 10000;
 
         h.Input.RaiseWindowFocused((IntPtr)1);
         h.Input.RaiseWindowFocused((IntPtr)2);
 
-        Assert.Equal(240, h.Canvas.CamX);
-        var center = h.Canvas.WorldToScreen(1200, 250);
-        Assert.Equal(960, center.x);
+        Assert.Equal(0, h.Canvas.CamX);
+        Assert.Equal(0, h.Canvas.CamY);
     }
 
     [Fact]
@@ -321,6 +316,23 @@ public class ForegroundCoordinatorTests
         h.Input.RaiseWindowFocused((IntPtr)1);
 
         Assert.Equal(camBefore, h.Canvas.CamX);
+    }
+
+    [Fact]
+    public void FollowFocusedWindowsOff_TrackedTransientFocusDoesNotMoveCamera()
+    {
+        var h = new Harness();
+        h.Config.FollowFocusedWindows = false;
+        h.Canvas.SetWindow((IntPtr)1, 5000, 5000, 400, 300);
+        h.Canvas.SetWindow((IntPtr)2, 9000, 9000, 400, 300);
+        h.Clock.Now = 10000;
+
+        h.Input.RaiseWindowFocused((IntPtr)1);
+        h.Input.RaiseWindowFocused((IntPtr)2);
+        h.Input.RaiseWindowFocused((IntPtr)1);
+
+        Assert.Equal(0, h.Canvas.CamX);
+        Assert.Equal(0, h.Canvas.CamY);
     }
 
     [Fact]
