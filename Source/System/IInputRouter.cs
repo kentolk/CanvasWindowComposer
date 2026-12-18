@@ -69,6 +69,14 @@ internal interface IInputRouter
     /// <summary>Shift+Ctrl+Alt+1-5: reassign Working Space slot (1-5) to the current camera position.</summary>
     event Action<int>? WorkspaceReassign;
 
+    /// <summary>Alt+1-9: jump to a saved camera bookmark.</summary>
+    event Action<int>? BookmarkJump;
+
+    /// <summary>Alt+Shift+F1-F9: save the current camera to a bookmark slot.</summary>
+    event Action<int>? BookmarkSave;
+
+    /// <summary>Alt+A: toggle between Home and the previous camera position.</summary>
+    event Action? HomeToggle;
 
     /// <summary>
     /// Raised when the user presses Esc while the Esc hotkey is enabled.

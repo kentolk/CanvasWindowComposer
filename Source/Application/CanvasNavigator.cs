@@ -51,6 +51,8 @@ internal sealed class CanvasNavigator : IDisposable
     private readonly CameraAnimator _animator;
     private readonly WindowLayoutActions _layout;
     private readonly IClock _clock;
+    private readonly BookmarkStore _bookmarks;
+    private readonly Action<BookmarkPoint, BookmarkPoint>? _moveDraggedWindowWithCamera;
     private readonly Timer _frameTimer;
     private readonly Timer _edgeTimer;
     private readonly EdgeTrigger _edgeTrigger = new(EdgeDwellMs, EdgeRepeatMs);
@@ -64,7 +66,9 @@ internal sealed class CanvasNavigator : IDisposable
         IScreens screens,
         IAppConfig config,
         IClock? clock = null,
-        TrackedWindowMetadata? metadata = null)
+        TrackedWindowMetadata? metadata = null,
+        BookmarkStore? bookmarks = null,
+        Action<BookmarkPoint, BookmarkPoint>? moveDraggedWindowWithCamera = null)
     {
 
         _canvas = canvas;
@@ -74,6 +78,8 @@ internal sealed class CanvasNavigator : IDisposable
         _win32 = win32;
         _config = config;
         _clock = clock ?? SystemClock.Instance;
+        _bookmarks = bookmarks ?? new BookmarkStore();
+        _moveDraggedWindowWithCamera = moveDraggedWindowWithCamera;
         _animator = new CameraAnimator(canvas, clock);
         _layout = new WindowLayoutActions(canvas, metadata);
 
@@ -93,6 +99,9 @@ internal sealed class CanvasNavigator : IDisposable
         input.FillFreeSpaceRequested += OnFillFreeSpaceRequested;
         input.PseudoFullscreenHotkey += OnPseudoFullscreen;
         input.NudgeRequested += OnNudge;
+        input.BookmarkJump += OnBookmarkJump;
+        input.BookmarkSave += OnBookmarkSave;
+        input.HomeToggle += OnHomeToggle;
 
         wm.WindowRegistered += OnWindowRegistered;
 
@@ -182,6 +191,42 @@ internal sealed class CanvasNavigator : IDisposable
         IntPtr target = WindowLayoutActions.FrontMostTracked(_canvas);
         if (target == IntPtr.Zero) return;
         ApplyLayoutAction(() => WindowLayoutActions.NudgeWindow(_canvas, target, direction));
+    }
+
+    private void OnBookmarkJump(int slot)
+    {
+        BookmarkPoint? point = _bookmarks.GetBookmark(slot.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        if (point is not null)
+            JumpToPoint(point);
+    }
+
+    private void OnBookmarkSave(int slot)
+    {
+        _bookmarks.SaveBookmark(
+            slot.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            $"Bookmark {slot}",
+            _canvas.CamX,
+            _canvas.CamY,
+            _canvas.Zoom);
+    }
+
+    private void OnHomeToggle()
+    {
+        JumpToPoint(_bookmarks.ToggleHome(_canvas.CamX, _canvas.CamY, _canvas.Zoom));
+    }
+
+    private void JumpToPoint(BookmarkPoint destination)
+    {
+        var current = new BookmarkPoint("Current", _canvas.CamX, _canvas.CamY, _canvas.Zoom);
+        _animator.Cancel();
+        _frameTimer.Stop();
+        _wm.SuspendReconcile = true;
+
+        _moveDraggedWindowWithCamera?.Invoke(current, destination);
+
+        _canvas.SetView(destination.X, destination.Y, destination.Zoom);
+        _canvas.Commit();
+        _wm.SuspendReconcile = false;
     }
 
     /// <summary>
@@ -385,6 +430,9 @@ internal sealed class CanvasNavigator : IDisposable
         _input.FillFreeSpaceRequested -= OnFillFreeSpaceRequested;
         _input.PseudoFullscreenHotkey -= OnPseudoFullscreen;
         _input.NudgeRequested -= OnNudge;
+        _input.BookmarkJump -= OnBookmarkJump;
+        _input.BookmarkSave -= OnBookmarkSave;
+        _input.HomeToggle -= OnHomeToggle;
 
         _layout.Dispose();
         _wm.WindowRegistered -= OnWindowRegistered;

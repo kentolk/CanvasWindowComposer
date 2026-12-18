@@ -23,6 +23,9 @@ internal sealed class FakeInputRouter : IInputRouter
     public event Action<int>? WorkspaceTeleport;
     public event Action<int>? WorkspaceMoveWindow;
     public event Action<int>? WorkspaceReassign;
+    public event Action<int>? BookmarkJump;
+    public event Action<int>? BookmarkSave;
+    public event Action? HomeToggle;
 
     public event Action? EscPressed;
 
@@ -215,6 +218,21 @@ internal sealed class FakeInputRouter : IInputRouter
     public void RaiseWorkspaceReassign(int slot)
     {
         WorkspaceReassign?.Invoke(slot);
+    }
+
+    public void RaiseBookmarkJump(int slot)
+    {
+        BookmarkJump?.Invoke(slot);
+    }
+
+    public void RaiseBookmarkSave(int slot)
+    {
+        BookmarkSave?.Invoke(slot);
+    }
+
+    public void RaiseHomeToggle()
+    {
+        HomeToggle?.Invoke();
     }
 
     public void RaiseOverviewHotkey()
