@@ -19,7 +19,7 @@ internal sealed class WindowLayoutActions : IDisposable
     /// <summary>
     /// Default clearance kept between a filled window and its neighbours.
     /// </summary>
-    public const double DefaultGapPx = 12.0;
+    public const double DefaultGapPx = 5.0;
 
     /// <summary>
     /// Default screen-space step of <see cref="NudgeWindow"/>.

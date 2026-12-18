@@ -142,8 +142,9 @@ public class WindowGestureCoordinatorTests : IDisposable
         IntPtr hWnd = AddTrackedWindow();
 
         Assert.True(_input.AltLeftDownFilter!(200, 200));
-        // Top edge at 20, within the threshold of the screen top: maximize.
-        _input.RaiseWindowGestureMoved(200, 120);
+        // The poke is mouse-driven: the cursor 5px from the monitor top
+        // maximizes the window to the working area.
+        _input.RaiseWindowGestureMoved(200, 5);
         Assert.Equal(0, _api.Windows[hWnd].X);
         Assert.Equal(0, _api.Windows[hWnd].Y);
         Assert.Equal(1920, _api.Windows[hWnd].W);
@@ -173,12 +174,12 @@ public class WindowGestureCoordinatorTests : IDisposable
     {
         IntPtr hWnd = AddTrackedWindow();
 
-        // Grab 50px inside the left edge: interior grab takes the nearest edge,
-        // so only the left edge moves and only by the cursor's delta.
-        Assert.True(_input.AltRightDownFilter!(150, 150));
+        // Grab 50px inside the left edge at the vertical centre band: only the
+        // left edge moves, and only by the cursor's delta.
+        Assert.True(_input.AltRightDownFilter!(150, 250));
         Assert.True(_wm.SuspendReconcile);
 
-        _input.RaiseWindowGestureMoved(200, 200);
+        _input.RaiseWindowGestureMoved(200, 250);
         Assert.Equal(150, _api.Windows[hWnd].X);
         Assert.Equal(100, _api.Windows[hWnd].Y);
         Assert.Equal(350, _api.Windows[hWnd].W);
@@ -222,6 +223,25 @@ public class WindowGestureCoordinatorTests : IDisposable
         Assert.Equal(150, _api.Windows[hWnd].Y);
         Assert.Equal(350, _api.Windows[hWnd].W);
         Assert.Equal(250, _api.Windows[hWnd].H);
+    }
+
+    [Fact]
+    public void AltRightResize_RightEdgeOntoNeighbour_SnapsWithGap()
+    {
+        IntPtr hWnd = AddTrackedWindow();                       // (100,100,400,300)
+        _api.AddWindow((IntPtr)43, 600, 100, 400, 300, 1, ThickFrame);
+        _wm.RegisterWindow((IntPtr)43);
+
+        // Grab the middle of the right edge (Max-X, Centre-Y).
+        Assert.True(_input.AltRightDownFilter!(500, 250));
+
+        // Dragging the right edge to 580 leaves it 15px from the snap target
+        // (600 - 5 = 595): within the 20px threshold, so it snaps to 595.
+        _input.RaiseWindowGestureMoved(580, 250);
+        Assert.Equal(100, _api.Windows[hWnd].X);
+        Assert.Equal(495, _api.Windows[hWnd].W);
+
+        _input.RaiseWindowGestureEnded();
     }
 
     [Fact]

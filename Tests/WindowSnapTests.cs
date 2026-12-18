@@ -16,7 +16,7 @@ public class WindowSnapTests
         var dragged = new WindowRect(502, 100, 100, 100);
         var neighbour = new WindowRect(605, 100, 100, 100);
 
-        var r = WindowSnap.SnapDragged(dragged, Rects(neighbour), Screens);
+        var r = WindowSnap.SnapDragged(dragged, Rects(neighbour), Screens, 552, 150);
 
         // Right edge 602 is 3px from the neighbour's left edge (605): the snap
         // parks it at 605 - 5 = 600.
@@ -30,7 +30,7 @@ public class WindowSnapTests
         var dragged = new WindowRect(500, 100, 100, 100);
         var neighbour = new WindowRect(650, 100, 100, 100);
 
-        var r = WindowSnap.SnapDragged(dragged, Rects(neighbour), Screens);
+        var r = WindowSnap.SnapDragged(dragged, Rects(neighbour), Screens, 550, 150);
 
         Assert.Equal(dragged, r);
     }
@@ -42,20 +42,34 @@ public class WindowSnapTests
         var left = new WindowRect(100, 100, 395, 100);
         var right = new WindowRect(605, 100, 100, 100);
 
-        var r = WindowSnap.SnapDragged(dragged, Rects(left, right), Screens);
+        var r = WindowSnap.SnapDragged(dragged, Rects(left, right), Screens, 552, 150);
 
         Assert.Equal(500, r.X);
         Assert.Equal(100, r.W);
     }
 
     [Fact]
-    public void SnapDragged_TopEdgePoke_MaximizesToTheWorkingArea()
+    public void SnapDragged_MousePokeAtMonitorTop_MaximizesToTheWorkingArea()
     {
-        var dragged = new WindowRect(100, 5, 300, 200);
+        // The poke is mouse-driven: the cursor near the monitor's top edge
+        // maximizes even though the window's own top edge is far from it.
+        var dragged = new WindowRect(100, 300, 300, 200);
 
-        var r = WindowSnap.SnapDragged(dragged, new List<WindowRect>(), Screens);
+        var r = WindowSnap.SnapDragged(dragged, new List<WindowRect>(), Screens, 250, 5);
 
         Assert.Equal(new WindowRect(0, 0, 1920, 1040), r);
+    }
+
+    [Fact]
+    public void SnapDragged_WindowEdgeAtTopButMouseAway_DoesNotMaximize()
+    {
+        // The old window-edge trigger is gone: a window whose top edge sits at
+        // the monitor top stays put while the cursor is elsewhere.
+        var dragged = new WindowRect(100, 5, 300, 200);
+
+        var r = WindowSnap.SnapDragged(dragged, new List<WindowRect>(), Screens, 250, 500);
+
+        Assert.Equal(new WindowRect(100, 5, 300, 200), r);
     }
 
     [Fact]
@@ -63,9 +77,99 @@ public class WindowSnapTests
     {
         var dragged = new WindowRect(3, 100, 300, 200);
 
-        var r = WindowSnap.SnapDragged(dragged, new List<WindowRect>(), Screens);
+        var r = WindowSnap.SnapDragged(dragged, new List<WindowRect>(), Screens, 153, 200);
 
         Assert.Equal(0, r.X);
         Assert.Equal(300, r.W);
+    }
+
+    // ==================== RESIZE SNAP ====================
+
+    [Fact]
+    public void SnapResize_RightEdgeOntoNeighbourLeft_LeavesTheGap()
+    {
+        var resized = new WindowRect(100, 100, 400, 300);
+        var neighbour = new WindowRect(520, 100, 100, 100);
+
+        // Right edge 500 is 20px from the neighbour's left edge (520): snaps to
+        // 520 - 5 = 515, so the rect becomes (100, 100, 415, 300).
+        var r = WindowSnap.SnapResize(resized, Rects(neighbour), Screens,
+            ResizeAxis.Max, ResizeAxis.Center);
+
+        Assert.Equal(515, r.X + r.W);
+        Assert.Equal(100, r.X);
+    }
+
+    [Fact]
+    public void SnapResize_LeftEdgeOntoNeighbourRight_LeavesTheGap()
+    {
+        var resized = new WindowRect(270, 100, 400, 300);
+        var neighbour = new WindowRect(100, 100, 150, 100);
+
+        // Left edge 270 is 15px from the neighbour's right edge (250) + gap:
+        // snaps to 250 + 5 = 255 → width grows, right edge stays.
+        var r = WindowSnap.SnapResize(resized, Rects(neighbour), Screens,
+            ResizeAxis.Min, ResizeAxis.Center);
+
+        Assert.Equal(255, r.X);
+        Assert.Equal(655, r.X + r.W);
+    }
+
+    [Fact]
+    public void SnapResize_EdgeOntoMonitorEdge_IsFlush()
+    {
+        var resized = new WindowRect(100, 100, 400, 300);
+
+        // Right edge 500 is far from the monitor's right edge (1920) — no snap.
+        var far = WindowSnap.SnapResize(resized, new List<WindowRect>(), Screens,
+            ResizeAxis.Max, ResizeAxis.Center);
+        Assert.Equal(500, far.X + far.W);
+
+        // Right edge at 1915 is within the 20px threshold of 1920: flush.
+        var near = new WindowRect(1515, 100, 400, 300);
+        var snapped = WindowSnap.SnapResize(near, new List<WindowRect>(), Screens,
+            ResizeAxis.Max, ResizeAxis.Center);
+        Assert.Equal(1920, snapped.X + snapped.W);
+    }
+
+    [Fact]
+    public void SnapResize_CentreAxis_NeverSnaps()
+    {
+        var resized = new WindowRect(100, 100, 400, 300);
+        var neighbour = new WindowRect(505, 100, 100, 100);
+
+        var r = WindowSnap.SnapResize(resized, Rects(neighbour), Screens,
+            ResizeAxis.Center, ResizeAxis.Center);
+
+        Assert.Equal(resized, r);
+    }
+
+    [Fact]
+    public void SnapResize_NoSnapWhenPerpendicularRangesDoNotOverlap()
+    {
+        var resized = new WindowRect(100, 100, 400, 300);
+        // Neighbour's left edge (505) is exactly on the resized right edge
+        // (500) ± gap, but it sits far below: the snap must not fire.
+        var neighbour = new WindowRect(505, 900, 100, 100);
+
+        var r = WindowSnap.SnapResize(resized, Rects(neighbour), Screens,
+            ResizeAxis.Max, ResizeAxis.Center);
+
+        Assert.Equal(500, r.X + r.W);
+    }
+
+    [Fact]
+    public void SnapResize_TopEdgeOntoNeighbourBottom_LeavesTheGap()
+    {
+        var resized = new WindowRect(100, 270, 400, 300);
+        var neighbour = new WindowRect(100, 100, 100, 150);
+
+        // Top edge 270 is 15px from the neighbour's bottom (250) + gap:
+        // snaps to 250 + 5 = 255.
+        var r = WindowSnap.SnapResize(resized, Rects(neighbour), Screens,
+            ResizeAxis.Center, ResizeAxis.Min);
+
+        Assert.Equal(255, r.Y);
+        Assert.Equal(555, r.Y + r.H);
     }
 }

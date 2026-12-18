@@ -135,19 +135,43 @@ public class WindowGestureControllerTests
     {
         var c = new WindowGestureController();
         var negative = new WindowRect(-200, -100, 400, 300);
-        c.BeginResize(HWnd, -150, 0, negative, resizable: true, WidgetMode.None);
+        // Grab 50px inside the left edge (Min-X zone) at the vertical centre
+        // band (Centre-Y): only the left edge moves.
+        c.BeginResize(HWnd, -150, 50, negative, resizable: true, WidgetMode.None);
 
-        Assert.Equal(new WindowRect(-300, -100, 500, 300), c.Update(-250, -50));
+        Assert.Equal(new WindowRect(-300, -100, 500, 300), c.Update(-250, 50));
     }
 
     [Fact]
-    public void BeginResize_ExactCentre_TakesTheNearestEdge()
+    public void BeginResize_ExactCentre_ResizesFromCentre()
     {
         var c = new WindowGestureController();
-        // Centre = (300, 250): the top/bottom edges are the nearest (150px).
+        // AltSnap's centre band (24% per axis): a dead-centre grab resizes
+        // symmetrically around the fixed centre on both axes.
         c.BeginResize(HWnd, 300, 250, Rect, resizable: true, WidgetMode.None);
 
-        Assert.Equal(new WindowRect(100, 200, 400, 200), c.Update(400, 350));
+        Assert.Equal(new WindowRect(0, 0, 600, 500), c.Update(400, 350));
+    }
+
+    [Fact]
+    public void BeginResize_GrabInsideCornerRegion_ResizesBothAxes()
+    {
+        var c = new WindowGestureController();
+        // 80px inside a 400px-wide window = 20% — inside the 38% corner band.
+        c.BeginResize(HWnd, 180, 160, Rect, resizable: true, WidgetMode.None);
+
+        Assert.Equal(new WindowRect(120, 120, 380, 280), c.Update(200, 180));
+    }
+
+    [Fact]
+    public void BeginResize_GrabCentreXTopY_ResizesTopEdgeAndCentreX()
+    {
+        var c = new WindowGestureController();
+        // Horizontal centre band + top band: width grows from the centre,
+        // height shrinks from the top edge.
+        c.BeginResize(HWnd, 300, 130, Rect, resizable: true, WidgetMode.None);
+
+        Assert.Equal(new WindowRect(50, 150, 500, 250), c.Update(350, 180));
     }
 
     // ==================== Inactive / cancel ====================

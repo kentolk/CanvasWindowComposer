@@ -3,6 +3,13 @@ using System;
 namespace CanvasDesktop;
 
 /// <summary>
+/// Which axis of an Alt+RMB resize the grab point landed on: the minimum
+/// edge (left/top), the maximum edge (right/bottom), or the centre band
+/// (resize grows/shrinks symmetrically around the fixed centre).
+/// </summary>
+internal enum ResizeAxis { Min, Center, Max }
+
+/// <summary>
 /// Pure gesture state machine for the global Alt+LMB window drag and
 /// Alt+RMB window resize. No Win32/WinForms: the caller feeds screen-space
 /// cursor positions and reads back the resulting screen rect.
@@ -12,24 +19,27 @@ internal sealed class WindowGestureController
     private enum Mode { None, Drag, Resize }
 
     /// <summary>
-    /// The edge or corner an Alt+RMB grab landed on. Grabbing the middle of a
-    /// side resizes that side alone; a corner grab resizes both axes.
+    /// AltSnap's CenterFraction (default 24): the grab point is hit-tested
+    /// per axis into nine boxes — the corner regions get (100-24)/2 = 38%
+    /// of the window's size, the middle band 24%. A corner grab resizes both
+    /// axes, a side grab one, and a dead-centre grab resizes from the centre.
     /// </summary>
-    private enum ResizeZone { Left, Right, Top, Bottom, TopLeft, TopRight, BottomLeft, BottomRight }
-
-    /// <summary>How close to an edge the grab point must be to take that edge.</summary>
-    private const int ZoneThresholdPx = 12;
+    private const int CenterFraction = 24;
 
     private Mode _mode;
     private IntPtr _target;
     private WindowRect _original;
     private WindowRect _current;
     private int _startX, _startY;
-    private ResizeZone _zone;
+    private ResizeAxis _axisX, _axisY;
 
     public bool IsActive => _mode != Mode.None;
     public IntPtr TargetHWnd => _target;
     public WindowRect CurrentRect => _current;
+
+    /// <summary>Which axis of the last resize gesture the grab landed on.</summary>
+    public ResizeAxis AxisX => _axisX;
+    public ResizeAxis AxisY => _axisY;
 
     /// <summary>Starts a move gesture. Rejected for Fixed widgets.</summary>
     public bool BeginDrag(IntPtr hWnd, int startScreenX, int startScreenY, WindowRect windowRect, WidgetMode widgetMode)
@@ -42,46 +52,32 @@ internal sealed class WindowGestureController
 
     /// <summary>
     /// Starts a resize gesture. Rejected for Fixed widgets and non-resizable
-    /// windows. The grabbed edge or corner is hit-tested from the grab point:
-    /// the middle of a side takes that side alone, a corner takes both axes,
-    /// and an interior grab takes the nearest edge.
+    /// windows. The grab point is hit-tested per axis into AltSnap's nine-box
+    /// layout: the corner regions (38% of the window's size per axis) resize
+    /// both axes, the side bands resize one, and the centre band resizes
+    /// symmetrically around the centre.
     /// </summary>
     public bool BeginResize(IntPtr hWnd, int startScreenX, int startScreenY, WindowRect windowRect, bool resizable, WidgetMode widgetMode)
     {
         if (!resizable || widgetMode == WidgetMode.Fixed) return false;
         Begin(hWnd, startScreenX, startScreenY, windowRect);
         _mode = Mode.Resize;
-        _zone = HitTestZone(startScreenX, startScreenY, windowRect);
+        _axisX = AxisFor(startScreenX - windowRect.X, windowRect.W);
+        _axisY = AxisFor(startScreenY - windowRect.Y, windowRect.H);
         return true;
     }
 
-    private static ResizeZone HitTestZone(int x, int y, WindowRect windowRect)
+    /// <summary>
+    /// AltSnap SetEdgeAndOffsetCF: an offset below (size * 38) / 100 takes the
+    /// minimum edge, below (size * 62) / 100 the centre band, above the maximum.
+    /// </summary>
+    private static ResizeAxis AxisFor(int offset, int size)
     {
-        int left = x - windowRect.X;
-        int right = windowRect.X + windowRect.W - x;
-        int top = y - windowRect.Y;
-        int bottom = windowRect.Y + windowRect.H - y;
-
-        bool nearLeft = left <= ZoneThresholdPx;
-        bool nearRight = right <= ZoneThresholdPx;
-        bool nearTop = top <= ZoneThresholdPx;
-        bool nearBottom = bottom <= ZoneThresholdPx;
-
-        if (nearLeft && nearTop) return ResizeZone.TopLeft;
-        if (nearLeft && nearBottom) return ResizeZone.BottomLeft;
-        if (nearRight && nearTop) return ResizeZone.TopRight;
-        if (nearRight && nearBottom) return ResizeZone.BottomRight;
-        if (nearLeft) return ResizeZone.Left;
-        if (nearRight) return ResizeZone.Right;
-        if (nearTop) return ResizeZone.Top;
-        if (nearBottom) return ResizeZone.Bottom;
-
-        // Interior grab: take the nearest edge.
-        int min = Math.Min(Math.Min(left, right), Math.Min(top, bottom));
-        if (min == left) return ResizeZone.Left;
-        if (min == right) return ResizeZone.Right;
-        if (min == top) return ResizeZone.Top;
-        return ResizeZone.Bottom;
+        int side = (100 - CenterFraction) / 2;   // 38
+        int centreEnd = 100 - side;              // 62
+        if (offset < (size * side) / 100) return ResizeAxis.Min;
+        if (offset < (size * centreEnd) / 100) return ResizeAxis.Center;
+        return ResizeAxis.Max;
     }
 
     private void Begin(IntPtr hWnd, int startX, int startY, WindowRect windowRect)
@@ -113,48 +109,37 @@ internal sealed class WindowGestureController
             // move event (AltSnap-style).
             int dx = screenX - _startX;
             int dy = screenY - _startY;
-            int x = _original.X, y = _original.Y, w = _original.W, h = _original.H;
-
-            switch (_zone)
-            {
-                case ResizeZone.Left:
-                    w = Math.Max(Canvas.MinWindowWidth, _original.W - dx);
-                    x = _original.X + _original.W - w;
-                    break;
-                case ResizeZone.Right:
-                    w = Math.Max(Canvas.MinWindowWidth, _original.W + dx);
-                    break;
-                case ResizeZone.Top:
-                    h = Math.Max(Canvas.MinWindowHeight, _original.H - dy);
-                    y = _original.Y + _original.H - h;
-                    break;
-                case ResizeZone.Bottom:
-                    h = Math.Max(Canvas.MinWindowHeight, _original.H + dy);
-                    break;
-                case ResizeZone.TopLeft:
-                    w = Math.Max(Canvas.MinWindowWidth, _original.W - dx);
-                    x = _original.X + _original.W - w;
-                    h = Math.Max(Canvas.MinWindowHeight, _original.H - dy);
-                    y = _original.Y + _original.H - h;
-                    break;
-                case ResizeZone.TopRight:
-                    w = Math.Max(Canvas.MinWindowWidth, _original.W + dx);
-                    h = Math.Max(Canvas.MinWindowHeight, _original.H - dy);
-                    y = _original.Y + _original.H - h;
-                    break;
-                case ResizeZone.BottomLeft:
-                    w = Math.Max(Canvas.MinWindowWidth, _original.W - dx);
-                    x = _original.X + _original.W - w;
-                    h = Math.Max(Canvas.MinWindowHeight, _original.H + dy);
-                    break;
-                case ResizeZone.BottomRight:
-                    w = Math.Max(Canvas.MinWindowWidth, _original.W + dx);
-                    h = Math.Max(Canvas.MinWindowHeight, _original.H + dy);
-                    break;
-            }
-            _current = new WindowRect(x, y, w, h);
+            _current = new WindowRect(
+                Resize(_original.X, _original.W, dx, _axisX, Canvas.MinWindowWidth),
+                Resize(_original.Y, _original.H, dy, _axisY, Canvas.MinWindowHeight),
+                ResizeSize(_original.W, dx, _axisX, Canvas.MinWindowWidth),
+                ResizeSize(_original.H, dy, _axisY, Canvas.MinWindowHeight));
         }
         return _current;
+    }
+
+    /// <summary>Origin of an axis after a delta resize.</summary>
+    private static int Resize(int origin, int extent, int delta, ResizeAxis axis, int min)
+    {
+        int size = ResizeSize(extent, delta, axis, min);
+        return axis switch
+        {
+            ResizeAxis.Min => origin + extent - size,
+            ResizeAxis.Max => origin,
+            _ => origin + (extent - size) / 2, // Center: keep the centre fixed
+        };
+    }
+
+    /// <summary>New extent of an axis after a delta resize.</summary>
+    private static int ResizeSize(int extent, int delta, ResizeAxis axis, int min)
+    {
+        int size = axis switch
+        {
+            ResizeAxis.Min => extent - delta,
+            ResizeAxis.Max => extent + delta,
+            _ => extent + 2 * delta,
+        };
+        return Math.Max(min, size);
     }
 
     /// <summary>Commits the gesture and returns the final rect; default when inactive.</summary>

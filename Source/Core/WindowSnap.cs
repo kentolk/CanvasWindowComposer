@@ -4,10 +4,11 @@ using System.Collections.Generic;
 namespace CanvasDesktop;
 
 /// <summary>
-/// Pure snap geometry for the Alt+LMB drag gesture: the dragged rect's edges
-/// click to neighbouring windows with a fixed gap, flush to the screen edges,
-/// and a poke against a monitor's top edge maximizes it to that monitor's
-/// working area. No Win32/WinForms — the caller supplies screen-space rects.
+/// Pure snap geometry for the Alt+LMB drag and Alt+RMB resize gestures: the
+/// dragged rect's edges click to neighbouring windows with a fixed gap, flush
+/// to the screen edges, and a mouse poke against a monitor's top edge
+/// maximizes to that monitor's working area. No Win32/WinForms — the caller
+/// supplies screen-space rects.
 /// </summary>
 internal static class WindowSnap
 {
@@ -21,12 +22,39 @@ internal static class WindowSnap
         WindowRect dragged,
         IReadOnlyList<WindowRect> neighbours,
         IScreens screens,
+        int cursorX,
+        int cursorY,
         int gapPx = GapPx,
         int thresholdPx = ThresholdPx)
     {
         var r = dragged;
         SnapToNeighbours(ref r, neighbours, gapPx, thresholdPx);
-        SnapToScreenEdges(ref r, screens, thresholdPx);
+        SnapToScreenEdges(ref r, screens, thresholdPx, cursorX, cursorY);
+        return r;
+    }
+
+    /// <summary>
+    /// AltSnap ResizeSnap, adapted: while an Alt+RMB resize drags one edge,
+    /// that edge clicks to the facing neighbour edges (kept <paramref name="gapPx"/>
+    /// away) and flush to the monitor edges. An edge only snaps while the
+    /// dragged rect's perpendicular range overlaps the snap target's (within
+    /// <paramref name="thresholdPx"/>), so edges do not grab across a gap.
+    /// A Centre axis never snaps — AltSnap leaves centre resizes unsnapped.
+    /// </summary>
+    public static WindowRect SnapResize(
+        WindowRect resized,
+        IReadOnlyList<WindowRect> neighbours,
+        IScreens screens,
+        ResizeAxis axisX,
+        ResizeAxis axisY,
+        int gapPx = GapPx,
+        int thresholdPx = ThresholdPx)
+    {
+        var r = resized;
+        if (axisX != ResizeAxis.Center)
+            SnapResizeX(ref r, neighbours, screens, axisX == ResizeAxis.Min, axisX == ResizeAxis.Max, gapPx, thresholdPx);
+        if (axisY != ResizeAxis.Center)
+            SnapResizeY(ref r, neighbours, screens, axisY == ResizeAxis.Min, axisY == ResizeAxis.Max, gapPx, thresholdPx);
         return r;
     }
 
@@ -68,14 +96,26 @@ internal static class WindowSnap
     }
 
     /// <summary>
-    /// Flush snap to the screen edges of the monitor holding the dragged
-    /// rect's centre; a poke against its top edge maximizes to that monitor's
-    /// working area instead of flushing.
+    /// The mouse-based top poke: when the cursor sits within
+    /// <paramref name="threshold"/> of a monitor's top edge, the window
+    /// maximizes to that monitor's working area. Otherwise the dragged rect's
+    /// edges flush to the monitor holding its centre.
     /// </summary>
-    private static void SnapToScreenEdges(ref WindowRect r, IScreens screens, int threshold)
+    private static void SnapToScreenEdges(ref WindowRect r, IScreens screens, int threshold, int cursorX, int cursorY)
     {
         var bounds = screens.AllBounds;
         var areas = screens.AllWorkingAreas;
+
+        for (int i = 0; i < bounds.Count; i++)
+        {
+            if (cursorX >= bounds[i].X && cursorX < bounds[i].Right &&
+                cursorY >= bounds[i].Y && cursorY < bounds[i].Bottom &&
+                Math.Abs(cursorY - bounds[i].Y) <= threshold)
+            {
+                r = new WindowRect(areas[i].X, areas[i].Y, areas[i].Width, areas[i].Height);
+                return;
+            }
+        }
 
         int index = -1;
         int cx = r.X + r.W / 2, cy = r.Y + r.H / 2;
@@ -91,11 +131,6 @@ internal static class WindowSnap
         if (index < 0) return;
 
         var m = bounds[index];
-        if (Math.Abs(r.Y - m.Y) <= threshold)
-        {
-            var wa = areas[index];
-            r = new WindowRect(wa.X, wa.Y, wa.Width, wa.Height);
-        }
         if (Math.Abs((r.Y + r.H) - m.Bottom) <= threshold)
             r = new WindowRect(r.X, r.Y, r.W, m.Bottom - r.Y);
         if (Math.Abs(r.X - m.X) <= threshold)
@@ -103,4 +138,94 @@ internal static class WindowSnap
         if (Math.Abs((r.X + r.W) - m.Right) <= threshold)
             r = new WindowRect(r.X, r.Y, m.Right - r.X, r.H);
     }
+
+    /// <summary>Snap the moving X edge(s) of a resize to neighbour and monitor edges.</summary>
+    private static void SnapResizeX(
+        ref WindowRect r, IReadOnlyList<WindowRect> neighbours, IScreens screens,
+        bool snapLeft, bool snapRight, int gap, int threshold)
+    {
+        if (snapLeft)
+        {
+            // The left edge clicks to neighbour right edges (gap away) and the
+            // monitor's left edge (flush).
+            double best = double.MaxValue, target = double.NaN;
+            foreach (var n in neighbours)
+            {
+                if (!OverlapsTolerant(r.Y, r.Y + r.H, n.Y, n.Y + n.H, threshold)) continue;
+                double d = Math.Abs(r.X - (n.X + n.W + gap));
+                if (d <= threshold && d < best) { best = d; target = n.X + n.W + gap; }
+            }
+            foreach (var m in screens.AllBounds)
+            {
+                if (!OverlapsTolerant(r.Y, r.Y + r.H, m.Y, m.Bottom, threshold)) continue;
+                double d = Math.Abs(r.X - m.X);
+                if (d <= threshold && d < best) { best = d; target = m.X; }
+            }
+            if (!double.IsNaN(target)) r = new WindowRect((int)target, r.Y, r.W, r.H);
+        }
+        if (snapRight)
+        {
+            // The right edge moves: the origin stays, the width changes.
+            double best = double.MaxValue, targetEdge = double.NaN;
+            foreach (var n in neighbours)
+            {
+                if (!OverlapsTolerant(r.Y, r.Y + r.H, n.Y, n.Y + n.H, threshold)) continue;
+                double d = Math.Abs((r.X + r.W) - (n.X - gap));
+                if (d <= threshold && d < best) { best = d; targetEdge = n.X - gap; }
+            }
+            foreach (var m in screens.AllBounds)
+            {
+                if (!OverlapsTolerant(r.Y, r.Y + r.H, m.Y, m.Bottom, threshold)) continue;
+                double d = Math.Abs((r.X + r.W) - m.Right);
+                if (d <= threshold && d < best) { best = d; targetEdge = m.Right; }
+            }
+            if (!double.IsNaN(targetEdge)) r = new WindowRect(r.X, r.Y, (int)(targetEdge - r.X), r.H);
+        }
+    }
+
+    /// <summary>Snap the moving Y edge(s) of a resize to neighbour and monitor edges.</summary>
+    private static void SnapResizeY(
+        ref WindowRect r, IReadOnlyList<WindowRect> neighbours, IScreens screens,
+        bool snapTop, bool snapBottom, int gap, int threshold)
+    {
+        if (snapTop)
+        {
+            double best = double.MaxValue, target = double.NaN;
+            foreach (var n in neighbours)
+            {
+                if (!OverlapsTolerant(r.X, r.X + r.W, n.X, n.X + n.W, threshold)) continue;
+                double d = Math.Abs(r.Y - (n.Y + n.H + gap));
+                if (d <= threshold && d < best) { best = d; target = n.Y + n.H + gap; }
+            }
+            foreach (var m in screens.AllBounds)
+            {
+                if (!OverlapsTolerant(r.X, r.X + r.W, m.X, m.Right, threshold)) continue;
+                double d = Math.Abs(r.Y - m.Y);
+                if (d <= threshold && d < best) { best = d; target = m.Y; }
+            }
+            if (!double.IsNaN(target)) r = new WindowRect(r.X, (int)target, r.W, r.H);
+        }
+        if (snapBottom)
+        {
+            // The bottom edge moves: the origin stays, the height changes.
+            double best = double.MaxValue, targetEdge = double.NaN;
+            foreach (var n in neighbours)
+            {
+                if (!OverlapsTolerant(r.X, r.X + r.W, n.X, n.X + n.W, threshold)) continue;
+                double d = Math.Abs((r.Y + r.H) - (n.Y - gap));
+                if (d <= threshold && d < best) { best = d; targetEdge = n.Y - gap; }
+            }
+            foreach (var m in screens.AllBounds)
+            {
+                if (!OverlapsTolerant(r.X, r.X + r.W, m.X, m.Right, threshold)) continue;
+                double d = Math.Abs((r.Y + r.H) - m.Bottom);
+                if (d <= threshold && d < best) { best = d; targetEdge = m.Bottom; }
+            }
+            if (!double.IsNaN(targetEdge)) r = new WindowRect(r.X, r.Y, r.W, (int)(targetEdge - r.Y));
+        }
+    }
+
+    /// <summary>True when [aMin,aMax] and [bMin,bMax] overlap within a tolerance.</summary>
+    private static bool OverlapsTolerant(int aMin, int aMax, int bMin, int bMax, int threshold)
+        => aMin - threshold <= bMax && bMin - threshold <= aMax;
 }

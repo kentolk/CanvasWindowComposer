@@ -28,7 +28,7 @@ public class WindowPlacementSolverTests
         var result = WindowPlacementSolver.PlaceAuto(
             new WindowRect(0, 0, 400, 300), Primary, occupied);
 
-        Assert.Equal(512, result.X); // 100 + 400 + 12
+        Assert.Equal(505, result.X); // 100 + 400 + 5
         Assert.Equal(100, result.Y);
     }
 
@@ -62,7 +62,7 @@ public class WindowPlacementSolverTests
             new WindowRect(0, 0, 400, 300), Primary, occupied);
 
         Assert.Equal(1500, result.X);
-        Assert.Equal(412, result.Y); // 100 + 300 + 12
+        Assert.Equal(405, result.Y); // 100 + 300 + 5
     }
 
     [Fact]
@@ -76,7 +76,7 @@ public class WindowPlacementSolverTests
         var result = WindowPlacementSolver.PlaceAuto(
             new WindowRect(0, 0, 400, 300), Primary, occupied);
 
-        Assert.Equal(912, result.X); // 500 + 400 + 12
+        Assert.Equal(905, result.X); // 500 + 400 + 5
         Assert.Equal(100, result.Y);
     }
 
@@ -93,7 +93,7 @@ public class WindowPlacementSolverTests
         var result = WindowPlacementSolver.PlaceAuto(
             new WindowRect(0, 0, 400, 300), Primary, occupied);
 
-        Assert.True(result.X >= 412 || result.Y >= 624,
+        Assert.True(result.X >= 405 || result.Y >= 610,
             $"expected overlap-free placement, got ({result.X},{result.Y})");
         bool overlaps = occupied.Any(r =>
             result.X < r.X + r.W && result.X + result.W > r.X &&
@@ -109,7 +109,7 @@ public class WindowPlacementSolverTests
         var result = WindowPlacementSolver.PlaceAuto(
             new WindowRect(-1920, 0, 400, 300), monitor, occupied);
 
-        Assert.Equal(-1388, result.X); // -1800 + 400 + 12
+        Assert.Equal(-1395, result.X); // -1800 + 400 + 5
         Assert.Equal(100, result.Y);
     }
 

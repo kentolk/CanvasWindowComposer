@@ -11,7 +11,7 @@ namespace CanvasDesktop;
 internal static class WindowPlacementSolver
 {
     /// <summary>Default gap between the new window and its nearest neighbour.</summary>
-    public const int DefaultGapPx = 12;
+    public const int DefaultGapPx = 5;
 
     /// <summary>
     /// Places <paramref name="newRect"/> on <paramref name="monitor"/> next to

@@ -139,11 +139,11 @@ public class WindowManagerRuleTests
 
         wm.DiscoverNewWindows();
 
-        Assert.Equal(512, api.Windows[(IntPtr)2].X); // 100 + 400 + 12
+        Assert.Equal(505, api.Windows[(IntPtr)2].X); // 100 + 400 + 5
         Assert.Equal(100, api.Windows[(IntPtr)2].Y);
         // Canvas world coords stay in sync with the moved window.
         var world = canvas.Windows[(IntPtr)2];
-        Assert.Equal(512, world.X);
+        Assert.Equal(505, world.X);
         Assert.Equal(100, world.Y);
     }
 
@@ -165,7 +165,7 @@ public class WindowManagerRuleTests
 
         wm.DiscoverNewWindows();
 
-        Assert.Equal(512, api.Windows[(IntPtr)2].X);
+        Assert.Equal(505, api.Windows[(IntPtr)2].X);
     }
 
     [Fact]

@@ -163,9 +163,9 @@ public class WindowLayoutActionsTests
 
         h.Actions.ToggleFillFreeSpace(h.Screens, Target);
 
-        // Neighbour occupies y 0..200; with the default 12px gap the free
-        // rect starts at y 212 and runs to the bottom of the working area.
-        Assert.Equal(new WindowRect(0, 212, 1920, 828), h.ScreenOf(Target));
+        // Neighbour occupies y 0..200; with the default 5px gap the free
+        // rect starts at y 205 and runs to the bottom of the working area.
+        Assert.Equal(new WindowRect(0, 205, 1920, 835), h.ScreenOf(Target));
     }
 
     [Fact]
@@ -177,7 +177,7 @@ public class WindowLayoutActionsTests
 
         h.Actions.ToggleFillFreeSpace(h.Screens, Target);
 
-        Assert.Equal(new WindowRect(312, 0, 1608, 1040), h.ScreenOf(Target));
+        Assert.Equal(new WindowRect(305, 0, 1615, 1040), h.ScreenOf(Target));
     }
 
     [Fact]
@@ -189,7 +189,7 @@ public class WindowLayoutActionsTests
 
         h.Actions.ToggleFillFreeSpace(h.Screens, Target);
 
-        Assert.Equal(new WindowRect(0, 0, 1488, 1040), h.ScreenOf(Target));
+        Assert.Equal(new WindowRect(0, 0, 1495, 1040), h.ScreenOf(Target));
     }
 
     [Fact]
@@ -201,7 +201,7 @@ public class WindowLayoutActionsTests
 
         h.Actions.ToggleFillFreeSpace(h.Screens, Target);
 
-        Assert.Equal(new WindowRect(0, 0, 1920, 788), h.ScreenOf(Target));
+        Assert.Equal(new WindowRect(0, 0, 1920, 795), h.ScreenOf(Target));
     }
 
     [Fact]

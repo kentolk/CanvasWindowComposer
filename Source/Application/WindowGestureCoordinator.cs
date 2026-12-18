@@ -25,6 +25,7 @@ internal sealed class WindowGestureCoordinator : IDisposable
     private WindowRect _original;
     private WindowRect _lastApplied;
     private bool _resizing;
+    private int _lastCursorX, _lastCursorY;
 
     public WindowGestureCoordinator(
         Canvas canvas,
@@ -128,13 +129,19 @@ internal sealed class WindowGestureCoordinator : IDisposable
     private void OnGestureMoved(int x, int y)
     {
         if (!_controller.IsActive) return;
+        _lastCursorX = x;
+        _lastCursorY = y;
         var rect = _controller.Update(x, y);
         if (rect is null) return;
 
-        // Live snap only while dragging: edges click to neighbours with a 5px
-        // gap, flush to the screen edges, and a top-edge poke maximizes.
-        if (!_resizing)
-            rect = WindowSnap.SnapDragged(rect.Value, NeighbourRects(_target), _screens);
+        // Live snap: while dragging, edges click to neighbours with a 5px gap,
+        // flush to the screen edges, and a mouse poke against a monitor's top
+        // edge maximizes; while resizing, the grabbed edge clicks to the facing
+        // neighbour edges (5px gap) and the monitor edges (flush).
+        rect = _resizing
+            ? WindowSnap.SnapResize(rect.Value, NeighbourRects(_target), _screens,
+                _controller.AxisX, _controller.AxisY)
+            : WindowSnap.SnapDragged(rect.Value, NeighbourRects(_target), _screens, x, y);
 
         // Natural throttle: only push to the real window when the rect changed.
         if (rect.Value.X == _lastApplied.X && rect.Value.Y == _lastApplied.Y &&
@@ -161,7 +168,7 @@ internal sealed class WindowGestureCoordinator : IDisposable
         // The controller's final rect is the free-move one; the snap is what the
         // user saw during the drag, so re-apply it here and keep it on release.
         if (!wasResizing)
-            final = WindowSnap.SnapDragged(final, NeighbourRects(target), _screens);
+            final = WindowSnap.SnapDragged(final, NeighbourRects(target), _screens, _lastCursorX, _lastCursorY);
 
         _canvas.SetWindowFromScreen(target, final.X, final.Y, final.W, final.H);
         CommitRealWindow(target, wasResizing || final.W != _original.W || final.H != _original.H);
