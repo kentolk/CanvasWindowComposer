@@ -213,4 +213,13 @@ internal sealed class WindowGestureCoordinator : IDisposable
     {
         if (_controller.IsActive && hWnd == _target) CancelGesture();
     }
+
+    public void MoveDraggedWindowWithCamera(CameraPoint current, CameraPoint destination)
+    {
+        if (!_controller.IsActive || _resizing || !_canvas.Windows.TryGetValue(_target, out var world))
+            return;
+
+        world = WindowPositionStore.ComputeMoveWindowToBookmark(world, current, destination);
+        _canvas.SetWindow(_target, world.X, world.Y, world.W, world.H);
+    }
 }

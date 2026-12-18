@@ -66,6 +66,30 @@ public class WindowGestureCoordinatorTests : IDisposable
     }
 
     [Fact]
+    public void AltLeftDrag_CameraBookmarkJumpKeepsDraggedWindowAtItsScreenPosition()
+    {
+        IntPtr hWnd = AddTrackedWindow();
+        Assert.True(_input.AltLeftDownFilter!(200, 200));
+
+        _coordinator.MoveDraggedWindowWithCamera(
+            new CameraPoint("Current", 0, 0, 1),
+            new CameraPoint("Bookmark", 500, -250, 1));
+        _canvas.SetView(500, -250, 1);
+        _canvas.Commit();
+
+        var world = _canvas.Windows[hWnd];
+        var projected = _canvas.WorldToScreen(world);
+        Assert.Equal(600, world.X);
+        Assert.Equal(-150, world.Y);
+        Assert.Equal(100, projected.X);
+        Assert.Equal(100, projected.Y);
+        Assert.Equal(100, _api.Windows[hWnd].X);
+        Assert.Equal(100, _api.Windows[hWnd].Y);
+
+        _input.RaiseWindowGestureEnded();
+    }
+
+    [Fact]
     public void AltLeftDrag_RejectsFixedWidget()
     {
         IntPtr hWnd = AddTrackedWindow();

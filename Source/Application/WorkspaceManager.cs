@@ -19,6 +19,8 @@ internal sealed class WorkspaceManager : IDisposable
     private readonly IScreens _screens;
     private readonly IAppConfig _config;
     private readonly Func<IntPtr> _getForeground;
+    private readonly WindowPositionStore _positions;
+    private readonly Action<CameraPoint, CameraPoint>? _moveDraggedWindow;
 
     /// <summary>Raised when a zone position changes, so the minimap redraws its borders.</summary>
     public event Action? ZonesChanged;
@@ -29,7 +31,9 @@ internal sealed class WorkspaceManager : IDisposable
         IInputRouter input,
         IScreens screens,
         IAppConfig config,
-        Func<IntPtr>? getForeground = null)
+        Func<IntPtr>? getForeground = null,
+        WindowPositionStore? positions = null,
+        Action<CameraPoint, CameraPoint>? moveDraggedWindow = null)
     {
         _canvas = canvas;
         _wm = wm;
@@ -37,10 +41,16 @@ internal sealed class WorkspaceManager : IDisposable
         _screens = screens;
         _config = config;
         _getForeground = getForeground ?? (() => PInvoke.GetForegroundWindow());
+        _positions = positions ?? new WindowPositionStore();
+        _positions.Load();
+        _moveDraggedWindow = moveDraggedWindow;
 
         _input.WorkspaceTeleport += OnTeleport;
         _input.WorkspaceMoveWindow += OnMoveWindow;
         _input.WorkspaceReassign += OnReassign;
+        _input.BookmarkJump += OnBookmarkJump;
+        _input.BookmarkSave += OnBookmarkSave;
+        _input.HomeToggle += OnHomeToggle;
     }
 
     /// <summary>
@@ -64,6 +74,9 @@ internal sealed class WorkspaceManager : IDisposable
     private void OnTeleport(int slot) => Teleport(slot);
     private void OnMoveWindow(int slot) => MoveFocusedWindow(slot);
     private void OnReassign(int slot) => Reassign(slot);
+    private void OnBookmarkJump(int slot) => JumpToBookmark(slot);
+    private void OnBookmarkSave(int slot) => SaveBookmark(slot);
+    private void OnHomeToggle() => ToggleHome();
 
     /// <summary>
     /// Pan the camera so zone <paramref name="slot"/> is centered in the
@@ -87,10 +100,46 @@ internal sealed class WorkspaceManager : IDisposable
 
         // ApplyLayout pushes position AND size, so the snap is immediate even
         // though the camera-changed reproject is throttled.
+        ApplyCameraJump(new CameraPoint("Workspace", camX, camY, zoom), moveDraggedWindow: true);
+    }
+
+    public void SaveBookmark(int slot)
+    {
+        if (slot < 1 || slot > 9) return;
+        _positions.SaveBookmark(slot.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            $"Bookmark {slot}", _canvas.CamX, _canvas.CamY, _canvas.Zoom);
+    }
+
+    public void JumpToBookmark(int slot)
+    {
+        if (slot < 1 || slot > 9) return;
+        var target = _positions.GetBookmark(slot.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        if (target is not null)
+            ApplyCameraJump(target, moveDraggedWindow: true);
+    }
+
+    public void ToggleHome()
+    {
+        CameraPoint target = _positions.ToggleHome(_canvas.CamX, _canvas.CamY, _canvas.Zoom);
+        ApplyCameraJump(target, moveDraggedWindow: true);
+    }
+
+    private void ApplyCameraJump(CameraPoint destination, bool moveDraggedWindow)
+    {
+        var current = new CameraPoint("Current", _canvas.CamX, _canvas.CamY, _canvas.Zoom);
+        bool wasSuspendingReconcile = _wm.SuspendReconcile;
         _wm.SuspendReconcile = true;
-        _canvas.SetView(camX, camY, zoom);
-        _wm.ApplyLayout();
-        _wm.SuspendReconcile = false;
+        try
+        {
+            if (moveDraggedWindow)
+                _moveDraggedWindow?.Invoke(current, destination);
+            _canvas.SetView(destination.X, destination.Y, destination.Zoom);
+            _wm.ApplyLayout();
+        }
+        finally
+        {
+            _wm.SuspendReconcile = wasSuspendingReconcile;
+        }
     }
 
     /// <summary>
@@ -148,5 +197,8 @@ internal sealed class WorkspaceManager : IDisposable
         _input.WorkspaceTeleport -= OnTeleport;
         _input.WorkspaceMoveWindow -= OnMoveWindow;
         _input.WorkspaceReassign -= OnReassign;
+        _input.BookmarkJump -= OnBookmarkJump;
+        _input.BookmarkSave -= OnBookmarkSave;
+        _input.HomeToggle -= OnHomeToggle;
     }
 }

@@ -110,6 +110,71 @@ public class WindowPositionStoreTests : IDisposable
         Assert.False(store.TryGet("chrome", "Title", out _));
     }
 
+    [Fact]
+    public void Save_Load_PreservesWindowPositionsAndCameraBookmarksTogether()
+    {
+        string dir = NewTempDir();
+        var store = new WindowPositionStore(dir);
+        store.Set("chrome", "Inbox", new WindowRect(100, 200, 800, 600));
+        store.SaveBookmark("3", "Code", -1200, 400, 1.25);
+        store.Home = new CameraPoint("Home", 10, 20, 0.75);
+        store.ToggleHome(300, -400, 1.5);
+        store.SetAnchors(new[] { new CanvasAnchor("anchor-1", "Docs", 2200, -300) });
+
+        var loaded = new WindowPositionStore(dir);
+        loaded.Load();
+
+        Assert.True(loaded.TryGet("chrome", "Inbox", out WindowRect rect));
+        Assert.Equal(new WindowRect(100, 200, 800, 600), rect);
+        Assert.Equal(new CameraPoint("Code", -1200, 400, 1.25), loaded.GetBookmark("3"));
+        Assert.Equal(new CameraPoint("Home", 10, 20, 0.75), loaded.Home);
+        Assert.Equal(new CanvasAnchor("anchor-1", "Docs", 2200, -300), Assert.Single(loaded.Anchors));
+        var previous = loaded.ToggleHome(10, 20, 0.75);
+        Assert.Equal(300, previous.X);
+        Assert.Equal(-400, previous.Y);
+        Assert.Equal(1.5, previous.Zoom);
+    }
+
+    [Fact]
+    public void Load_LegacyPositionDictionaryRemainsSupported()
+    {
+        string dir = NewTempDir();
+        File.WriteAllText(Path.Combine(dir, "window_positions.json"),
+            """{"chrome":{"X":100,"Y":200,"W":800,"H":600}}""");
+
+        var store = new WindowPositionStore(dir);
+        store.Load();
+
+        Assert.True(store.TryGet("chrome", "Inbox", out WindowRect rect));
+        Assert.Equal(new WindowRect(100, 200, 800, 600), rect);
+        Assert.Empty(store.Bookmarks);
+    }
+
+    [Fact]
+    public void BookmarkStore_InvalidKeyAndMalformedAnchors_AreRejectedWithoutLosingExistingData()
+    {
+        var store = new WindowPositionStore(NewTempDir());
+        store.SaveBookmark("1", "One", 1, 2, 1);
+
+        Assert.Throws<ArgumentOutOfRangeException>(() => store.SaveBookmark("10", "Ten", 0, 0, 1));
+        Assert.Throws<ArgumentException>(() => store.SetAnchors(new[] { new CanvasAnchor("", "Bad", 0, 0) }));
+        Assert.Equal("One", store.GetBookmark("1")?.Name);
+    }
+
+    [Fact]
+    public void ComputeMoveWindowToBookmark_AppliesCameraDeltaWithoutChangingWindowSize()
+    {
+        var moved = WindowPositionStore.ComputeMoveWindowToBookmark(
+            new WorldRect { X = -100, Y = 40, W = 800, H = 600 },
+            new CameraPoint("Current", 200, -50, 1),
+            new CameraPoint("Target", 900, 250, 1));
+
+        Assert.Equal(600, moved.X);
+        Assert.Equal(340, moved.Y);
+        Assert.Equal(800, moved.W);
+        Assert.Equal(600, moved.H);
+    }
+
     // ==================== WM INTEGRATION ====================
 
     [Fact]

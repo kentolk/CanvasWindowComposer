@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using Xunit;
 using CanvasDesktop;
 
@@ -19,10 +20,11 @@ public class WorkspaceManagerTests
         public IntPtr Foreground = IntPtr.Zero;
         public int ZonesChangedCount;
 
-        public Harness()
+        public Harness(WindowPositionStore? positions = null)
         {
             Wm = new WindowManager(Canvas, Api, Config, Input, new FakeClock());
-            Workspaces = new WorkspaceManager(Canvas, Wm, Input, Screens, Config, () => Foreground);
+            Workspaces = new WorkspaceManager(
+                Canvas, Wm, Input, Screens, Config, () => Foreground, positions);
             Workspaces.ZonesChanged += () => ZonesChangedCount++;
         }
 
@@ -163,6 +165,60 @@ public class WorkspaceManagerTests
 
         Assert.False(h.Config.TryGetWorkspacePosition(0, out _, out _));
         Assert.Equal(0, h.ZonesChangedCount);
+    }
+
+    [Fact]
+    public void BookmarkHotkeys_SaveAndJumpCameraUsingExistingWorkspaceManager()
+    {
+        string dir = Path.Combine(Path.GetTempPath(), "cwc_bookmarks_" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var positions = new WindowPositionStore(dir);
+            positions.Load();
+            using var h = new Harness(positions);
+            h.Canvas.SetView(400, -300, 0.75);
+
+            h.Input.RaiseBookmarkSave(4);
+            h.Canvas.SetView(0, 0, 1);
+            h.Input.RaiseBookmarkJump(4);
+
+            Assert.Equal(400, h.Canvas.CamX);
+            Assert.Equal(-300, h.Canvas.CamY);
+            Assert.Equal(0.75, h.Canvas.Zoom);
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void HomeToggle_AlternatesBetweenHomeAndPreviousCameraView()
+    {
+        string dir = Path.Combine(Path.GetTempPath(), "cwc_home_" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var positions = new WindowPositionStore(dir);
+            positions.Load();
+            using var h = new Harness(positions);
+            h.Canvas.SetView(700, -250, 0.75);
+
+            h.Input.RaiseHomeToggle();
+            Assert.Equal(0, h.Canvas.CamX);
+            Assert.Equal(0, h.Canvas.CamY);
+            Assert.Equal(1, h.Canvas.Zoom);
+
+            h.Input.RaiseHomeToggle();
+            Assert.Equal(700, h.Canvas.CamX);
+            Assert.Equal(-250, h.Canvas.CamY);
+            Assert.Equal(0.75, h.Canvas.Zoom);
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
     }
 
     // ============ Move focused window ============

@@ -13,12 +13,13 @@ Branch: `feat/driftwm-parity` | Base commit: `ed41128` | Started: 2026-12-17
 - [x] AD-HOC 2026-12-18 (user request batch): Alt+LMB live snap (WindowSnap: neighbour edges 5px gap, threshold 20px, screen-edge flush, top-edge poke maximizes to the working area; whole-rect shift, applied on every move AND on release); Alt+RMB edge-zone delta resize (grab the side, not the corner; delta from grab point, no jump to cursor); Alt+M retargeted to the OS-focused window (IWindowApi.GetForegroundWindow) with the camera/zoom never touched; Shift+Alt+MMB retargeted to ShrinkToMinimumSpace (400x300 in place, else teleport to the nearest neighbour-adjacent free spot at that neighbour's size); xUnit tests — COMMIT: f6529d1 (gestures) + 97654b9 (layout/hotkeys)
 - [x] AD-HOC 2026-12-18 (batch 2, user request): cursor-driven top poke (#11), AltSnap percentage resize zones (#12), Alt+RMB resize snap (#14), all remaining 12px gaps → 5px — COMMIT: fd5d236; MMB stretch/teleport rework (#13) + workspace spread (#15) — COMMIT: a31ba44; position persistence (#16) + exit-to-monitors (#17, verified the existing Reset() solution instead of recreating) — COMMIT: this commit.
 
-- [ ] **3.1** — Bookmarks, anchors, Home toggle, and drag-along jump (`feat(nav): add bookmarks, anchors, Home toggle, and drag-along jump`)
-  - Pure `BookmarkStore` (`System.Text.Json`, `bookmarks.json` next to `config.ini`): `Home` point `(X, Y, Zoom)` + previous-before-home toggle, `Bookmarks` dict (`"1"`..`"9"`), `Anchors` list `(Id, Name, X, Y)`.
+- [x] **3.1** — Bookmarks, anchors, Home toggle, and drag-along jump (`feat(nav): add bookmarks, anchors, Home toggle, and drag-along jump`)
+  - Extended the existing `WindowPositionStore` JSON persistence (backward-compatible with its original window-position dictionary): `Home` point `(X, Y, Zoom)` + previous-before-home toggle, `Bookmarks` dict (`"1"`..`"9"`), and `Anchors` list `(Id, Name, X, Y)`. No second persistence store.
   - Methods: `SaveBookmark`, `GetBookmark`, `RemoveBookmark`, `ToggleHome`, `ComputeMoveWindowToBookmark`; tolerate missing/malformed JSON without crashing.
   - Drag-along: if jumping to a bookmark/Home while dragging a window, shift the dragged window by the same camera delta.
-  - Non-conflicting hotkeys (verify bindings first; aim for `Alt+1..4` jump, `Alt+Shift+1..4` save, `Alt+A` Home toggle) and record exact bindings below.
-  - Tests: `Tests\BookmarkStoreTests.cs`.
+  - Non-conflicting hotkeys preserve all existing Workspace bindings; exact bindings are recorded below.
+  - Tests extend `WindowPositionStoreTests`, `WorkspaceManagerTests`, and `WindowGestureCoordinatorTests`.
+  - Bindings: `Alt+1..9` jumps, `Alt+Shift+F1..F9` saves, `Alt+A` toggles Home. The save family avoids existing `Shift+Alt+1..5` Working Space teleport bindings.
 
 - [ ] **3.2** — Directional cone search across windows and anchors (`feat(nav): add directional cone search across windows and anchors`)
   - Pure `SpatialNavigation` (no Win32/WinForms): `NavTarget(IntPtr HWnd, string? AnchorId, double X, double Y, double W, double H, bool IsAnchor)` and `FindNextInDirection(origin, targets, direction)`.

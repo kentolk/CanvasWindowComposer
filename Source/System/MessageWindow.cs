@@ -38,6 +38,9 @@ internal sealed class MessageWindow : NativeWindow, IDisposable
     private const int HOTKEY_NUDGE_RIGHT = 27;
     private const int HOTKEY_NUDGE_UP = 28;
     private const int HOTKEY_NUDGE_DOWN = 29;
+    private const int HOTKEY_BOOKMARK_JUMP = 30;
+    private const int HOTKEY_BOOKMARK_SAVE = 39;
+    private const int HOTKEY_HOME = 48;
 
     private const uint VK_D1 = 0x31;
     private const uint VK_F15 = 0x7E;
@@ -52,6 +55,8 @@ internal sealed class MessageWindow : NativeWindow, IDisposable
     private const uint VK_RIGHT = 0x27;
     private const uint VK_DOWN = 0x28;
     private const uint VK_G = 0x47;
+    private const uint VK_A = 0x41;
+    private const uint VK_F1 = 0x70;
 
 
     private Action? _onSearchHotkey;
@@ -81,6 +86,12 @@ internal sealed class MessageWindow : NativeWindow, IDisposable
 
     private Action<NavDirection>? _onNudge;
     private bool _nudgeRegistered;
+    private Action<int>? _onBookmarkJump;
+    private Action<int>? _onBookmarkSave;
+    private Action? _onHome;
+    private readonly bool[] _bookmarkJumpRegistered = new bool[9];
+    private readonly bool[] _bookmarkSaveRegistered = new bool[9];
+    private bool _homeRegistered;
 
     public MessageWindow()
     {
@@ -280,6 +291,28 @@ internal sealed class MessageWindow : NativeWindow, IDisposable
         _wsRegistered = true;
     }
 
+    public void RegisterBookmarkHandlers(Action<int>? onJump, Action<int>? onSave, Action? onHome)
+    {
+        _onBookmarkJump = onJump;
+        _onBookmarkSave = onSave;
+        _onHome = onHome;
+        const HOT_KEY_MODIFIERS jumpMods = HOT_KEY_MODIFIERS.MOD_ALT | HOT_KEY_MODIFIERS.MOD_NOREPEAT;
+        const HOT_KEY_MODIFIERS saveMods =
+            HOT_KEY_MODIFIERS.MOD_ALT | HOT_KEY_MODIFIERS.MOD_SHIFT | HOT_KEY_MODIFIERS.MOD_NOREPEAT;
+
+        for (int slot = 0; slot < 9; slot++)
+        {
+            _bookmarkJumpRegistered[slot] = ApplyHotkey(
+                _bookmarkJumpRegistered[slot], onJump != null, HOTKEY_BOOKMARK_JUMP + slot,
+                jumpMods, VK_D1 + (uint)slot);
+            _bookmarkSaveRegistered[slot] = ApplyHotkey(
+                _bookmarkSaveRegistered[slot], onSave != null, HOTKEY_BOOKMARK_SAVE + slot,
+                saveMods, VK_F1 + (uint)slot);
+        }
+
+        _homeRegistered = ApplyHotkey(_homeRegistered, onHome != null, HOTKEY_HOME, jumpMods, VK_A);
+    }
+
     /// <summary>
     /// Register Esc as a global hotkey. Caller is responsible for pairing this
     /// with <see cref="DisableEscHotkey"/> when the gate (e.g. overview open)
@@ -355,6 +388,15 @@ internal sealed class MessageWindow : NativeWindow, IDisposable
                 case HOTKEY_NUDGE_DOWN:
                     _onNudge?.Invoke(NavDirection.Down);
                     return;
+                case HOTKEY_HOME:
+                    _onHome?.Invoke();
+                    return;
+                case >= HOTKEY_BOOKMARK_JUMP and <= HOTKEY_BOOKMARK_JUMP + 8:
+                    _onBookmarkJump?.Invoke(m.WParam.ToInt32() - HOTKEY_BOOKMARK_JUMP + 1);
+                    return;
+                case >= HOTKEY_BOOKMARK_SAVE and <= HOTKEY_BOOKMARK_SAVE + 8:
+                    _onBookmarkSave?.Invoke(m.WParam.ToInt32() - HOTKEY_BOOKMARK_SAVE + 1);
+                    return;
                 case >= HOTKEY_WS_TELEPORT and <= HOTKEY_WS_TELEPORT + WorkingSpaces.SlotCount - 1:
                     _onWorkspaceTeleport?.Invoke(m.WParam.ToInt32() - HOTKEY_WS_TELEPORT + 1);
                     return;
@@ -386,6 +428,7 @@ internal sealed class MessageWindow : NativeWindow, IDisposable
             PInvoke.UnregisterHotKey((HWND)Handle, HOTKEY_PSEUDO_FULLSCREEN);
         if (_nudgeRegistered)
             RegisterNudgeHandlers(null);
+        RegisterBookmarkHandlers(null, null, null);
         if (_navRegistered)
             RegisterNavigationHandlers(null, null);
         if (_wsRegistered)
