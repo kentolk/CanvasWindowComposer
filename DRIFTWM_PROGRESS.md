@@ -21,12 +21,13 @@ Branch: `feat/driftwm-parity` | Base commit: `ed41128` | Started: 2026-12-17
   - Tests: `Tests\BookmarkStoreTests.cs`.
   - Bindings: `Alt+1..9` jumps, `Alt+Shift+F1..F9` saves, `Alt+A` toggles Home. The F-key save family avoids the existing `Shift+Alt+1..5` Working Space teleport bindings.
 
-- [ ] **3.2** — Directional cone search across windows and anchors (`feat(nav): add directional cone search across windows and anchors`)
+- [x] **3.2** — Directional cone search across windows and anchors (`feat(nav): add directional cone search across windows and anchors`)
   - Pure `SpatialNavigation` (no Win32/WinForms): `NavTarget(IntPtr HWnd, string? AnchorId, double X, double Y, double W, double H, bool IsAnchor)` and `FindNextInDirection(origin, targets, direction)`.
   - Skip self, `Minimized`, `PinnedToScreen`, and `Widget` (`Fixed`/`Movable`).
   - Cone rule: vector from origin center to candidate center has `main > 0` and `|perp| <= main * 1.5` (fallback to half-plane `main > 0` when cone is empty); score = `main + perp * 2.0`.
   - Wire non-conflicting directional hotkeys outside overview (do NOT break `OverviewManager` arrows or `Shift+Ctrl+Alt+Arrows` nudge from `2.3`).
   - Tests: `Tests\SpatialNavigationTests.cs` (4 directions, diagonals, alignment preference, fallback half-plane, exclusions, anchors, empty result).
+  - Bindings: `Ctrl+Alt+Shift+W/A/S/D` for cone-search Up/Left/Down/Right; existing `Ctrl+Alt+Arrow` and `Shift+Ctrl+Alt+Arrow` bindings remain unchanged. The new family is ignored while the overview is open.
 
 - [ ] **3.3** — Hold-to-commit MRU switcher and minimal-scroll hook (`feat(nav): add hold-to-commit MRU switcher and minimal-scroll hook`)
   - Pure `MruTracker` subscribing to `Canvas.FrontChanged` and `Canvas.WindowRemoved`: `BeginCycle()`, `Step(bool forward)`, `Commit()`, `Cancel()` (skipping `PinnedToScreen`/`Widget` and optionally `Minimized`).

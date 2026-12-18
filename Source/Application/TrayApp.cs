@@ -59,7 +59,8 @@ internal sealed class TrayApp : ApplicationContext
         _desktops = new DesktopStateCache(_canvas, _wm, _overview, _vds);
         _gestures = new WindowGestureCoordinator(_canvas, _wm, _input, windowMetadata, rulesStore, winApi, _screens);
         _navigator = new CanvasNavigator(_canvas, _wm, _input, winApi, _screens, _config, _clock, windowMetadata,
-            moveDraggedWindowWithCamera: _gestures.MoveDraggedWindowWithCameraDelta);
+            moveDraggedWindowWithCamera: _gestures.MoveDraggedWindowWithCameraDelta,
+            spatialNavigationAllowed: () => _overview.CurrentMode == OverviewMode.Hidden);
         _workspaces = new WorkspaceManager(_canvas, _wm, _input, _screens, _config);
 
         // Constructed last so they can self-subscribe to canvas/input/desktops events.

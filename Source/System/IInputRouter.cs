@@ -78,6 +78,9 @@ internal interface IInputRouter
     /// <summary>Alt+A: toggle between Home and the previous camera position.</summary>
     event Action? HomeToggle;
 
+    /// <summary>Ctrl+Alt+Shift+W/A/S/D: directional cone search.</summary>
+    event Action<NavDirection>? SpatialNavigateHotkey;
+
     /// <summary>
     /// Raised when the user presses Esc while the Esc hotkey is enabled.
     /// Esc is registered/unregistered on demand (via <see cref="EnableEscHotkey"/>

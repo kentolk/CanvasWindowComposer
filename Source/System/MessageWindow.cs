@@ -41,6 +41,10 @@ internal sealed class MessageWindow : NativeWindow, IDisposable
     private const int HOTKEY_BOOKMARK_JUMP = 30;
     private const int HOTKEY_BOOKMARK_SAVE = 39;
     private const int HOTKEY_HOME_TOGGLE = 48;
+    private const int HOTKEY_SPATIAL_LEFT = 49;
+    private const int HOTKEY_SPATIAL_RIGHT = 50;
+    private const int HOTKEY_SPATIAL_UP = 51;
+    private const int HOTKEY_SPATIAL_DOWN = 52;
 
     private const uint VK_D1 = 0x31;
     private const uint VK_F15 = 0x7E;
@@ -57,6 +61,8 @@ internal sealed class MessageWindow : NativeWindow, IDisposable
     private const uint VK_G = 0x47;
     private const uint VK_A = 0x41;
     private const uint VK_F1 = 0x70;
+    private const uint VK_W = 0x57;
+    private const uint VK_D = 0x44;
 
 
     private Action? _onSearchHotkey;
@@ -91,6 +97,8 @@ internal sealed class MessageWindow : NativeWindow, IDisposable
     private Action<int>? _onBookmarkSave;
     private Action? _onHomeToggle;
     private bool _bookmarkRegistered;
+    private Action<NavDirection>? _onSpatialNavigate;
+    private bool _spatialNavigationRegistered;
 
     public MessageWindow()
     {
@@ -327,6 +335,36 @@ internal sealed class MessageWindow : NativeWindow, IDisposable
     }
 
     /// <summary>
+    /// Register Ctrl+Alt+Shift+W/A/S/D for cone search. These avoid the
+    /// existing Ctrl+Alt+Arrow navigation and Shift+Ctrl+Alt+Arrow nudge keys.
+    /// </summary>
+    public void RegisterSpatialNavigationHandler(Action<NavDirection>? onNavigate)
+    {
+        _onSpatialNavigate = onNavigate;
+        bool wanted = onNavigate != null;
+        if (wanted == _spatialNavigationRegistered) return;
+
+        if (!wanted)
+        {
+            PInvoke.UnregisterHotKey((HWND)Handle, HOTKEY_SPATIAL_LEFT);
+            PInvoke.UnregisterHotKey((HWND)Handle, HOTKEY_SPATIAL_RIGHT);
+            PInvoke.UnregisterHotKey((HWND)Handle, HOTKEY_SPATIAL_UP);
+            PInvoke.UnregisterHotKey((HWND)Handle, HOTKEY_SPATIAL_DOWN);
+            _spatialNavigationRegistered = false;
+            return;
+        }
+
+        const HOT_KEY_MODIFIERS modifiers =
+            HOT_KEY_MODIFIERS.MOD_CONTROL | HOT_KEY_MODIFIERS.MOD_ALT |
+            HOT_KEY_MODIFIERS.MOD_SHIFT | HOT_KEY_MODIFIERS.MOD_NOREPEAT;
+        PInvoke.RegisterHotKey((HWND)Handle, HOTKEY_SPATIAL_LEFT, modifiers, VK_A);
+        PInvoke.RegisterHotKey((HWND)Handle, HOTKEY_SPATIAL_RIGHT, modifiers, VK_D);
+        PInvoke.RegisterHotKey((HWND)Handle, HOTKEY_SPATIAL_UP, modifiers, VK_W);
+        PInvoke.RegisterHotKey((HWND)Handle, HOTKEY_SPATIAL_DOWN, modifiers, VK_S);
+        _spatialNavigationRegistered = true;
+    }
+
+    /// <summary>
     /// Register Esc as a global hotkey. Caller is responsible for pairing this
     /// with <see cref="DisableEscHotkey"/> when the gate (e.g. overview open)
     /// closes — Esc is heavily used by other apps and we shouldn't hold it
@@ -404,6 +442,18 @@ internal sealed class MessageWindow : NativeWindow, IDisposable
                 case HOTKEY_HOME_TOGGLE:
                     _onHomeToggle?.Invoke();
                     return;
+                case HOTKEY_SPATIAL_LEFT:
+                    _onSpatialNavigate?.Invoke(NavDirection.Left);
+                    return;
+                case HOTKEY_SPATIAL_RIGHT:
+                    _onSpatialNavigate?.Invoke(NavDirection.Right);
+                    return;
+                case HOTKEY_SPATIAL_UP:
+                    _onSpatialNavigate?.Invoke(NavDirection.Up);
+                    return;
+                case HOTKEY_SPATIAL_DOWN:
+                    _onSpatialNavigate?.Invoke(NavDirection.Down);
+                    return;
                 case >= HOTKEY_BOOKMARK_JUMP and <= HOTKEY_BOOKMARK_JUMP + 8:
                     _onBookmarkJump?.Invoke(m.WParam.ToInt32() - HOTKEY_BOOKMARK_JUMP + 1);
                     return;
@@ -443,6 +493,8 @@ internal sealed class MessageWindow : NativeWindow, IDisposable
             RegisterNudgeHandlers(null);
         if (_bookmarkRegistered)
             RegisterBookmarkHandlers(null, null, null);
+        if (_spatialNavigationRegistered)
+            RegisterSpatialNavigationHandler(null);
         if (_navRegistered)
             RegisterNavigationHandlers(null, null);
         if (_wsRegistered)
