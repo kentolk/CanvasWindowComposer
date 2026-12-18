@@ -37,13 +37,14 @@ Branch: `feat/driftwm-parity` | Base commit: `ed41128` | Started: 2026-12-17
 
 #### Phase 4 — Snap Clusters
 
-- [ ] **4.1** — Pure `SnapCluster` solver with magnetic snap and guides (`feat(clusters): add pure SnapCluster solver with magnetic snap and guides`)
+- [x] **4.1** — Pure `SnapCluster` solver with magnetic snap and guides (`feat(clusters): add pure SnapCluster solver with magnetic snap and guides`)
   - Zero Win32/WinForms; reuse existing `WindowSnap` constants/conventions where applicable and use **`gap = 5`** (NOT `12`).
   - `FindCluster(windows, rootHwnd, gap=5, epsilon=4)`: BFS where parallel edges are within `gap ± epsilon` and perpendicular overlap `> 0` (skip `Minimized`, `PinnedToScreen`, `Widget.Fixed`).
   - `ComputeSnap(movingRect, movingHwnds, neighbors, gap=5, snapThreshold=20)`: independent X/Y snap to neighbor edges+gap, aligned edges, and centers; returns snapped coords + `SnapGuide(bool IsVertical, double Position, double Start, double End)` list.
   - `ResizeClusterProportional(clusterRects, resizedHwnd, newW, newH, gap=5, minW, minH)`.
   - `FindNextSnapStop(windows, movingHwnd, direction, gap=5)`.
   - Tests: `Tests\SnapClusterTests.cs` (single, pair, L-shape, disjoint islands, epsilon, X/Y snap, proportional resize clamp, negative coords, snap stops).
+  - Implemented as pure `Source\Core\SnapCluster.cs`; build succeeds; **583 passed**, 0 failed/skipped.
 
 - [ ] **4.2** — Integrate snap clusters into drag, resize, overview, and focus (`feat(clusters): integrate snap clusters into drag, resize, and focus`)
   - Keep existing `Alt+LMB` live snap (`#11` top-edge poke), `Alt+RMB` percentage edge-zone delta resize (`#12`), resize snap (`#14`), and `Shift+Alt+MMB` (`#13`) intact.
