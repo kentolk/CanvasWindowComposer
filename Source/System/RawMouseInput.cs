@@ -386,6 +386,15 @@ internal sealed class RawMouseInput : IDisposable
             return;
         }
 
+        // Shift+Alt+middle fills the free space around the window under the
+        // cursor. Shift is what separates it from the Alt+middle pan below,
+        // and it is opt-out via config, so the branch never sets _dragging.
+        if (IsAltDown() && IsShiftDown() && !IsCtrlDown() && !_config.DisableFillFreeSpace)
+        {
+            Events.TryEnqueue(new MouseEvent(MouseEventType.FillFreeSpaceRequest, pt.X, pt.Y, ts));
+            return;
+        }
+
         bool alt = !_config.DisableAltPan
                 && IsAltDown()
                 && !IsCtrlDown()

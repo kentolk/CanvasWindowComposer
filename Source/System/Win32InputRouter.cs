@@ -57,6 +57,8 @@ internal sealed class Win32InputRouter : IInputRouter, IDisposable
     public event Action? CloseWindowHotkey;
     public event Action<NavDirection>? NavigateHotkey;
     public event Action? ArrangeGridHotkey;
+    public event Action? FitWindowHotkey;
+    public event Action<int, int>? FillFreeSpaceRequested;
 
     public event Action<int>? WorkspaceTeleport;
     public event Action<int>? WorkspaceMoveWindow;
@@ -155,6 +157,8 @@ internal sealed class Win32InputRouter : IInputRouter, IDisposable
         _msgWindow.RegisterHandlers(
             onSearchHotkey:   _config.DisableSearch     ? null : () => SearchHotkey?.Invoke(),
             onOverviewHotkey: _config.DisableZoomHotkey ? null : () => OverviewHotkey?.Invoke());
+        _msgWindow.RegisterFitWindowHandler(
+            _config.DisableFitHotkey ? null : () => FitWindowHotkey?.Invoke());
     }
 
     /// <summary>
@@ -179,6 +183,9 @@ internal sealed class Win32InputRouter : IInputRouter, IDisposable
                     break;
                 case MouseEventType.CenterRequest:
                     CenterRequested?.Invoke(evt.Dx, evt.Dy);
+                    break;
+                case MouseEventType.FillFreeSpaceRequest:
+                    FillFreeSpaceRequested?.Invoke(evt.Dx, evt.Dy);
                     break;
                 case MouseEventType.Pan:
                     _pendingPanDx += evt.Dx;

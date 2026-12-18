@@ -108,6 +108,8 @@ public class AppConfigTests
         Assert.True(config.ShowScreenFixedWindowsDuringPan);
         Assert.False(config.DisableMouseCurve);
         Assert.False(config.DisableZoomHotkey);
+        Assert.False(config.DisableFitHotkey);
+        Assert.False(config.DisableFillFreeSpace);
     }
 
     [Fact]
@@ -120,7 +122,9 @@ public class AppConfigTests
             "DisableGreedyDraw=false",
             "ShowScreenFixedWindowsDuringPan=false",
             "DisableMouseCurve=true",
-            "DisableZoomHotkey=true"));
+            "DisableZoomHotkey=true",
+            "DisableFitHotkey=true",
+            "DisableFillFreeSpace=true"));
 
         Assert.True(config.DisableSearch);
         Assert.True(config.DisableAltPan);
@@ -128,6 +132,8 @@ public class AppConfigTests
         Assert.False(config.ShowScreenFixedWindowsDuringPan);
         Assert.True(config.DisableMouseCurve);
         Assert.True(config.DisableZoomHotkey);
+        Assert.True(config.DisableFitHotkey);
+        Assert.True(config.DisableFillFreeSpace);
     }
 
     // ==================== GRID COLUMNS (non-boolean setting) ====================

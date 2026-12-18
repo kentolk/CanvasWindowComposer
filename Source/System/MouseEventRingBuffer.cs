@@ -15,6 +15,12 @@ internal enum MouseEventType : byte
     /// Dx/Dy carry the cursor position, not a delta.
     /// </summary>
     CenterRequest,
+
+    /// <summary>
+    /// Shift+Alt+middle-click: fill the free space around the window under
+    /// the cursor. Dx/Dy carry the cursor position, not a delta.
+    /// </summary>
+    FillFreeSpaceRequest,
 }
 
 

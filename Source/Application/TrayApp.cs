@@ -55,7 +55,7 @@ internal sealed class TrayApp : ApplicationContext
         _overview.Warmup();
         _foreground = new ForegroundCoordinator(_canvas, _overview, _input, _clock, _screens, _config);
         _desktops = new DesktopStateCache(_canvas, _wm, _overview, _vds);
-        _navigator = new CanvasNavigator(_canvas, _wm, _input, _screens, _config, _clock);
+        _navigator = new CanvasNavigator(_canvas, _wm, _input, _screens, _config, _clock, windowMetadata);
         _workspaces = new WorkspaceManager(_canvas, _wm, _input, _screens, _config);
         _gestures = new WindowGestureCoordinator(_canvas, _wm, _input, windowMetadata, rulesStore, winApi);
 

@@ -87,6 +87,20 @@ internal interface IAppConfig
     string WindowPlacement { get; }
 
     /// <summary>
+    /// When true, Alt+M (FitWindow: snap the front-most window to its
+    /// monitor's working area) is not registered as a global hotkey, leaving
+    /// it available to other apps.
+    /// </summary>
+    bool DisableFitHotkey { get; }
+
+    /// <summary>
+    /// When true, Shift+Alt+middle-click (FillFreeSpace: grow the window
+    /// under the cursor into the largest free rectangle on its monitor) is
+    /// ignored by the raw-mouse parser.
+    /// </summary>
+    bool DisableFillFreeSpace { get; }
+
+    /// <summary>
     /// Raised after the backing config has been re-read, on the thread that owns
     /// the app (the UI thread for <see cref="AppConfig"/>). Flags that are only
     /// consulted once — hotkey registration, whether the mouse curve exists —
@@ -124,6 +138,8 @@ internal sealed class AppConfig : IAppConfig, IDisposable
     public bool AutoGridNewWindows { get; private set; } = true;
     public bool FollowFocusedWindows { get; private set; } = true;
     public string WindowPlacement { get; private set; } = "default";
+    public bool DisableFitHotkey { get; private set; }
+    public bool DisableFillFreeSpace { get; private set; }
 
     // Reassigned Working Space positions, indexed by slot-1; null = default layout.
     private readonly (double X, double Y)?[] _workspacePositions =
@@ -167,6 +183,8 @@ internal sealed class AppConfig : IAppConfig, IDisposable
         AutoGridNewWindows = GetBool(values, "AutoGridNewWindows", defaultValue: true);
         FollowFocusedWindows = GetBool(values, "FollowFocusedWindows", defaultValue: true);
         WindowPlacement = ParseWindowPlacement(values);
+        DisableFitHotkey = GetBool(values, "DisableFitHotkey", defaultValue: false);
+        DisableFillFreeSpace = GetBool(values, "DisableFillFreeSpace", defaultValue: false);
 
         for (int slot = 1; slot <= WorkingSpaces.SlotCount; slot++)
             _workspacePositions[slot - 1] = ParseWorkspacePosition(values, slot);
@@ -380,6 +398,15 @@ internal sealed class AppConfig : IAppConfig, IDisposable
 
 ; Window placement mode for newly opened windows: 'default' or 'auto'.
 ;WindowPlacement=default
+
+; Disable the Alt+M FitWindow hotkey (snap the front-most window to its
+; monitor's working area; press again to restore)
+;DisableFitHotkey=false
+
+; Disable the Shift+Alt+middle-click FillFreeSpace gesture (grow the window
+; under the cursor into the largest free rectangle on its monitor; press
+; again to restore). Alt+middle-click alone stays bound to pan.
+;DisableFillFreeSpace=false
 
 ; Working Spaces: five 5760x1080 zones (a three-monitor span) the camera
 ; teleports to with Shift+Alt+1-5. Shift+Ctrl+Alt+1-5 reassigns a zone to

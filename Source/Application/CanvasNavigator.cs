@@ -48,6 +48,7 @@ internal sealed class CanvasNavigator : IDisposable
     private readonly IAppConfig _config;
 
     private readonly CameraAnimator _animator;
+    private readonly WindowLayoutActions _layout;
     private readonly IClock _clock;
     private readonly Timer _frameTimer;
     private readonly Timer _edgeTimer;
@@ -60,7 +61,8 @@ internal sealed class CanvasNavigator : IDisposable
         IInputRouter input,
         IScreens screens,
         IAppConfig config,
-        IClock? clock = null)
+        IClock? clock = null,
+        TrackedWindowMetadata? metadata = null)
     {
 
         _canvas = canvas;
@@ -70,6 +72,7 @@ internal sealed class CanvasNavigator : IDisposable
         _config = config;
         _clock = clock ?? SystemClock.Instance;
         _animator = new CameraAnimator(canvas, clock);
+        _layout = new WindowLayoutActions(canvas, metadata);
 
         _frameTimer = new Timer { Interval = FrameIntervalMs };
         _frameTimer.Tick += OnFrame;
@@ -83,6 +86,8 @@ internal sealed class CanvasNavigator : IDisposable
         input.NavigateHotkey += OnNavigate;
         input.ArrangeGridHotkey += OnArrangeGrid;
         input.CenterRequested += OnCenterRequested;
+        input.FitWindowHotkey += OnFitWindow;
+        input.FillFreeSpaceRequested += OnFillFreeSpaceRequested;
 
         wm.WindowRegistered += OnWindowRegistered;
 
@@ -120,6 +125,46 @@ internal sealed class CanvasNavigator : IDisposable
     private void OnArrangeGrid()
     {
         ArrangeGrid();
+    }
+
+    /// <summary>
+    /// Alt+M: fit the front-most tracked window to its monitor's working area.
+    /// The front-most signal is the canvas ZOrder stamp — the same one the
+    /// grid and the minimap use — so "front-most" here means whatever the
+    /// user most recently brought to front, not the OS focus.
+    /// </summary>
+    private void OnFitWindow()
+    {
+        IntPtr target = WindowLayoutActions.FrontMostTracked(_canvas);
+        if (target == IntPtr.Zero) return;
+        ApplyLayoutAction(() => _layout.ToggleFit(_screens, target));
+    }
+
+    /// <summary>
+    /// Shift+Alt+middle-click: fill the free space around the window under
+    /// the cursor. Untracked windows are left alone — the action is a canvas
+    /// layout change, and an untracked window has no canvas state to change.
+    /// </summary>
+    private void OnFillFreeSpaceRequested(int screenX, int screenY)
+    {
+        IntPtr target = _wm.WindowAt(screenX, screenY);
+        if (target == IntPtr.Zero) return;
+        ApplyLayoutAction(() => _layout.ToggleFillFreeSpace(_screens, target));
+    }
+
+    /// <summary>
+    /// Run a canvas layout change and push it to the real windows, with
+    /// reconcile suspended for the duration — the same consumer pattern
+    /// <see cref="ArrangeGrid"/> uses. FitWindow also moves the camera, so
+    /// the full ApplyLayout (not only:) reprojects every window to its new
+    /// screen position.
+    /// </summary>
+    private void ApplyLayoutAction(Action action)
+    {
+        _wm.SuspendReconcile = true;
+        action();
+        _wm.ApplyLayout();
+        _wm.SuspendReconcile = false;
     }
 
 
@@ -304,7 +349,10 @@ internal sealed class CanvasNavigator : IDisposable
         _input.NavigateHotkey -= OnNavigate;
         _input.ArrangeGridHotkey -= OnArrangeGrid;
         _input.CenterRequested -= OnCenterRequested;
+        _input.FitWindowHotkey -= OnFitWindow;
+        _input.FillFreeSpaceRequested -= OnFillFreeSpaceRequested;
 
+        _layout.Dispose();
         _wm.WindowRegistered -= OnWindowRegistered;
         _config.Changed -= OnConfigChanged;
         _frameTimer.Stop();

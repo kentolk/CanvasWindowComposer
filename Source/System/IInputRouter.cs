@@ -45,6 +45,15 @@ internal interface IInputRouter
     /// <summary>Ctrl+Alt+G: lay the canvas out in a grid.</summary>
     event Action? ArrangeGridHotkey;
 
+    /// <summary>Alt+M: fit the front-most tracked window to its monitor.</summary>
+    event Action? FitWindowHotkey;
+
+    /// <summary>
+    /// Shift+Alt+middle-click at a screen position: fill the free space
+    /// around the window under that point.
+    /// </summary>
+    event Action<int, int>? FillFreeSpaceRequested;
+
     /// <summary>Shift+Alt+1-5: teleport the camera to Working Space slot (1-5).</summary>
     event Action<int>? WorkspaceTeleport;
 

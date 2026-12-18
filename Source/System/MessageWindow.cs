@@ -25,11 +25,15 @@ internal sealed class MessageWindow : NativeWindow, IDisposable
     private const int HOTKEY_WS_SAVE = 19;
     private const int HOTKEY_CLOSE_F15 = 20;
 
+    // Alt+M FitWindow. Id 24: the working-space families occupy 9-23.
+    private const int HOTKEY_FIT = 24;
+
     private const uint VK_D1 = 0x31;
     private const uint VK_F15 = 0x7E;
 
     private const uint VK_S = 0x53;
     private const uint VK_Q = 0x51;
+    private const uint VK_M = 0x4D;
     private const uint VK_ESCAPE = 0x1B;
     private const uint VK_LEFT = 0x25;
     private const uint VK_UP = 0x26;
@@ -56,6 +60,9 @@ internal sealed class MessageWindow : NativeWindow, IDisposable
 
     private Action? _onCloseWindowHotkey;
     private bool _closeRegistered;
+
+    private Action? _onFitWindowHotkey;
+    private bool _fitRegistered;
 
     public MessageWindow()
     {
@@ -92,6 +99,18 @@ internal sealed class MessageWindow : NativeWindow, IDisposable
         const HOT_KEY_MODIFIERS modifiers = HOT_KEY_MODIFIERS.MOD_ALT | HOT_KEY_MODIFIERS.MOD_NOREPEAT;
         _searchRegistered = ApplyHotkey(_searchRegistered, onSearchHotkey != null, HOTKEY_SEARCH, modifiers, VK_S);
         _overviewRegistered = ApplyHotkey(_overviewRegistered, onOverviewHotkey != null, HOTKEY_OVERVIEW, modifiers, VK_Q);
+    }
+
+    /// <summary>
+    /// Point the Alt+M FitWindow hotkey at the given callback. A null callback
+    /// releases it, leaving Alt+M free for other apps. Safe to call repeatedly:
+    /// DisableFitHotkey can be edited in config.ini while the app is running.
+    /// </summary>
+    public void RegisterFitWindowHandler(Action? onFitWindow)
+    {
+        _onFitWindowHotkey = onFitWindow;
+        const HOT_KEY_MODIFIERS modifiers = HOT_KEY_MODIFIERS.MOD_ALT | HOT_KEY_MODIFIERS.MOD_NOREPEAT;
+        _fitRegistered = ApplyHotkey(_fitRegistered, onFitWindow != null, HOTKEY_FIT, modifiers, VK_M);
     }
 
     /// <summary>Register or unregister one hotkey to match <paramref name="wanted"/>. Returns the new state.</summary>
@@ -255,6 +274,9 @@ internal sealed class MessageWindow : NativeWindow, IDisposable
                 case HOTKEY_CLOSE_F15:
                     _onCloseWindowHotkey?.Invoke();
                     return;
+                case HOTKEY_FIT:
+                    _onFitWindowHotkey?.Invoke();
+                    return;
                 case >= HOTKEY_WS_TELEPORT and <= HOTKEY_WS_TELEPORT + WorkingSpaces.SlotCount - 1:
                     _onWorkspaceTeleport?.Invoke(m.WParam.ToInt32() - HOTKEY_WS_TELEPORT + 1);
                     return;
@@ -280,6 +302,8 @@ internal sealed class MessageWindow : NativeWindow, IDisposable
             PInvoke.UnregisterHotKey((HWND)Handle, HOTKEY_ESCAPE);
         if (_closeRegistered)
             PInvoke.UnregisterHotKey((HWND)Handle, HOTKEY_CLOSE_F15);
+        if (_fitRegistered)
+            PInvoke.UnregisterHotKey((HWND)Handle, HOTKEY_FIT);
         if (_navRegistered)
             RegisterNavigationHandlers(null, null);
         if (_wsRegistered)
