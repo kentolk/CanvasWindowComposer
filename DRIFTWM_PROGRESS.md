@@ -63,11 +63,12 @@ Branch: `feat/driftwm-parity` | Base commit: `ed41128` | Started: 2026-12-17
 
 #### Phase 5 — Edge Pan
 
-- [ ] **5.1** — Pure `EdgePanController` with inter-monitor dwell delay (`feat(edgepan): add pure EdgePanController with inter-monitor dwell delay`)
+- [x] **5.1** — Pure `EdgePanController` with inter-monitor dwell delay (`feat(edgepan): add pure EdgePanController with inter-monitor dwell delay`)
   - Config: `Enabled`, `EdgeThicknessPx=4`, `SpeedPxPerSec=900`, `InterMonitorDelayMs=200`.
   - `Tick(cursorX, cursorY, monitors, nowMs, isDraggingWindow)` returns `(int dx, int dy)` with sub-pixel accumulators; clamp `dt` to `50ms`.
   - Edges touching another monitor (seam) require dwelling `InterMonitorDelayMs` before panning and reset on leave.
   - Tests: `Tests\EdgePanControllerTests.cs` (outer edges, seams, corners, sub-pixel accumulator, huge `dt`, disabled state).
+  - Dragging continues to pan with the cursor even when the optional cursor-pan mode is disabled; camera deltas use the same screen-space sign convention as `Canvas.Pan`.
 
 - [ ] **5.2** — Wire edge pan and drag-past-edge scrolling (`feat(edgepan): wire edge pan and drag-past-edge scrolling`)
   - UI timer (~120 Hz) running ONLY when cursor-pan is enabled OR a window is being dragged.
