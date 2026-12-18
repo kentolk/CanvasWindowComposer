@@ -120,4 +120,102 @@ public class CanvasNavigationTests
         var screens = new FakeScreens();
         Assert.Equal(0, CanvasNavigation.ScreenCoverage(new WindowRect(0, 0, 0, 0), screens));
     }
+
+    private static readonly NavTarget SearchOrigin = new((IntPtr)1, null, -5, -5, 10, 10, false);
+
+    private static NavTarget SearchTarget(int id, double centerX, double centerY, bool anchor = false) =>
+        new(anchor ? IntPtr.Zero : (IntPtr)id, anchor ? $"anchor-{id}" : null,
+            centerX - 5, centerY - 5, 10, 10, anchor);
+
+    [Theory]
+    [InlineData(1, 30, 0, 2)]
+    [InlineData(0, -30, 0, 2)]
+    [InlineData(2, 0, -30, 2)]
+    [InlineData(3, 0, 30, 2)]
+    public void FindNextInDirection_HandlesAllFourDirections(int direction, double x, double y, int id)
+    {
+        var target = SearchTarget(id, x, y);
+
+        Assert.Equal(target, CanvasNavigation.FindNextInDirection(
+            SearchOrigin, new[] { target }, (NavDirection)direction));
+    }
+
+    [Fact]
+    public void FindNextInDirection_PrefersAlignedTargetInsideCone()
+    {
+        var aligned = SearchTarget(2, 100, 0);
+        var diagonal = SearchTarget(3, 55, 45);
+
+        Assert.Equal(aligned, CanvasNavigation.FindNextInDirection(
+            SearchOrigin, new[] { diagonal, aligned }, NavDirection.Right));
+    }
+
+    [Fact]
+    public void FindNextInDirection_FallsBackToForwardHalfPlaneWhenConeIsEmpty()
+    {
+        var outsideCone = SearchTarget(2, 20, 100);
+
+        Assert.Equal(outsideCone, CanvasNavigation.FindNextInDirection(
+            SearchOrigin, new[] { outsideCone }, NavDirection.Right));
+    }
+
+    [Fact]
+    public void FindNextInDirection_SkipsMinimizedPinnedAndBothWidgetModes()
+    {
+        var candidates = new[]
+        {
+            SearchTarget(2, 20, 0) with { IsMinimized = true },
+            SearchTarget(3, 30, 0) with { PinnedToScreen = true },
+            SearchTarget(4, 40, 0) with { WidgetMode = WidgetMode.Fixed },
+            SearchTarget(5, 50, 0) with { WidgetMode = WidgetMode.Movable },
+            SearchTarget(6, 60, 0) with { ExcludedFromNavigation = true },
+            SearchTarget(7, 70, 0)
+        };
+
+        Assert.Equal(candidates[^1], CanvasNavigation.FindNextInDirection(
+            SearchOrigin, candidates, NavDirection.Right));
+    }
+
+    [Fact]
+    public void FindNextTarget_CanReturnPersistentAnchor()
+    {
+        var screens = new FakeScreens { PrimaryWa = new ScreenRect(0, 0, 100, 100) };
+        var canvas = new Canvas();
+        var anchor = new CanvasAnchor("anchor", "Docs", 200, 50);
+
+        var target = CanvasNavigation.FindNextTarget(
+            canvas, screens, NavDirection.Right, anchors: new[] { anchor });
+
+        Assert.True(target?.IsAnchor);
+        Assert.Equal("anchor", target?.AnchorId);
+    }
+
+    [Fact]
+    public void FindNextTarget_SkipsWidgetMetadataAndPinnedWindows()
+    {
+        var canvas = new Canvas();
+        canvas.SetWindow((IntPtr)2, 2000, 100, 300, 300);
+        canvas.SetWindow((IntPtr)3, 3000, 100, 300, 300);
+        canvas.SetWindow((IntPtr)4, 4000, 100, 300, 300);
+        canvas.SetWindow((IntPtr)5, 5000, 100, 300, 300);
+        canvas.SetPinnedToScreen((IntPtr)4, true);
+        var metadata = new TrackedWindowMetadata();
+        metadata.Set((IntPtr)2, WidgetMode.Fixed);
+        metadata.Set((IntPtr)3, WidgetMode.Movable);
+        metadata.Set((IntPtr)5, WidgetMode.Fixed, excludeFromNavigation: true);
+        var screens = new FakeScreens();
+
+        var target = CanvasNavigation.FindNextTarget(canvas, screens, NavDirection.Right, metadata);
+
+        Assert.Null(target);
+    }
+
+    [Fact]
+    public void FindNextInDirection_EmptyOrOnlyBehindTargets_ReturnsNull()
+    {
+        Assert.Null(CanvasNavigation.FindNextInDirection(
+            SearchOrigin, Array.Empty<NavTarget>(), NavDirection.Right));
+        Assert.Null(CanvasNavigation.FindNextInDirection(
+            SearchOrigin, new[] { SearchTarget(2, -30, 0) }, NavDirection.Right));
+    }
 }

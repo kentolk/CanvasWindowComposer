@@ -47,6 +47,8 @@ internal sealed class CanvasNavigator : IDisposable
     private readonly IInputRouter _input;
     private readonly IWindowApi _win32;
     private readonly IAppConfig _config;
+    private readonly TrackedWindowMetadata? _metadata;
+    private readonly WindowPositionStore _positions;
 
     private readonly CameraAnimator _animator;
     private readonly WindowLayoutActions _layout;
@@ -64,7 +66,8 @@ internal sealed class CanvasNavigator : IDisposable
         IScreens screens,
         IAppConfig config,
         IClock? clock = null,
-        TrackedWindowMetadata? metadata = null)
+        TrackedWindowMetadata? metadata = null,
+        WindowPositionStore? positions = null)
     {
 
         _canvas = canvas;
@@ -73,6 +76,9 @@ internal sealed class CanvasNavigator : IDisposable
         _input = input;
         _win32 = win32;
         _config = config;
+        _metadata = metadata;
+        _positions = positions ?? new WindowPositionStore();
+        _positions.Load();
         _clock = clock ?? SystemClock.Instance;
         _animator = new CameraAnimator(canvas, clock);
         _layout = new WindowLayoutActions(canvas, metadata);
@@ -332,13 +338,24 @@ internal sealed class CanvasNavigator : IDisposable
     /// <summary>Glide the camera to the neighbouring window in <paramref name="direction"/>.</summary>
     public void Navigate(NavDirection direction)
     {
-
-        if (CanvasNavigation.FindNeighbour(_canvas, _screens, direction) is not IntPtr target)
+        NavTarget? next = CanvasNavigation.FindNextTarget(
+            _canvas, _screens, direction, _metadata, _positions.Anchors);
+        if (next is not NavTarget target)
             return;
-        if (!_canvas.Windows.TryGetValue(target, out var world))
-            return;
 
-        var (destX, destY) = CanvasNavigation.CameraToCenterOn(_canvas, _screens, world);
+        double destX, destY;
+        if (target.IsAnchor)
+        {
+            var view = _screens.PrimaryWorkingArea;
+            destX = target.X - view.Width / (2 * _canvas.Zoom);
+            destY = target.Y - view.Height / (2 * _canvas.Zoom);
+        }
+        else
+        {
+            if (!_canvas.Windows.TryGetValue(target.HWnd, out var world))
+                return;
+            (destX, destY) = CanvasNavigation.CameraToCenterOn(_canvas, _screens, world);
+        }
 
         // Our own per-frame reprojection raises LOCATIONCHANGE, which feeds back
         // through ReconcileWindow. The projection worker coalesces frames, so

@@ -6,6 +6,20 @@ namespace CanvasDesktop;
 /// <summary>Direction for <see cref="CanvasNavigation.FindNeighbour"/>.</summary>
 internal enum NavDirection { Left, Right, Up, Down }
 
+internal readonly record struct NavTarget(
+    IntPtr HWnd,
+    string? AnchorId,
+    double X,
+    double Y,
+    double W,
+    double H,
+    bool IsAnchor,
+    bool IsMinimized = false,
+    bool PinnedToScreen = false,
+    WidgetMode WidgetMode = WidgetMode.None,
+    bool ExcludedFromNavigation = false,
+    long ZOrder = 0);
+
 /// <summary>
 /// The one place that decides which viewport "jump to this window" centres on,
 /// and which window a directional jump lands on.
@@ -102,42 +116,103 @@ internal static class CanvasNavigation
     /// </summary>
     public static IntPtr? FindNeighbour(Canvas canvas, IScreens screens, NavDirection direction)
     {
+        NavTarget? target = FindNextTarget(canvas, screens, direction);
+        return target is { IsAnchor: false } window ? window.HWnd : null;
+    }
+
+    public static NavTarget? FindNextTarget(
+        Canvas canvas,
+        IScreens screens,
+        NavDirection direction,
+        TrackedWindowMetadata? metadata = null,
+        IEnumerable<CanvasAnchor>? anchors = null)
+    {
         var view = screens.PrimaryWorkingArea;
         var (vx, vy, vw, vh) = canvas.GetViewport(view.Width, view.Height);
-        double fromX = vx + vw / 2.0;
-        double fromY = vy + vh / 2.0;
-
-        IntPtr? best = null;
-        double bestScore = double.MaxValue;
-        long bestZ = long.MinValue;
-
+        var origin = new NavTarget(IntPtr.Zero, null, vx, vy, vw, vh, false);
+        var targets = new List<NavTarget>(canvas.Windows.Count);
         foreach (var (hWnd, rect) in canvas.Windows)
         {
-            if (rect.State != WindowState.Normal || rect.PinnedToScreen) continue;
-
-            double dx = rect.X + rect.W / 2.0 - fromX;
-            double dy = rect.Y + rect.H / 2.0 - fromY;
-
-            double along, across;
-            switch (direction)
-            {
-                case NavDirection.Right: along =  dx; across = Math.Abs(dy); break;
-                case NavDirection.Left:  along = -dx; across = Math.Abs(dy); break;
-                case NavDirection.Down:  along =  dy; across = Math.Abs(dx); break;
-                default:                 along = -dy; across = Math.Abs(dx); break;
-            }
-            if (along <= SameCellEpsilon) continue;
-
-            double score = along + across * PerpendicularPenalty;
-            if (score > bestScore) continue;
-            // Deterministic tiebreak: prefer the more recently fronted window.
-            if (score == bestScore && rect.ZOrder <= bestZ) continue;
-
-            bestScore = score;
-            bestZ = rect.ZOrder;
-            best = hWnd;
+            targets.Add(new NavTarget(
+                hWnd, null, rect.X, rect.Y, rect.W, rect.H, false,
+                rect.State == WindowState.Minimized,
+                rect.PinnedToScreen,
+                metadata?.GetWidgetMode(hWnd) ?? WidgetMode.None,
+                metadata?.IsExcludedFromNavigation(hWnd) ?? false,
+                rect.ZOrder));
         }
 
+        if (anchors is not null)
+        {
+            foreach (var anchor in anchors)
+                targets.Add(new NavTarget(IntPtr.Zero, anchor.Id, anchor.X, anchor.Y, 0, 0, true));
+        }
+
+        return FindNextInDirection(origin, targets, direction);
+    }
+
+    public static NavTarget? FindNextInDirection(
+        NavTarget origin, IEnumerable<NavTarget> targets, NavDirection direction)
+    {
+        ArgumentNullException.ThrowIfNull(targets);
+        var forward = new List<(NavTarget Target, double Main, double Perpendicular)>();
+
+        foreach (NavTarget target in targets)
+        {
+            if (target.IsMinimized || target.PinnedToScreen ||
+                target.WidgetMode != WidgetMode.None || target.ExcludedFromNavigation ||
+                !HasFiniteGeometry(target) || IsSameTarget(origin, target))
+                continue;
+
+            var (main, perpendicular) = DirectionalVector(origin, target, direction);
+            if (main > SameCellEpsilon)
+                forward.Add((target, main, Math.Abs(perpendicular)));
+        }
+
+        var cone = forward.FindAll(candidate => candidate.Perpendicular <= candidate.Main * 1.5);
+        IReadOnlyList<(NavTarget Target, double Main, double Perpendicular)> candidates =
+            cone.Count != 0 ? cone : forward;
+
+        NavTarget? best = null;
+        double bestScore = double.MaxValue;
+        long bestZOrder = long.MinValue;
+        foreach (var candidate in candidates)
+        {
+            double score = candidate.Main + candidate.Perpendicular * PerpendicularPenalty;
+            if (score > bestScore || (score == bestScore && candidate.Target.ZOrder <= bestZOrder))
+                continue;
+            best = candidate.Target;
+            bestScore = score;
+            bestZOrder = candidate.Target.ZOrder;
+        }
         return best;
+    }
+
+    private static bool IsSameTarget(NavTarget origin, NavTarget target)
+    {
+        if (origin.IsAnchor != target.IsAnchor) return false;
+        if (target.IsAnchor)
+            return !string.IsNullOrEmpty(origin.AnchorId) && origin.AnchorId == target.AnchorId;
+        return origin.HWnd != IntPtr.Zero && origin.HWnd == target.HWnd;
+    }
+
+    private static bool HasFiniteGeometry(NavTarget target) =>
+        double.IsFinite(target.X) && double.IsFinite(target.Y) &&
+        double.IsFinite(target.W) && double.IsFinite(target.H) &&
+        target.W >= 0 && target.H >= 0;
+
+    private static (double Main, double Perpendicular) DirectionalVector(
+        NavTarget origin, NavTarget target, NavDirection direction)
+    {
+        double dx = target.X + target.W / 2 - (origin.X + origin.W / 2);
+        double dy = target.Y + target.H / 2 - (origin.Y + origin.H / 2);
+        return direction switch
+        {
+            NavDirection.Right => (dx, dy),
+            NavDirection.Left => (-dx, dy),
+            NavDirection.Down => (dy, dx),
+            NavDirection.Up => (-dy, dx),
+            _ => throw new ArgumentOutOfRangeException(nameof(direction))
+        };
     }
 }
