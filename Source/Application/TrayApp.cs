@@ -29,6 +29,7 @@ internal sealed class TrayApp : ApplicationContext
     private readonly ForegroundCoordinator _foreground;
     private readonly CanvasNavigator _navigator;
     private readonly WorkspaceManager _workspaces;
+    private readonly WindowGestureCoordinator _gestures;
     private bool _enabled = true;
 
     public TrayApp(IClock? clock = null, IScreens? screens = null)
@@ -56,6 +57,7 @@ internal sealed class TrayApp : ApplicationContext
         _desktops = new DesktopStateCache(_canvas, _wm, _overview, _vds);
         _navigator = new CanvasNavigator(_canvas, _wm, _input, _screens, _config, _clock);
         _workspaces = new WorkspaceManager(_canvas, _wm, _input, _screens, _config);
+        _gestures = new WindowGestureCoordinator(_canvas, _wm, _input, windowMetadata, rulesStore, winApi);
 
         // Constructed last so they can self-subscribe to canvas/input/desktops events.
         _minimap = new MinimapOverlay(_canvas, _input, _desktops, winApi, _screens, _workspaces);
@@ -213,6 +215,7 @@ internal sealed class TrayApp : ApplicationContext
     {
         _bgTimer.Stop();
         _bgTimer.Dispose();
+        _gestures.Dispose();
         _input.Dispose();
         _wm.Reset();
         _wm.Dispose();

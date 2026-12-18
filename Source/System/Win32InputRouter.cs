@@ -64,6 +64,23 @@ internal sealed class Win32InputRouter : IInputRouter, IDisposable
 
     public event Action? EscPressed;
 
+    // ==================== Alt+LMB / Alt+RMB window gestures ====================
+
+    private const byte GestureNone = 0;
+    private const byte GestureLeft = 1;
+    private const byte GestureRight = 2;
+
+    // Set by the gesture coordinator; invoked on the UI thread from the hook.
+    public Func<int, int, bool>? AltLeftDownFilter { get; set; }
+    public Func<int, int, bool>? AltRightDownFilter { get; set; }
+
+    public event Action<int, int>? WindowGestureMoved;
+    public event Action? WindowGestureEnded;
+
+    // Which gesture button is held; only ever touched on the UI thread (the
+    // hook callback runs in the context of the thread that installed it).
+    private byte _gestureButton;
+
     public void EnableEscHotkey()
     {
         _msgWindow.EnableEscHotkey(() => EscPressed?.Invoke());
@@ -326,14 +343,20 @@ internal sealed class Win32InputRouter : IInputRouter, IDisposable
     {
         try
         {
-            if (nCode >= 0 && _rulesStore.Rules.Count > 0 &&
-                IsMouseButtonDown((uint)wParam.Value))
+            if (nCode >= 0)
             {
-                string combo = DescribeMouseCombo((uint)wParam.Value, lParam);
-                WindowFacts facts = CursorWindowFacts();
-                if (!InputPassPolicy.ShouldPassMouse(
-                        _rulesStore.Rules, facts.ProcessName, facts.ExePath, facts.Title, combo))
+                uint msg = (uint)wParam.Value;
+                if (HandleGestureMessage(msg))
                     return (LRESULT)1;
+
+                if (_rulesStore.Rules.Count > 0 && IsMouseButtonDown(msg))
+                {
+                    string combo = DescribeMouseCombo(msg, lParam);
+                    WindowFacts facts = CursorWindowFacts();
+                    if (!InputPassPolicy.ShouldPassMouse(
+                            _rulesStore.Rules, facts.ProcessName, facts.ExePath, facts.Title, combo))
+                        return (LRESULT)1;
+                }
             }
         }
         catch
@@ -341,6 +364,72 @@ internal sealed class Win32InputRouter : IInputRouter, IDisposable
             // Never let a hook callback throw: fall open and pass through.
         }
         return PInvoke.CallNextHookEx(HHOOK.Null, nCode, wParam, lParam);
+    }
+
+    /// <summary>
+    /// Detects the global Alt+LMB drag / Alt+RMB resize gestures. The button
+    /// down is consumed (hook blocks it) only when the coordinator's filter
+    /// accepts the gesture; moves and ups pass through untouched.
+    /// </summary>
+    private bool HandleGestureMessage(uint msg)
+    {
+        switch (msg)
+        {
+            case PInvoke.WM_LBUTTONDOWN:
+                if (IsAltOnlyDown() && AltLeftDownFilter?.Invoke(CursorX(), CursorY()) == true)
+                {
+                    _gestureButton = GestureLeft;
+                    return true;
+                }
+                return false;
+
+            case PInvoke.WM_RBUTTONDOWN:
+                if (IsAltOnlyDown() && AltRightDownFilter?.Invoke(CursorX(), CursorY()) == true)
+                {
+                    _gestureButton = GestureRight;
+                    return true;
+                }
+                return false;
+
+            case PInvoke.WM_MOUSEMOVE:
+                if (_gestureButton != GestureNone)
+                    WindowGestureMoved?.Invoke(CursorX(), CursorY());
+                return false;
+
+            case PInvoke.WM_LBUTTONUP:
+                if (_gestureButton == GestureLeft)
+                {
+                    _gestureButton = GestureNone;
+                    WindowGestureEnded?.Invoke();
+                }
+                return false;
+
+            case PInvoke.WM_RBUTTONUP:
+                if (_gestureButton == GestureRight)
+                {
+                    _gestureButton = GestureNone;
+                    WindowGestureEnded?.Invoke();
+                }
+                return false;
+
+            default:
+                return false;
+        }
+    }
+
+    private static bool IsAltOnlyDown() =>
+        IsModifierDown(VK_MENU) && !IsModifierDown(VK_CONTROL) && !IsModifierDown(VK_SHIFT);
+
+    private static int CursorX()
+    {
+        PInvoke.GetCursorPos(out var pt);
+        return pt.X;
+    }
+
+    private static int CursorY()
+    {
+        PInvoke.GetCursorPos(out var pt);
+        return pt.Y;
     }
 
     /// <summary>

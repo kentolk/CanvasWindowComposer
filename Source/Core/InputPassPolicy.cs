@@ -57,6 +57,16 @@ internal static class InputPassPolicy
         string? processName, string? exePath, string? title, string? combo)
         => ShouldPassKeys(WindowRuleMatcher.ResolveEffective(rules, processName, exePath, title), combo);
 
+    /// <summary>
+    /// True only when a rule explicitly hands this combo to the application
+    /// (PassMouse == true, or the combo is listed in PassMouseCombos). The
+    /// Alt+LMB/Alt+RMB gesture coordinator uses this to decide whether the
+    /// combo belongs to the app or to the gesture system: no matching rule
+    /// (null) means the gesture owns the combo by default.
+    /// </summary>
+    public static bool ExplicitlyPassesMouse(WindowRule? effective, string? combo) =>
+        effective is not null && (effective.PassMouse == true || ContainsCombo(effective.PassMouseCombos, combo));
+
     private static bool ContainsCombo(string[]? combos, string? combo)
     {
         if (combos is null || combos.Length == 0) return false;

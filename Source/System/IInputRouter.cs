@@ -90,4 +90,19 @@ internal interface IInputRouter
     /// effect without restarting the app.
     /// </summary>
     void ReloadWindowRules();
+
+    /// <summary>
+    /// Alt+LMB / Alt+RMB gesture filters, set by the gesture coordinator.
+    /// Invoked on the UI thread from the WH_MOUSE_LL hook when the button
+    /// goes down at a screen position; return true to consume the click (the
+    /// hook blocks it), false to pass through to the application.
+    /// </summary>
+    Func<int, int, bool>? AltLeftDownFilter { get; set; }
+    Func<int, int, bool>? AltRightDownFilter { get; set; }
+
+    /// <summary>Cursor moved while an Alt+LMB/Alt+RMB window gesture is active.</summary>
+    event Action<int, int>? WindowGestureMoved;
+
+    /// <summary>The gesture button was released.</summary>
+    event Action? WindowGestureEnded;
 }

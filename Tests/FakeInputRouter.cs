@@ -86,6 +86,24 @@ internal sealed class FakeInputRouter : IInputRouter
         ReloadWindowRulesCalls++;
     }
 
+    // ==================== Alt+LMB / Alt+RMB window gestures ====================
+
+    public Func<int, int, bool>? AltLeftDownFilter { get; set; }
+    public Func<int, int, bool>? AltRightDownFilter { get; set; }
+
+    public event Action<int, int>? WindowGestureMoved;
+    public event Action? WindowGestureEnded;
+
+    public void RaiseWindowGestureMoved(int x, int y)
+    {
+        WindowGestureMoved?.Invoke(x, y);
+    }
+
+    public void RaiseWindowGestureEnded()
+    {
+        WindowGestureEnded?.Invoke();
+    }
+
     public void EnableMiddleButtonBlock()
     {
         EnableMiddleButtonBlockCalls++;
