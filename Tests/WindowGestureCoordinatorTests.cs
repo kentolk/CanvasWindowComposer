@@ -12,6 +12,7 @@ public class WindowGestureCoordinatorTests : IDisposable
     private readonly FakeWindowApi _api = new();
     private readonly FakeAppConfig _config = new();
     private readonly FakeInputRouter _input = new();
+    private readonly FakeScreens _screens = new();
     private readonly TrackedWindowMetadata _metadata = new();
     private readonly WindowRulesStore _rules;
     private readonly WindowManager _wm;
@@ -23,7 +24,7 @@ public class WindowGestureCoordinatorTests : IDisposable
         _wm = new WindowManager(_canvas, _api, _config, _input,
             clock: null, vds: null, useAsyncProjection: false,
             rules: _rules, metadata: _metadata);
-        _coordinator = new WindowGestureCoordinator(_canvas, _wm, _input, _metadata, _rules, _api);
+        _coordinator = new WindowGestureCoordinator(_canvas, _wm, _input, _metadata, _rules, _api, _screens);
     }
 
     public void Dispose()
@@ -118,6 +119,53 @@ public class WindowGestureCoordinatorTests : IDisposable
         Assert.False(_input.AltLeftDownFilter!(200, 200));
     }
 
+    [Fact]
+    public void AltLeftDrag_SnapsToNeighbourWithGap()
+    {
+        IntPtr hWnd = AddTrackedWindow();                       // (100,100,400,300)
+        _api.AddWindow((IntPtr)43, 600, 100, 400, 300, 1, ThickFrame);
+        _wm.RegisterWindow((IntPtr)43);
+
+        Assert.True(_input.AltLeftDownFilter!(200, 200));
+        // Right edge lands at 598, 2px from the neighbour's left edge (600):
+        // the snap pulls it back to 600 - 5 = 595.
+        _input.RaiseWindowGestureMoved(298, 200);
+        Assert.Equal(195, _api.Windows[hWnd].X);
+        Assert.Equal(400, _api.Windows[hWnd].W);
+
+        _input.RaiseWindowGestureEnded();
+    }
+
+    [Fact]
+    public void AltLeftDrag_TopEdgePoke_Maximizes()
+    {
+        IntPtr hWnd = AddTrackedWindow();
+
+        Assert.True(_input.AltLeftDownFilter!(200, 200));
+        // Top edge at 20, within the threshold of the screen top: maximize.
+        _input.RaiseWindowGestureMoved(200, 120);
+        Assert.Equal(0, _api.Windows[hWnd].X);
+        Assert.Equal(0, _api.Windows[hWnd].Y);
+        Assert.Equal(1920, _api.Windows[hWnd].W);
+        Assert.Equal(1040, _api.Windows[hWnd].H);
+
+        _input.RaiseWindowGestureEnded();
+    }
+
+    [Fact]
+    public void AltLeftDrag_LeftEdgeFlush()
+    {
+        IntPtr hWnd = AddTrackedWindow();
+
+        Assert.True(_input.AltLeftDownFilter!(200, 200));
+        // Left edge at -10, within the threshold of the screen left: flush.
+        _input.RaiseWindowGestureMoved(90, 200);
+        Assert.Equal(0, _api.Windows[hWnd].X);
+        Assert.Equal(400, _api.Windows[hWnd].W);
+
+        _input.RaiseWindowGestureEnded();
+    }
+
     // ==================== Alt+RMB resize ====================
 
     [Fact]
@@ -125,19 +173,55 @@ public class WindowGestureCoordinatorTests : IDisposable
     {
         IntPtr hWnd = AddTrackedWindow();
 
-        // Cursor in the top-left quadrant of (100,100,400,300) -> anchor (500,400).
+        // Grab 50px inside the left edge: interior grab takes the nearest edge,
+        // so only the left edge moves and only by the cursor's delta.
         Assert.True(_input.AltRightDownFilter!(150, 150));
         Assert.True(_wm.SuspendReconcile);
 
         _input.RaiseWindowGestureMoved(200, 200);
-        Assert.Equal(200, _api.Windows[hWnd].X);
-        Assert.Equal(200, _api.Windows[hWnd].Y);
-        Assert.Equal(300, _api.Windows[hWnd].W);
-        Assert.Equal(200, _api.Windows[hWnd].H);
+        Assert.Equal(150, _api.Windows[hWnd].X);
+        Assert.Equal(100, _api.Windows[hWnd].Y);
+        Assert.Equal(350, _api.Windows[hWnd].W);
+        Assert.Equal(300, _api.Windows[hWnd].H);
 
         _input.RaiseWindowGestureEnded();
         Assert.False(_wm.SuspendReconcile);
-        Assert.Equal(300, _canvas.Windows[hWnd].W);
+        Assert.Equal(350, _canvas.Windows[hWnd].W);
+    }
+
+    [Fact]
+    public void AltRightResize_GrabLeftEdgeCenter_ResizesOnlyThatEdge()
+    {
+        IntPtr hWnd = AddTrackedWindow();
+
+        // Grab the middle of the left edge: the left edge follows the cursor's
+        // delta, the top and bottom edges stay put.
+        Assert.True(_input.AltRightDownFilter!(100, 250));
+
+        _input.RaiseWindowGestureMoved(200, 250);
+        Assert.Equal(200, _api.Windows[hWnd].X);
+        Assert.Equal(100, _api.Windows[hWnd].Y);
+        Assert.Equal(300, _api.Windows[hWnd].W);
+        Assert.Equal(300, _api.Windows[hWnd].H);
+
+        _input.RaiseWindowGestureMoved(50, 250);
+        Assert.Equal(50, _api.Windows[hWnd].X);
+        Assert.Equal(450, _api.Windows[hWnd].W);
+        Assert.Equal(300, _api.Windows[hWnd].H);
+    }
+
+    [Fact]
+    public void AltRightResize_GrabTopLeftCorner_ResizesBothAxes()
+    {
+        IntPtr hWnd = AddTrackedWindow();
+
+        Assert.True(_input.AltRightDownFilter!(100, 100));
+
+        _input.RaiseWindowGestureMoved(150, 150);
+        Assert.Equal(150, _api.Windows[hWnd].X);
+        Assert.Equal(150, _api.Windows[hWnd].Y);
+        Assert.Equal(350, _api.Windows[hWnd].W);
+        Assert.Equal(250, _api.Windows[hWnd].H);
     }
 
     [Fact]

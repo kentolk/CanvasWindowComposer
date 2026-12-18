@@ -71,56 +71,63 @@ public class WindowGestureControllerTests
         Assert.False(c.IsActive);
     }
 
-    // ==================== Resize quadrants ====================
+    // ==================== Resize zones ====================
 
     [Fact]
-    public void Resize_TopLeftQuadrant_AnchorsBottomRight()
+    public void Resize_GrabLeftEdgeCenter_MovesOnlyTheLeftEdge()
     {
         var c = new WindowGestureController();
-        Assert.True(c.BeginResize(HWnd, 150, 150, Rect, resizable: true, WidgetMode.None));
+        Assert.True(c.BeginResize(HWnd, 100, 250, Rect, resizable: true, WidgetMode.None));
 
-        // Cursor left+above centre -> bottom-right corner (500, 400) stays fixed.
-        Assert.Equal(new WindowRect(200, 200, 300, 200), c.Update(200, 200));
+        // The grabbed edge follows the cursor's delta; the other three edges stay.
+        Assert.Equal(new WindowRect(200, 100, 300, 300), c.Update(200, 250));
+        Assert.Equal(new WindowRect(50, 100, 450, 300), c.Update(50, 250));
     }
 
     [Fact]
-    public void Resize_BottomRightQuadrant_AnchorsTopLeft()
+    public void Resize_GrabRightEdgeCenter_MovesOnlyTheRightEdge()
     {
         var c = new WindowGestureController();
-        c.BeginResize(HWnd, 600, 500, Rect, resizable: true, WidgetMode.None);
+        c.BeginResize(HWnd, 500, 250, Rect, resizable: true, WidgetMode.None);
 
-        // Cursor right+below centre -> top-left corner (100, 100) stays fixed.
-        Assert.Equal(new WindowRect(100, 100, 500, 400), c.Update(600, 500));
+        Assert.Equal(new WindowRect(100, 100, 450, 300), c.Update(550, 250));
     }
 
     [Fact]
-    public void Resize_TopRightQuadrant_AnchorsBottomLeft()
+    public void Resize_GrabTopEdgeCenter_MovesOnlyTheTopEdge()
     {
         var c = new WindowGestureController();
-        c.BeginResize(HWnd, 600, 150, Rect, resizable: true, WidgetMode.None);
+        c.BeginResize(HWnd, 300, 100, Rect, resizable: true, WidgetMode.None);
 
-        // Cursor right+above centre -> bottom-left corner (100, 400) stays fixed.
-        Assert.Equal(new WindowRect(100, 200, 500, 200), c.Update(600, 200));
+        Assert.Equal(new WindowRect(100, 150, 400, 250), c.Update(300, 150));
     }
 
     [Fact]
-    public void Resize_BottomLeftQuadrant_AnchorsTopRight()
+    public void Resize_GrabBottomEdgeCenter_MovesOnlyTheBottomEdge()
     {
         var c = new WindowGestureController();
-        c.BeginResize(HWnd, 150, 500, Rect, resizable: true, WidgetMode.None);
+        c.BeginResize(HWnd, 300, 400, Rect, resizable: true, WidgetMode.None);
 
-        // Cursor left+below centre -> top-right corner (500, 100) stays fixed.
-        Assert.Equal(new WindowRect(200, 100, 300, 400), c.Update(200, 500));
+        Assert.Equal(new WindowRect(100, 100, 400, 350), c.Update(300, 450));
+    }
+
+    [Fact]
+    public void Resize_GrabCorner_MovesBothAxes()
+    {
+        var c = new WindowGestureController();
+        c.BeginResize(HWnd, 100, 100, Rect, resizable: true, WidgetMode.None);
+
+        Assert.Equal(new WindowRect(150, 150, 350, 250), c.Update(150, 150));
     }
 
     [Fact]
     public void Resize_ClampsToMinimumSize()
     {
         var c = new WindowGestureController();
-        c.BeginResize(HWnd, 150, 150, Rect, resizable: true, WidgetMode.None);
+        c.BeginResize(HWnd, 100, 250, Rect, resizable: true, WidgetMode.None);
 
-        // Cursor 50px from the anchor on both axes: floor wins (200x100).
-        Assert.Equal(new WindowRect(300, 300, 200, 100), c.Update(450, 350));
+        // Dragging the left edge 350px right would leave 50px of width: floor wins.
+        Assert.Equal(new WindowRect(300, 100, 200, 300), c.Update(450, 250));
     }
 
     [Fact]
@@ -130,17 +137,17 @@ public class WindowGestureControllerTests
         var negative = new WindowRect(-200, -100, 400, 300);
         c.BeginResize(HWnd, -150, 0, negative, resizable: true, WidgetMode.None);
 
-        Assert.Equal(new WindowRect(-250, -50, 450, 250), c.Update(-250, -50));
+        Assert.Equal(new WindowRect(-300, -100, 500, 300), c.Update(-250, -50));
     }
 
     [Fact]
-    public void BeginResize_ExactCentre_AnchorsTopLeft()
+    public void BeginResize_ExactCentre_TakesTheNearestEdge()
     {
         var c = new WindowGestureController();
-        // Centre = (300, 250): neither axis is strictly left/above -> top-left anchor.
+        // Centre = (300, 250): the top/bottom edges are the nearest (150px).
         c.BeginResize(HWnd, 300, 250, Rect, resizable: true, WidgetMode.None);
 
-        Assert.Equal(new WindowRect(100, 100, 300, 250), c.Update(400, 350));
+        Assert.Equal(new WindowRect(100, 200, 400, 200), c.Update(400, 350));
     }
 
     // ==================== Inactive / cancel ====================

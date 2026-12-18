@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 
 namespace CanvasDesktop;
 
@@ -17,6 +18,7 @@ internal sealed class WindowGestureCoordinator : IDisposable
     private readonly TrackedWindowMetadata? _metadata;
     private readonly WindowRulesStore? _rules;
     private readonly IWindowApi _win32;
+    private readonly IScreens _screens;
     private readonly WindowGestureController _controller = new();
 
     private IntPtr _target;
@@ -30,7 +32,8 @@ internal sealed class WindowGestureCoordinator : IDisposable
         IInputRouter input,
         TrackedWindowMetadata? metadata,
         WindowRulesStore? rules,
-        IWindowApi win32)
+        IWindowApi win32,
+        IScreens screens)
     {
         _canvas = canvas;
         _wm = wm;
@@ -38,6 +41,7 @@ internal sealed class WindowGestureCoordinator : IDisposable
         _metadata = metadata;
         _rules = rules;
         _win32 = win32;
+        _screens = screens;
 
         input.AltLeftDownFilter = OnAltLeftDown;
         input.AltRightDownFilter = OnAltRightDown;
@@ -95,6 +99,22 @@ internal sealed class WindowGestureCoordinator : IDisposable
         return true;
     }
 
+    /// <summary>
+    /// Screen-space rects of the other tracked windows — the snap targets for
+    /// the dragged one. Minimized windows have no meaningful rect and are skipped.
+    /// </summary>
+    private List<WindowRect> NeighbourRects(IntPtr target)
+    {
+        var list = new List<WindowRect>();
+        foreach (var (hWnd, world) in _canvas.Windows)
+        {
+            if (hWnd == target) continue;
+            if (world.State != WindowState.Normal) continue;
+            list.Add(_canvas.WorldToScreen(world));
+        }
+        return list;
+    }
+
     private bool RulesExplicitlyPassMouse(IntPtr hWnd, string combo)
     {
         if (_rules is null || _rules.Rules.Count == 0) return false;
@@ -111,14 +131,22 @@ internal sealed class WindowGestureCoordinator : IDisposable
         var rect = _controller.Update(x, y);
         if (rect is null) return;
 
+        // Live snap only while dragging: edges click to neighbours with a 5px
+        // gap, flush to the screen edges, and a top-edge poke maximizes.
+        if (!_resizing)
+            rect = WindowSnap.SnapDragged(rect.Value, NeighbourRects(_target), _screens);
+
         // Natural throttle: only push to the real window when the rect changed.
         if (rect.Value.X == _lastApplied.X && rect.Value.Y == _lastApplied.Y &&
             rect.Value.W == _lastApplied.W && rect.Value.H == _lastApplied.H)
             return;
 
+        // A drag normally commits move-only, but a snap that changes the size
+        // (the top-edge poke maximizing) has to resize the real window too.
+        bool sizeChanged = rect.Value.W != _lastApplied.W || rect.Value.H != _lastApplied.H;
         _lastApplied = rect.Value;
         _canvas.SetWindowFromScreen(_target, rect.Value.X, rect.Value.Y, rect.Value.W, rect.Value.H);
-        CommitRealWindow(_target, _resizing);
+        CommitRealWindow(_target, _resizing || sizeChanged);
     }
 
     private void OnGestureEnded()
@@ -130,8 +158,13 @@ internal sealed class WindowGestureCoordinator : IDisposable
         _target = IntPtr.Zero;
         _resizing = false;
 
+        // The controller's final rect is the free-move one; the snap is what the
+        // user saw during the drag, so re-apply it here and keep it on release.
+        if (!wasResizing)
+            final = WindowSnap.SnapDragged(final, NeighbourRects(target), _screens);
+
         _canvas.SetWindowFromScreen(target, final.X, final.Y, final.W, final.H);
-        CommitRealWindow(target, wasResizing);
+        CommitRealWindow(target, wasResizing || final.W != _original.W || final.H != _original.H);
         _wm.SuspendReconcile = false;
     }
 
