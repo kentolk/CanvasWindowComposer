@@ -164,10 +164,11 @@ internal sealed class OverviewManager : IDisposable, IOverviewController
     private const int HoldDiveKeyStateDownBit = 0x8000;
     private const double HoldDiveBookmarkRadiusPx = 24;
 
-    // Entry zoom-out (user spec): a full zoom-out flight of ~1s, extended by
-    // 0.5s for every working space beyond the first.
-    private const long EntryZoomOutBaseMs = 1000;
-    private const long EntryZoomOutPerSpaceMs = 500;
+    // Entry zoom-out: a full zoom-out flight of ~0.5s, extended by 0.25s for
+    // every working space beyond the first (halved from 1s/0.5s at the user's
+    // request — the original flight read as sluggish).
+    private const long EntryZoomOutBaseMs = 500;
+    private const long EntryZoomOutPerSpaceMs = 250;
     private OverviewMode _holdDiveModeAtPress;
     private double _holdDiveCamX, _holdDiveCamY, _holdDiveZoom;
     // Set when a committed dive starts its flight: the overview closes itself
