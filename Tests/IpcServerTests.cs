@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.IO.Pipes;
+using System.Linq;
 using System.Text;
 using System.Text.Json;
 using System.Threading;
@@ -37,6 +38,8 @@ public sealed class IpcServerTests : IDisposable
     private readonly FakeProcessLauncher _launcher = new();
     private readonly SuspendService _suspend;
     private readonly CanvasNavigator _navigator;
+    private readonly FakeProcessThrottleApi _throttleApi = new();
+    private readonly EcoQosService _eco;
     private readonly List<IntPtr> _focused = new();
 
     public IpcServerTests()
@@ -52,10 +55,12 @@ public sealed class IpcServerTests : IDisposable
         _sessions = new SessionStore(_tempDir);
         _suspend = new SuspendService(_canvas, _api, new TrackedWindowMetadata(), null,
             _sessions, _capture, _launcher, _config);
+        _eco = new EcoQosService(_canvas, _api, _screens, _config, _throttleApi, _clock);
     }
 
     public void Dispose()
     {
+        _eco.Dispose();
         _workspaces.Dispose();
         _navigator.Dispose();
         _wm.Dispose();
@@ -65,9 +70,10 @@ public sealed class IpcServerTests : IDisposable
 
     // The same wiring TrayApp builds: everything the step-25 commands need,
     // minus a PortalManager (kept null so portal gating stays testable).
+    // Step 20 adds the EcoQoS service behind eco.status/eco.toggle.
     private IpcDispatcher NewDispatcher() => new(_canvas, _workspaces, _positions, _suspend,
         windows: _wm, navigator: _navigator, api: _api, capture: _capture, input: _input,
-        setForeground: h => _focused.Add(h), snapshotsDir: _tempDir);
+        setForeground: h => _focused.Add(h), snapshotsDir: _tempDir, eco: _eco);
 
     private static string NewPipeName() => "CWC_Test_" + Guid.NewGuid().ToString("N");
 
@@ -196,13 +202,17 @@ public sealed class IpcServerTests : IDisposable
             "{\"command\":\"rules.reload\"}",
             "{\"command\":\"focus\"}",
             "{\"command\":\"move\",\"args\":{\"hwnd\":41,\"x\":1}}",
-            "{\"command\":\"nudge\",\"args\":{\"direction\":\"right\"}}");
+            "{\"command\":\"nudge\",\"args\":{\"direction\":\"right\"}}",
+            "{\"command\":\"eco.status\"}",
+            "{\"command\":\"eco.toggle\"}");
 
         Assert.Equal(IpcProtocol.NotImplemented, ErrorOf(responses[0]));
         Assert.Equal(IpcProtocol.NotImplemented, ErrorOf(responses[1]));
         Assert.Equal(IpcProtocol.NotImplemented, ErrorOf(responses[2]));
         Assert.Equal(IpcProtocol.NotImplemented, ErrorOf(responses[3]));
         Assert.Equal(IpcProtocol.NotImplemented, ErrorOf(responses[4]));
+        Assert.Equal(IpcProtocol.NotImplemented, ErrorOf(responses[5]));
+        Assert.Equal(IpcProtocol.NotImplemented, ErrorOf(responses[6]));
     }
 
     [Fact]
@@ -220,6 +230,74 @@ public sealed class IpcServerTests : IDisposable
 
         Assert.Equal(IpcProtocol.NotImplemented, ErrorOf(responses[0]));
         Assert.Equal(IpcProtocol.NotImplemented, ErrorOf(responses[1]));
+    }
+
+    // ==================== eco.status / eco.toggle (step 20) ====================
+
+    [Fact]
+    public async Task EcoStatus_WithoutAService_ReturnsNotImplemented()
+    {
+        // The bare dispatcher (no eco) must answer not_implemented, exactly
+        // like UnwiredCommands above; this one isolates the eco gating.
+        string pipe = NewPipeName();
+        using var server = new IpcServer(
+            new IpcDispatcher(_canvas, _workspaces, _positions, _suspend), pipe);
+
+        string[] responses = await ExchangeAsync(pipe,
+            "{\"command\":\"eco.status\"}",
+            "{\"command\":\"eco.toggle\"}");
+
+        Assert.Equal(IpcProtocol.NotImplemented, ErrorOf(responses[0]));
+        Assert.Equal(IpcProtocol.NotImplemented, ErrorOf(responses[1]));
+    }
+
+    [Fact]
+    public async Task EcoStatus_WithAService_ReportsConfigAndThrottledProcesses()
+    {
+        _config.EnableEcoQos = true;
+        _config.EcoQosDelaySec = 1;
+        _api.AddWindow((IntPtr)42, 0, 0, 100, 100, pid: 7, title: "App");
+        _api.Processes[7] = ("app.exe", @"C:\app.exe");
+        _canvas.SetWindow((IntPtr)42, -5000, -5000, 100, 100);
+
+        _eco.Tick();                    // grace starts
+        _clock.Advance(1000);
+        _eco.Tick();                    // delay elapsed -> throttled
+
+        string pipe = NewPipeName();
+        using var server = new IpcServer(NewDispatcher(), pipe);
+
+        string[] responses = await ExchangeAsync(pipe, "{\"command\":\"eco.status\"}");
+        JsonElement data = DataOf(responses[0]);
+
+        Assert.True(data.GetProperty("enabled").GetBoolean());
+        Assert.Equal(1, data.GetProperty("delaySec").GetInt32());
+        Assert.False(data.GetProperty("lowerPriority").GetBoolean());
+        Assert.Equal(new uint[] { 7 },
+            data.GetProperty("throttled").EnumerateArray().Select(e => e.GetUInt32()));
+        Assert.Contains((7u, true), _throttleApi.ThrottleCalls);
+    }
+
+    [Fact]
+    public async Task EcoToggle_FlipsTheFlagAndReportsTheNewState()
+    {
+        string pipe = NewPipeName();
+        using var server = new IpcServer(NewDispatcher(), pipe);
+
+        string[] responses = await ExchangeAsync(pipe,
+            "{\"command\":\"eco.status\"}",
+            "{\"command\":\"eco.toggle\"}",
+            "{\"command\":\"eco.status\"}",
+            "{\"command\":\"eco.toggle\"}");
+
+        // All four exchanges run before any assertion, so only the FINAL
+        // config state is directly observable; the intermediate flip is
+        // proven by the status responses.
+        Assert.False(DataOf(responses[0]).GetProperty("enabled").GetBoolean());
+        Assert.True(DataOf(responses[1]).GetProperty("enabled").GetBoolean());
+        Assert.True(DataOf(responses[2]).GetProperty("enabled").GetBoolean());
+        Assert.False(DataOf(responses[3]).GetProperty("enabled").GetBoolean());
+        Assert.False(_config.EnableEcoQos);
     }
 
     [Fact]

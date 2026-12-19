@@ -33,7 +33,8 @@
   ранжирует открытые окна (иконка процесса + pin), ghost-окна (Enter
   возвращает приложение), закладки, Working Spaces, anchors, ярлыки меню
   «Пуск» (фоновая индексация) и быстрые команды холста (`Arrange Grid`,
-  `Refresh`, `Suspend Front`, `Toggle Edge Pan`, `Add Portal`, `Exit`).
+  `Refresh`, `Suspend Front`, `Toggle Edge Pan`, `Add Portal`, `Toggle EcoQoS`,
+  `Exit`).
   Префиксы: `@` — только окна, `:` — места, `>` — команды + запуск
   произвольной строки (`Run: ...`). Флаг `EnableFuzzyLauncher` (по умолчанию
   true); при `false` Alt+S работает как прежний поиск по окнам.
@@ -44,6 +45,12 @@
   камеры к реальному окну, СКМ/«×» — закрыть только портал; автозакрытие при
   уничтожении источника. Не перехватывает фокус, не виден в Alt+Tab. Точки
   входа также: лаунчер (`Add Portal`) и IPC `portal.add`/`portal.remove`.
+- **Тихий экорежим (EcoQoS)** (шаг 20): процесс, у которого ВСЕ отслеживаемые
+  окна дольше `EcoQosDelaySec` секунд вне всех мониторов, уходит в экономию
+  (exec-speed throttle); защита — foreground, pinned/`Fixed`, `ecoQosExclude`,
+  белый список, системные процессы, звук (шаг 17). Выход из приложения и
+  выключение флага восстанавливают все процессы. Входы: лаунчер
+  (`Toggle EcoQoS`), IPC `eco.status`/`eco.toggle`.
 - **Сессия** (шаги 7.1–7.3): усыпление окон при выходе, PNG-снимки,
   ghost-карточки, перезапуск (`RestoreWindowsMode`).
 - **Миникарт** (шаг 9.3): мониторы, закладки, Home, кластеры, призраки,
@@ -53,7 +60,7 @@
   геометрия, opacity, minimal-border, placement.
 - **Персистентность**: позиции окон, закладки, Home и anchors в
   `window_positions.json` (#16); возврат off-screen окон на мониторы при выходе (#17).
-- **IPC**: named pipe + CLI `--msg` (шаги 6.1–6.3, 7.x, 18, 25 — весь протокол).
+- **IPC**: named pipe + CLI `--msg` (шаги 6.1–6.3, 7.x, 18, 20, 25 — весь протокол + eco).
 - **Прочее из фаз 9.1–9.2**: `UnfocusedOpacity`, `FocusFollowsMouse`,
   `borderMode: minimal`.
 
@@ -172,6 +179,10 @@
 | `ZoomClickThreshold` | `0.5` | Неподвижный клик по окну в overview при zoom ниже порога → zoom к 1.0 с центрированием на окне. Нераспознанное значение → 0.5. |
 | `UnfocusedOpacity` | `1.0` | Альфа не-foreground окон; `1.0` = выкл. Кламп [0.1, 1.0]. Pinned/screen-fixed, maximized и rule-opacity окна пропускаются. |
 | `FocusFollowsMouse` | `false` | Фокус окна после 100 мс задержки курсора. Пропускает overview, Fixed-widgets и pass_mouse-окна. |
+| `EnableEcoQos` | `false` | EcoQoS-троттлинг (шаг 20): процесс с ВСЕМИ off-screen дольше `EcoQosDelaySec` секунд уходит в экономию. Защиты: foreground, pinned, `Fixed`-виджеты, `ecoQosExclude`-правила, системные процессы (explorer/dwm/csrss + свой pid), белый список. Входы: лаунчер «Toggle EcoQoS», IPC `eco.toggle`. Hot reload. |
+| `EcoQosDelaySec` | `15` | Grace-период off-screen для EcoQoS, секунды. Кламп 1–3600. Читается только при `EnableEcoQos=true`. |
+| `EcoQosLowerPriority` | `false` | Дополнительно понижать priority-класс до Below-Normal при троттлинге; исходный класс восстанавливается при снятии троттлинга или выключении флага. |
+| `EcoQosExcludeProcesses` | (пусто) | Белый список EcoQoS через запятую (имена процессов, `.exe` не обязателен): например `photoshop, blender, ffmpeg`. Hot reload. |
 | `Workspace1..Workspace5` | (нет) | Зоны Working Space `x,y` в мировых координатах. Не заданные слоты используют дефолтную раскладку (1=центр, 2=слева-верх, 3=справа-верх, 4=слева-низ, 5=справа-низ); строки появляются после переназначения (Shift+Ctrl+Alt+1–5). |
 
 ---
@@ -205,6 +216,7 @@
 | `opacity` | [0.1, 1.0], клампится |
 | `borderMode` | `default` \| `minimal` — снимает `WS_CAPTION` (шаг 9.2); только для явного `minimal` |
 | `placement` | `default` \| `auto` |
+| `ecoQosExclude` | `true`/`false` — исключает процесс из EcoQoS-троттлинга (шаг 20); если у ЛЮБОГО отслеживаемого окна процесса есть исключающее правило, весь процесс защищён |
 
 Совпавшие правила объединяются: позднейшее перекрывает ранние non-null поля;
 списки комбинаций сливаются с дедупликацией (первое вхождение, без учёта
@@ -321,13 +333,14 @@ AHK v2 и таблица статусов по командам — в **`docs\i
 гейт `EnableIpc=true` (перезапуск для смены), CLI
 `CanvasDesktop.exe --msg <command> [jsonArgs]` (коды выхода 0/1/2).
 
-Реализовано (шаг 25 закрыл весь протокол): `ping`, `state`, `pan`,
-`bookmark.get/set/jump/move`, `focus`, `move`, `resize`, `fit`, `fill`,
-`nudge`, `zoom`, `camera.set`, `rules.reload`, `screenshot`, `suspend`,
-`restore`, `portal.add`, `portal.remove`. `fullscreen` — retired-алиас
-`fit` (pseudo-fullscreen удалён из приложения; команда оставлена на проводе
-для старых скриптов). Команды с целью принимают `hwnd` или `pid`; каждая
-гейтится на своих зависимостях и без них отвечает `not_implemented`.
+Реализовано (шаг 25 закрыл весь протокол, шаг 20 добавил eco): `ping`,
+`state`, `pan`, `bookmark.get/set/jump/move`, `focus`, `move`, `resize`,
+`fit`, `fill`, `nudge`, `zoom`, `camera.set`, `rules.reload`, `screenshot`,
+`suspend`, `restore`, `portal.add`, `portal.remove`, `eco.status`,
+`eco.toggle`. `fullscreen` — retired-алиас `fit` (pseudo-fullscreen удалён
+из приложения; команда оставлена на проводе для старых скриптов). Команды с
+целью принимают `hwnd` или `pid`; каждая гейтится на своих зависимостях и
+без них отвечает `not_implemented`.
 
 ---
 

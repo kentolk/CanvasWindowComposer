@@ -141,6 +141,8 @@ public class IpcProtocolTests
             "rules.reload", "suspend", "restore",
             // portal.add/portal.remove were wired in step 18 (live DWM PiP portals).
             "portal.add", "portal.remove", "screenshot",
+            // eco.status/eco.toggle were wired in step 20 (EcoQoS throttling).
+            "eco.status", "eco.toggle",
         };
 
         Assert.Equal(expected, IpcProtocol.Commands);

@@ -46,6 +46,8 @@ internal static class IpcProtocol
         "bookmark.get", "bookmark.set", "bookmark.jump", "bookmark.move",
         "rules.reload", "suspend", "restore",
         "portal.add", "portal.remove", "screenshot",
+        // eco.status/eco.toggle were wired in step 20 (EcoQoS throttling).
+        "eco.status", "eco.toggle",
     };
 
     private static readonly HashSet<string> CommandSet = new(Commands, StringComparer.Ordinal);

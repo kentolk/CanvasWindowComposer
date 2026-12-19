@@ -25,6 +25,14 @@ GetQueueStatus
 GetCurrentProcess
 IsWow64Process
 
+// EcoQoS process throttling (step 20)
+OpenProcess
+CloseHandle
+SetProcessInformation
+GetPriorityClass
+SetPriorityClass
+PROCESS_INFORMATION_CLASS
+
 // System metrics (mouse curve)
 SystemParametersInfoW
 SYSTEM_PARAMETERS_INFO_ACTION

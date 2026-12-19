@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Text.Json;
@@ -19,9 +20,10 @@ namespace CanvasDesktop;
 /// Wired commands (step 25): the full protocol surface — ping, state, pan,
 /// focus, move, resize, fit/fill/fullscreen, nudge, zoom, camera.set,
 /// bookmark.get/set/jump/move, rules.reload, suspend, restore, portal.add/
-/// portal.remove, screenshot. Every command that needs a service answers
-/// <see cref="IpcProtocol.NotImplemented"/> when that service was not
-/// supplied, so the headless test harnesses keep deciding what is wired.
+/// portal.remove, screenshot — plus step 20's eco.status/eco.toggle. Every
+/// command that needs a service answers <see cref="IpcProtocol.NotImplemented"/>
+/// when that service was not supplied, so the headless test harnesses keep
+/// deciding what is wired.
 /// </summary>
 internal sealed class IpcDispatcher
 {
@@ -39,13 +41,15 @@ internal sealed class IpcDispatcher
     private readonly IInputRouter? _input;
     private readonly Action<IntPtr>? _setForeground;
     private readonly string? _snapshotsDir;
+    private readonly EcoQosService? _eco;
     private readonly SynchronizationContext? _uiContext;
 
     public IpcDispatcher(Canvas canvas, WorkspaceManager workspaces, WindowPositionStore positions,
         SuspendService suspend, PortalManager? portals = null,
         WindowManager? windows = null, CanvasNavigator? navigator = null, IWindowApi? api = null,
         ISnapshotCapture? capture = null, IInputRouter? input = null,
-        Action<IntPtr>? setForeground = null, string? snapshotsDir = null)
+        Action<IntPtr>? setForeground = null, string? snapshotsDir = null,
+        EcoQosService? eco = null)
     {
         _canvas = canvas;
         _workspaces = workspaces;
@@ -59,6 +63,7 @@ internal sealed class IpcDispatcher
         _input = input;
         _setForeground = setForeground;
         _snapshotsDir = snapshotsDir;
+        _eco = eco;
         _uiContext = SynchronizationContext.Current;
     }
 
@@ -135,6 +140,13 @@ internal sealed class IpcDispatcher
 
             case "screenshot":
                 return Screenshot(request);
+
+            // Step 20: EcoQoS status and toggle.
+            case "eco.status":
+                return EcoStatus();
+
+            case "eco.toggle":
+                return EcoToggle();
 
             default:
                 return IpcProtocol.Fail(IpcProtocol.NotImplemented);
@@ -523,6 +535,44 @@ internal sealed class IpcDispatcher
                 DateTime.Now.ToString("yyyyMMdd-HHmmss-fff", CultureInfo.InvariantCulture) + ".png");
             File.WriteAllBytes(path, bytes);
             return IpcProtocol.Ok(CloneElement(JsonSerializer.Serialize(new { path })));
+        });
+    }
+
+    // ==================== EcoQoS (step 20) ====================
+
+    /// <summary>
+    /// 'eco.status': feature state plus the currently throttled processes.
+    /// Read-only but still marshalled — the throttle bookkeeping lives on
+    /// the UI thread's timer.
+    /// </summary>
+    private IpcResponse EcoStatus()
+    {
+        if (_eco is null) return IpcProtocol.Fail(IpcProtocol.NotImplemented);
+        return RunOnUi(() =>
+        {
+            var throttled = new List<uint>(_eco.ThrottledPids);
+            return IpcProtocol.Ok(CloneElement(JsonSerializer.Serialize(new
+            {
+                enabled = _eco.Enabled,
+                delaySec = _eco.DelaySec,
+                lowerPriority = _eco.LowerPriority,
+                throttled,
+            })));
+        });
+    }
+
+    /// <summary>
+    /// 'eco.toggle': flip EnableEcoQos (persisted through the config, the
+    /// same path the tray and the launcher command use) and re-apply the
+    /// service. 'data': the new 'enabled' value.
+    /// </summary>
+    private IpcResponse EcoToggle()
+    {
+        if (_eco is null) return IpcProtocol.Fail(IpcProtocol.NotImplemented);
+        return RunOnUi(() =>
+        {
+            bool enabled = _eco.ToggleEnabled();
+            return IpcProtocol.Ok(CloneElement(JsonSerializer.Serialize(new { enabled })));
         });
     }
 

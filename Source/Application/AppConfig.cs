@@ -124,6 +124,39 @@ internal interface IAppConfig
     int PeekHoldDelayMs { get; }
 
     /// <summary>
+    /// EcoQoS (step 20): when on, a process whose EVERY tracked window has
+    /// been off-screen for EcoQosDelaySec is throttled to EcoQoS execution
+    /// speed. Protected: foreground, on-screen, pinned/Fixed-widget and
+    /// rule-excluded windows, processes with audio (step 17), system
+    /// processes (explorer, dwm, csrss), the app itself and
+    /// EcoQosExcludeProcesses. Persisted as EnableEcoQos= in config.ini.
+    /// </summary>
+    bool EnableEcoQos { get; }
+
+    /// <summary>
+    /// How long every window of a process must stay off-screen before its
+    /// EcoQoS throttle kicks in (seconds, clamped to 1..3600). Only read
+    /// while EnableEcoQos is on. Default 15; persisted as EcoQosDelaySec=.
+    /// </summary>
+    int EcoQosDelaySec { get; }
+
+    /// <summary>
+    /// EcoQoS (step 20): when on, a throttled process also drops to the
+    /// Below-normal priority class; the original class is saved and restored
+    /// with the throttle. Default false; persisted as EcoQosLowerPriority=.
+    /// </summary>
+    bool EcoQosLowerPriority { get; }
+
+    /// <summary>
+    /// Comma-separated process names EcoQoS never throttles (e.g.
+    /// "Photoshop, blender, ffmpeg, msbuild"). Case-insensitive, '.exe'
+    /// suffix optional. Default empty; persisted as EcoQosExcludeProcesses=.
+    /// </summary>
+    string EcoQosExcludeProcesses { get; }
+
+    void SetEnableEcoQos(bool value);
+
+    /// <summary>
     /// Named-pipe IPC server: when on, the app listens for one-line JSON
     /// commands from external tools (the --msg CLI). Read at startup only —
     /// flipping it in config.ini needs an app restart. Default true;
@@ -277,6 +310,10 @@ internal sealed class AppConfig : IAppConfig, IDisposable
     public bool EnableHoldAndDive { get; private set; }
     public bool EnableHoldToPeek { get; private set; }
     public int PeekHoldDelayMs { get; private set; } = PeekController.DefaultHoldDelayMs;
+    public bool EnableEcoQos { get; private set; }
+    public int EcoQosDelaySec { get; private set; } = 15;
+    public bool EcoQosLowerPriority { get; private set; }
+    public string EcoQosExcludeProcesses { get; private set; } = "";
     public bool EnableIpc { get; private set; } = true;
     public string WindowPlacement { get; private set; } = "default";
     public bool DisableFitHotkey { get; private set; }
@@ -340,6 +377,12 @@ internal sealed class AppConfig : IAppConfig, IDisposable
         EnableHoldToPeek = GetBool(values, "EnableHoldToPeek", defaultValue: false);
         PeekHoldDelayMs = GetInt(values, "PeekHoldDelayMs",
             defaultValue: PeekController.DefaultHoldDelayMs, min: 50, max: 2000);
+        EnableEcoQos = GetBool(values, "EnableEcoQos", defaultValue: false);
+        EcoQosDelaySec = GetInt(values, "EcoQosDelaySec",
+            defaultValue: 15, min: 1, max: 3600);
+        EcoQosLowerPriority = GetBool(values, "EcoQosLowerPriority", defaultValue: false);
+        EcoQosExcludeProcesses = values.TryGetValue("EcoQosExcludeProcesses", out string? ecoExclude)
+            ? ecoExclude.Trim() : "";
         EnableIpc = GetBool(values, "EnableIpc", defaultValue: true);
         WindowPlacement = ParseWindowPlacement(values);
         DisableFitHotkey = GetBool(values, "DisableFitHotkey", defaultValue: false);
@@ -472,6 +515,12 @@ internal sealed class AppConfig : IAppConfig, IDisposable
     {
         EnableCursorPan = value;
         WriteBool("EnableCursorPan", value);
+    }
+
+    public void SetEnableEcoQos(bool value)
+    {
+        EnableEcoQos = value;
+        WriteBool("EnableEcoQos", value);
     }
 
 
@@ -627,6 +676,20 @@ internal sealed class AppConfig : IAppConfig, IDisposable
 ; it permanent; Esc restores the pre-hold camera.
 ;EnableHoldToPeek=false
 ;PeekHoldDelayMs=220
+
+; EcoQoS (step 20): while on, a process whose every tracked window stays
+; off-screen for EcoQosDelaySec is throttled to EcoQoS execution speed.
+; Protected: foreground/on-screen/pinned/Fixed-widget windows, rule-excluded
+; windows (ecoQosExclude in window_rules.json), processes with audio (step
+; 17), system processes (explorer, dwm, csrss), the app itself and
+; EcoQosExcludeProcesses (comma-separated, e.g. Photoshop, Blender, ffmpeg,
+; build tools). EcoQosLowerPriority additionally drops throttled processes
+; to Below-normal priority; the original class returns with the throttle.
+; Hot reload applies — no restart needed.
+;EnableEcoQos=false
+;EcoQosDelaySec=15
+;EcoQosLowerPriority=false
+;EcoQosExcludeProcesses=
 
 ; IPC server: while on, the app listens on the CanvasDesktop named pipe for
 ; one-line JSON commands from external tools (--msg CLI). On by default;

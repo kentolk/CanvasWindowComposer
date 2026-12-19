@@ -53,6 +53,13 @@ internal sealed class WindowRule
 
     /// <summary>'default' | 'auto'.</summary>
     public string? Placement { get; set; }
+
+    /// <summary>
+    /// True keeps the window's process out of the EcoQoS throttle (step 20):
+    /// when ANY window of a process carries an excluding rule, the whole
+    /// process is protected while that window is tracked.
+    /// </summary>
+    public bool? EcoQosExclude { get; set; }
 }
 
 /// <summary>
@@ -112,6 +119,7 @@ internal static class WindowRuleMatcher
             if (rule.Opacity.HasValue) effective.Opacity = rule.Opacity;
             if (rule.BorderMode is not null) effective.BorderMode = rule.BorderMode;
             if (rule.Placement is not null) effective.Placement = rule.Placement;
+            if (rule.EcoQosExclude.HasValue) effective.EcoQosExclude = rule.EcoQosExclude;
 
             MergeCombos(ref mouseCombos, rule.PassMouseCombos);
             MergeCombos(ref keyCombos, rule.PassKeyCombos);

@@ -36,6 +36,7 @@ internal sealed class TrayApp : ApplicationContext
     private readonly EdgePanService _edgePan;
     private readonly FocusFollowMouseService _focusFollow;
     private readonly SuspendService _suspend;
+    private readonly EcoQosService _eco;
     private readonly IpcServer? _ipc;
     private readonly DesktopWallpaperHost? _wallpaper;
     private bool _enabled = true;
@@ -85,18 +86,24 @@ internal sealed class TrayApp : ApplicationContext
             _canvas, winApi, _config, _clock,
             () => _overview.CurrentMode == OverviewMode.Hidden,
             windowMetadata, rulesStore);
+        // EcoQoS (step 20): built before the IPC dispatcher so eco.status /
+        // eco.toggle can reach it; the timer only runs while the flag is on.
+        _eco = new EcoQosService(_canvas, winApi, _screens, _config,
+            new Win32ProcessThrottleApi(), _clock, windowMetadata, rulesStore);
         _input.ToggleCursorPanHotkey += OnToggleCursorPan;
         _input.PortalHotkey += OnPortalHotkey;
         _input.PeekHotkey += OnPeekHotkey;
         // Startup-gated (EnableIpc): flipping the flag needs an app restart.
         // Step 25 wiring: window landing, layout toggles, pid resolution,
-        // screenshot capture and rules reload all come from the live services.
+        // screenshot capture and rules reload all come from the live services;
+        // step 20 adds eco.status/eco.toggle on the EcoQoS service.
         if (_config.EnableIpc)
             _ipc = new IpcServer(new IpcDispatcher(_canvas, _workspaces, positionsStore, _suspend, _portal,
                 windows: _wm, navigator: _navigator, api: winApi, capture: new WindowSnapshotCapture(),
                 input: _input,
                 setForeground: hWnd => PInvoke.SetForegroundWindow((HWND)hWnd),
-                snapshotsDir: _suspend.SnapshotsDir));
+                snapshotsDir: _suspend.SnapshotsDir,
+                eco: _eco));
 
         // Startup-gated (EnableInfiniteWallpaper): flipping the flag needs an
         // app restart, same as IPC. Failures log and leave the desktop alone.
@@ -339,8 +346,19 @@ internal sealed class TrayApp : ApplicationContext
             case LauncherCommands.SuspendFront: _suspend.SuspendFrontWindow(); break;
             case LauncherCommands.ToggleEdgePan: OnToggleCursorPan(); break;
             case LauncherCommands.PortalAdd: _portal.AddPortalAtCursor(); break;
+            case LauncherCommands.ToggleEcoQos: OnToggleEcoQos(); break;
             case LauncherCommands.Exit: OnExit(null, EventArgs.Empty); break;
         }
+    }
+
+    /// <summary>
+    /// Launcher command: flip the EcoQoS flag (persisted through the config,
+    /// hot reload re-applies the service) — the same path IPC eco.toggle
+    /// takes through EcoQosService.ToggleEnabled.
+    /// </summary>
+    private void OnToggleEcoQos()
+    {
+        _eco.ToggleEnabled();
     }
 
     private static void LaunchPath(string? path)
@@ -380,6 +398,9 @@ internal sealed class TrayApp : ApplicationContext
         _input.PeekHotkey -= OnPeekHotkey;
         _edgePan.Dispose();
         _focusFollow.Dispose();
+        // EcoQoS restore must happen while the Win32 api is untouched: every
+        // throttled process leaves EcoQoS on shutdown, no exclusions.
+        _eco.Dispose();
         // Portals close their DWM thumbnails before the navigator they fly
         // through is disposed.
         _portal.Dispose();

@@ -20,6 +20,10 @@ internal sealed class FakeAppConfig : IAppConfig
     public bool EnableHoldAndDive { get; set; }
     public bool EnableHoldToPeek { get; set; }
     public int PeekHoldDelayMs { get; set; } = PeekController.DefaultHoldDelayMs;
+    public bool EnableEcoQos { get; set; }
+    public int EcoQosDelaySec { get; set; } = 15;
+    public bool EcoQosLowerPriority { get; set; }
+    public string EcoQosExcludeProcesses { get; set; } = "";
     public bool EnableIpc { get; set; } = true;
     public string WindowPlacement { get; set; } = "default";
     public bool DisableFitHotkey { get; set; }
@@ -54,6 +58,12 @@ internal sealed class FakeAppConfig : IAppConfig
     public void SetWorkspacePosition(int slot, double x, double y)
     {
         _workspaces[slot] = (x, y);
+    }
+
+    public void SetEnableEcoQos(bool value)
+    {
+        EnableEcoQos = value;
+        RaiseChanged();
     }
 
     public event Action? Changed;

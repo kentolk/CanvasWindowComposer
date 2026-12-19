@@ -60,9 +60,9 @@ internal enum LauncherScope
 }
 
 /// <summary>
-/// Quick canvas commands the launcher can run. "Toggle EcoQoS" and scene
-/// switching from the step 14 spec are deliberately absent: EcoQoS is
-/// roadmap step 20 and scenes are step 22 — neither exists in this branch.
+/// Quick canvas commands the launcher can run. Scene switching from the
+/// step 14 spec is deliberately absent: scenes are roadmap step 22 and do
+/// not exist in this branch yet.
 /// </summary>
 internal static class LauncherCommands
 {
@@ -71,6 +71,7 @@ internal static class LauncherCommands
     public const string SuspendFront = "suspend-front";
     public const string ToggleEdgePan = "toggle-edge-pan";
     public const string PortalAdd = "portal-add";
+    public const string ToggleEcoQos = "toggle-eco-qos";
     public const string Exit = "exit";
 
     public static IReadOnlyList<(string Id, string Display)> All { get; } =
@@ -81,6 +82,7 @@ internal static class LauncherCommands
             (SuspendFront, "Suspend Front Window"),
             (ToggleEdgePan, "Toggle Edge Pan"),
             (PortalAdd, "Add Portal (Window Under Cursor)"),
+            (ToggleEcoQos, "Toggle EcoQoS"),
             (Exit, "Exit"),
         };
 }

@@ -103,11 +103,13 @@ pinned, minimized or untracked windows.
 | `portal.add` | `pid` (int, required) | implemented | opens a live DWM PiP portal for that process's window — the canvas-tracked one with the highest Z-order, else its first manageable window. Idempotent: a portal already mirroring the chosen window answers `ok`. `bad_request` for a missing/non-positive/non-int `pid`; `not_found` when the process has no usable window |
 | `portal.remove` | optional `pid` (int) | implemented | removes every portal mirroring that process; without `pid`, all portals. `data`: `removed` (count actually removed). `not_found` when nothing was removed; `bad_request` for a malformed `pid` |
 | `screenshot` | optional `hwnd`/`pid` | implemented | captures the window's pixels (PNG) into the snapshots directory (`%APPDATA%\CanvasWindowComposer\snapshots\`); `data`: `path`. `not_found` when the target does not resolve or the capture is refused (minimized, protected or cloaked window) |
+| `eco.status` | — | implemented | EcoQoS state; `data`: `enabled`, `delaySec`, `lowerPriority`, `throttled` (array of process ids currently throttled) |
+| `eco.toggle` | — | implemented | flips `EnableEcoQos` (same path as the tray/launcher toggle) and re-applies the service; `data`: `enabled` (the new value) |
 
 Every command above answers `not_implemented` when the running build does not
 carry its wiring (e.g. an `EnableIpc=false` restart never reaches the server at
-all). `eco.*`, `shade.*` and `scene.*` commands will arrive with the companion
-roadmap steps — they are not part of this protocol revision yet.
+all). `shade.*` and `scene.*` commands will arrive with the companion roadmap
+steps (21/22) — they are not part of this protocol revision yet.
 
 ## Examples
 
@@ -136,6 +138,8 @@ CanvasDesktop.exe --msg suspend
 CanvasDesktop.exe --msg restore "{\"pid\":1234}"
 CanvasDesktop.exe --msg portal.add "{\"pid\":1234}"
 CanvasDesktop.exe --msg portal.remove "{\"pid\":1234}"
+CanvasDesktop.exe --msg eco.status
+CanvasDesktop.exe --msg eco.toggle
 echo %ERRORLEVEL%
 ```
 

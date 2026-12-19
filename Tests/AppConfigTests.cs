@@ -128,6 +128,10 @@ public class AppConfigTests
         Assert.Equal(0.5, config.ZoomClickThreshold);
         Assert.Equal(1.0, config.UnfocusedOpacity);
         Assert.False(config.FocusFollowsMouse);
+        Assert.False(config.EnableEcoQos);
+        Assert.Equal(15, config.EcoQosDelaySec);
+        Assert.False(config.EcoQosLowerPriority);
+        Assert.Equal("", config.EcoQosExcludeProcesses);
     }
 
     [Fact]
@@ -160,7 +164,11 @@ public class AppConfigTests
             "WallpaperShaderPath=shaders\\custom.hlsl",
             "ZoomClickThreshold=0.25",
             "UnfocusedOpacity=0.85",
-            "FocusFollowsMouse=true"));
+            "FocusFollowsMouse=true",
+            "EnableEcoQos=true",
+            "EcoQosDelaySec=45",
+            "EcoQosLowerPriority=true",
+            "EcoQosExcludeProcesses=spotify, chrome"));
 
         Assert.True(config.DisableSearch);
         Assert.True(config.DisableAltPan);
@@ -188,6 +196,22 @@ public class AppConfigTests
         Assert.Equal(0.25, config.ZoomClickThreshold);
         Assert.Equal(0.85, config.UnfocusedOpacity);
         Assert.True(config.FocusFollowsMouse);
+        Assert.True(config.EnableEcoQos);
+        Assert.Equal(45, config.EcoQosDelaySec);
+        Assert.True(config.EcoQosLowerPriority);
+        Assert.Equal("spotify, chrome", config.EcoQosExcludeProcesses);
+    }
+
+    [Fact]
+    public void ApplyValues_EcoQosDelaySec_ClampsToDocumentedRange()
+    {
+        var low = new AppConfig();
+        low.ApplyValues(Parse("EcoQosDelaySec=0"));
+        Assert.Equal(1, low.EcoQosDelaySec);
+
+        var high = new AppConfig();
+        high.ApplyValues(Parse("EcoQosDelaySec=99999"));
+        Assert.Equal(3600, high.EcoQosDelaySec);
     }
 
     // ==================== GRID COLUMNS (non-boolean setting) ====================
