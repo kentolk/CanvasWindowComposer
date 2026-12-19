@@ -15,6 +15,7 @@ public class WorkspaceManagerTests
         public FakeInputRouter Input = new();
         public FakeScreens Screens = new() { PrimaryWa = new ScreenRect(0, 0, 1920, 1080) };
         public FakeAppConfig Config = new();
+        public FakeClock Clock = new();
         public WindowManager Wm;
         public WorkspaceManager Workspaces;
         public IntPtr Foreground = IntPtr.Zero;
@@ -22,10 +23,20 @@ public class WorkspaceManagerTests
 
         public Harness(WindowPositionStore? positions = null, ClusterGroupStore? groups = null)
         {
-            Wm = new WindowManager(Canvas, Api, Config, Input, new FakeClock());
+            Wm = new WindowManager(Canvas, Api, Config, Input, Clock);
             Workspaces = new WorkspaceManager(
-                Canvas, Wm, Input, Screens, Config, () => Foreground, positions, groups: groups);
+                Canvas, Wm, Input, Screens, Config, () => Foreground, positions, groups: groups, clock: Clock);
             Workspaces.ZonesChanged += () => ZonesChangedCount++;
+        }
+
+        /// <summary>
+        /// Drive the teleport flight to its landing: the fake clock jumps past
+        /// the flight duration and one manual frame finishes the run.
+        /// </summary>
+        public void CompleteTeleportFlight()
+        {
+            Clock.Advance(WorkspaceManager.TeleportFlightMs * 4);
+            Workspaces.AdvanceTeleportFlight();
         }
 
         public void Dispose()
@@ -80,6 +91,7 @@ public class WorkspaceManagerTests
         using var h = new Harness();
 
         h.Input.RaiseWorkspaceTeleport(1);
+        h.CompleteTeleportFlight();
 
         // Teleport is pan-only: the zoom the user had stays untouched (it used
         // to zoom-fit the zone, shrinking every window on screen).
@@ -95,6 +107,7 @@ public class WorkspaceManagerTests
         using var h = new Harness();
 
         h.Input.RaiseWorkspaceTeleport(2);
+        h.CompleteTeleportFlight();
 
         var (zx, zy) = WorkingSpaces.DefaultPosition(2);
         var (vx, vy, vw, vh) = h.Canvas.GetViewport(1920, 1080);
@@ -110,6 +123,7 @@ public class WorkspaceManagerTests
         h.Canvas.SetView(0, 0, 0.5);
 
         h.Input.RaiseWorkspaceTeleport(1);
+        h.CompleteTeleportFlight();
 
         // Whatever zoom the user had is kept; only the position changes.
         Assert.Equal(0.5, h.Canvas.Zoom);
@@ -133,6 +147,34 @@ public class WorkspaceManagerTests
         Assert.Equal(1.0, h.Canvas.Zoom);
     }
 
+    [Fact]
+    public void Teleport_FliesTheCameraInsteadOfSnapping()
+    {
+        using var h = new Harness();
+        h.Canvas.SetCamera(-4000, 0);
+
+        var (zx, _) = WorkingSpaces.DefaultPosition(2);
+        // ZoneCamera for slot 2 at zoom 1 on a 1920-wide primary view.
+        double targetX = zx + WorkingSpaces.ZoneW / 2 - 1920.0 / 2 - 1920;
+
+        h.Input.RaiseWorkspaceTeleport(2);
+
+        // The flight has started but no frame ticked yet: the camera still
+        // sits at its launch point — no snap happened.
+        Assert.Equal(-4000, h.Canvas.CamX);
+
+        // Mid-flight: the camera travels toward the zone but has not arrived.
+        h.Clock.Advance(WorkspaceManager.TeleportFlightMs / 2);
+        h.Workspaces.AdvanceTeleportFlight();
+        Assert.True(h.Canvas.CamX != -4000);
+        Assert.True(h.Canvas.CamX != targetX);
+
+        // Completion lands exactly on the zone camera position.
+        h.Clock.Advance(WorkspaceManager.TeleportFlightMs);
+        h.Workspaces.AdvanceTeleportFlight();
+        Assert.Equal(targetX, h.Canvas.CamX);
+    }
+
     // ============ Reassign ============
 
     [Fact]
@@ -150,6 +192,7 @@ public class WorkspaceManagerTests
 
         h.Canvas.SetCamera(0, 0);
         h.Input.RaiseWorkspaceTeleport(3);
+        h.CompleteTeleportFlight();
 
         var (vx, vy, vw, vh) = h.Canvas.GetViewport(1920, 1080);
         Assert.Equal(1234 + WorkingSpaces.ZoneW / 2 - 1920, vx + vw / 2);

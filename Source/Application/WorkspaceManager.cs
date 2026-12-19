@@ -6,9 +6,9 @@ namespace CanvasDesktop;
 /// <summary>
 /// Working Spaces: five predefined 5760x1080 zones (see <see cref="WorkingSpaces"/>).
 ///
-/// - Shift+Alt+1-5 snaps the camera so the zone fills/centers the viewport;
-///   with EnableHoldToPeek on, holding the same combo previews the zone and
-///   releasing flies back, a short tap still teleports.
+/// - Shift+Alt+1-5 flies the camera (a very fast glide) so the zone fills/
+///   centers the viewport; with EnableHoldToPeek on, holding the same combo
+///   previews the zone and releasing flies back, a short tap still teleports.
 /// - Ctrl+Alt+1-5 moves the focused window into the zone (move only — the
 ///   camera stays put).
 /// - Shift+Ctrl+Alt+1-5 reassigns the zone to the current camera position,
@@ -44,6 +44,18 @@ internal sealed class WorkspaceManager : IDisposable
     private uint _peekPollVk;
     private Action? _peekOnShortPress;
 
+    // Workspace teleport flight: Shift+Alt+1-5 used to snap the camera; the
+    // user asked for a very fast glide instead. Same passive-animator plus
+    // frame-timer pattern as the navigator's fly-to-window.
+    public const long TeleportFlightMs = 100;
+    private const int TeleportFrameIntervalMs = 16;
+
+    private readonly CameraAnimator _teleportAnimator;
+    private readonly System.Windows.Forms.Timer _teleportFrameTimer;
+    // Placeholder until the first flight starts; never read while idle.
+    private CameraPoint _teleportDestination = new("Idle", 0, 0, 1);
+    private bool _teleportResumeReconcile;
+
     /// <summary>Raised when a zone position changes, so the minimap redraws its borders.</summary>
     public event Action? ZonesChanged;
 
@@ -56,7 +68,8 @@ internal sealed class WorkspaceManager : IDisposable
         Func<IntPtr>? getForeground = null,
         WindowPositionStore? positions = null,
         Action<CameraPoint, CameraPoint>? moveDraggedWindow = null,
-        ClusterGroupStore? groups = null)
+        ClusterGroupStore? groups = null,
+        IClock? clock = null)
     {
         _canvas = canvas;
         _wm = wm;
@@ -82,6 +95,10 @@ internal sealed class WorkspaceManager : IDisposable
         _peekFrameTimer = new System.Windows.Forms.Timer { Interval = PeekFrameIntervalMs };
         _peekFrameTimer.Tick += OnPeekFrameTick;
         _peek.HoldThresholdReached += OnPeekThresholdReached;
+
+        _teleportAnimator = new CameraAnimator(_canvas, clock);
+        _teleportFrameTimer = new System.Windows.Forms.Timer { Interval = TeleportFrameIntervalMs };
+        _teleportFrameTimer.Tick += OnTeleportFrameTick;
         // Intervention (wheel / pan / click) turns a live peek into a permanent
         // move; Esc restores the pre-hold camera. Both are guarded by the
         // controller's phase, so the subscriptions cost nothing when idle.
@@ -126,22 +143,64 @@ internal sealed class WorkspaceManager : IDisposable
     private void OnHomeToggle() => ToggleHome();
 
     /// <summary>
-    /// Pan the camera so zone <paramref name="slot"/> is centered in the
-    /// primary working area. The current zoom is kept — teleporting used to
-    /// zoom-fit the zone, which shrank every window on screen. Snap, not
-    /// glide: the whole view changes at once, so an eased camera would only
-    /// muddy it.
+    /// Glide the camera so zone <paramref name="slot"/> is centered in the
+    /// primary working area — a very fast flight (<see cref="TeleportFlightMs"/>),
+    /// at the user's request; it used to snap. The current zoom is kept —
+    /// teleporting used to zoom-fit the zone, which shrank every window on screen.
     /// </summary>
     public void Teleport(int slot)
     {
         if (slot < 1 || slot > WorkingSpaces.SlotCount) return;
 
         var (camX, camY) = ZoneCamera(slot);
-
-        // ApplyLayout pushes position AND size, so the snap is immediate even
-        // though the camera-changed reproject is throttled.
-        ApplyCameraJump(new CameraPoint("Workspace", camX, camY, _canvas.Zoom), moveDraggedWindow: true);
+        StartTeleportFlight(new CameraPoint("Workspace", camX, camY, _canvas.Zoom));
     }
+
+    private void StartTeleportFlight(CameraPoint destination)
+    {
+        // Capture the pre-flight reconcile state only when starting from
+        // idle: a retarget mid-flight must not record our own suspension as
+        // the state to restore.
+        if (!_teleportAnimator.IsAnimating)
+            _teleportResumeReconcile = _wm.SuspendReconcile;
+
+        _teleportDestination = destination;
+        _wm.SuspendReconcile = true;
+        var current = new CameraPoint("Current", _canvas.CamX, _canvas.CamY, _canvas.Zoom);
+        _moveDraggedWindow?.Invoke(current, destination);
+        _teleportAnimator.AnimateTo(destination.X, destination.Y, TeleportFlightMs);
+        _teleportFrameTimer.Start();
+    }
+
+    private void OnTeleportFrameTick(object? sender, EventArgs e)
+    {
+        if (!_teleportAnimator.IsAnimating)
+        {
+            // Stray tick (the timer stops one message late): nothing in flight.
+            _teleportFrameTimer.Stop();
+            return;
+        }
+
+        if (_teleportAnimator.Tick())
+        {
+            // Async + transient: hand the batch to the projection worker
+            // rather than blocking the UI thread mid-flight (navigator pattern).
+            _wm.Reproject(isAsync: true, isTransient: true);
+            return;
+        }
+
+        _teleportFrameTimer.Stop();
+        // Land exactly on the destination. The zoom stays whatever the user
+        // has (a wheel during the flight wins); flipping the suspension back
+        // runs the catch-up reconcile.
+        _canvas.SetView(_teleportDestination.X, _teleportDestination.Y, _canvas.Zoom);
+        _wm.ApplyLayout();
+        _canvas.Commit();
+        _wm.SuspendReconcile = _teleportResumeReconcile;
+    }
+
+    /// <summary>Drive one teleport-flight frame by hand (headless tests).</summary>
+    internal void AdvanceTeleportFlight() => OnTeleportFrameTick(null, EventArgs.Empty);
 
     /// <summary>
     /// Camera position that lands zone <paramref name="slot"/> in the primary
@@ -551,5 +610,17 @@ internal sealed class WorkspaceManager : IDisposable
         _peekPollTimer.Dispose();
         _peekFrameTimer.Stop();
         _peekFrameTimer.Dispose();
+
+        // A flight interrupted by dispose still lands on its destination, so
+        // the camera is never left half-way with the suspension in place.
+        if (_teleportAnimator.IsAnimating)
+        {
+            _teleportAnimator.Cancel();
+            _canvas.SetView(_teleportDestination.X, _teleportDestination.Y, _canvas.Zoom);
+            _wm.ApplyLayout();
+            _wm.SuspendReconcile = _teleportResumeReconcile;
+        }
+        _teleportFrameTimer.Stop();
+        _teleportFrameTimer.Dispose();
     }
 }
