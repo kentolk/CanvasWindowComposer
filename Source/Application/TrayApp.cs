@@ -32,6 +32,7 @@ internal sealed class TrayApp : ApplicationContext
     private readonly WorkspaceManager _workspaces;
     private readonly WindowGestureCoordinator _gestures;
     private readonly EdgePanService _edgePan;
+    private readonly FocusFollowMouseService _focusFollow;
     private readonly SuspendService _suspend;
     private readonly IpcServer? _ipc;
     private readonly DesktopWallpaperHost? _wallpaper;
@@ -74,6 +75,10 @@ internal sealed class TrayApp : ApplicationContext
         _workspaces = new WorkspaceManager(_canvas, _wm, _input, _screens, _config,
             positions: positionsStore, moveDraggedWindow: _gestures.MoveDraggedWindowWithCamera);
         _edgePan = new EdgePanService(_canvas, _wm, _screens, _config, _input, _gestures, _clock);
+        _focusFollow = new FocusFollowMouseService(
+            _canvas, winApi, _config, _clock,
+            () => _overview.CurrentMode == OverviewMode.Hidden,
+            windowMetadata, rulesStore);
         _input.ToggleCursorPanHotkey += OnToggleCursorPan;
         // Startup-gated (EnableIpc): flipping the flag needs an app restart.
         if (_config.EnableIpc)
@@ -266,6 +271,7 @@ internal sealed class TrayApp : ApplicationContext
         _ipc?.Dispose();
         _input.ToggleCursorPanHotkey -= OnToggleCursorPan;
         _edgePan.Dispose();
+        _focusFollow.Dispose();
         _gestures.Dispose();
         _foreground.Dispose();
         _input.Dispose();

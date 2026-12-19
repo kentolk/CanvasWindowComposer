@@ -38,6 +38,11 @@ internal sealed class WindowManager : IDisposable
     // original GWL_EXSTYLE on Reset/Dispose.
     private readonly HashSet<IntPtr> _opacityApplied = new();
 
+    // Unfocused windows carrying the UnfocusedOpacity dim (step 9.1), with
+    // the alpha actually applied so a sweep never re-sends it. Disjoint from
+    // _opacityApplied: rule-opacity windows are skipped by the policy.
+    private readonly Dictionary<IntPtr, byte> _unfocusedAlpha = new();
+
     // Track last projected screen positions to detect manual moves
     private readonly Dictionary<IntPtr, (int x, int y, int w, int h)> _lastScreen = new();
 
@@ -135,6 +140,8 @@ internal sealed class WindowManager : IDisposable
         input.WindowFocused   += OnWindowFocusedEvent;
         input.AltTabStarted   += OnAltTabStarted;
         input.AltTabEnded     += OnAltTabEnded;
+
+        config.Changed += OnUnfocusedConfigChanged;
     }
 
     /// <summary>Background tick for window discovery + stale removal.</summary>
@@ -163,7 +170,9 @@ internal sealed class WindowManager : IDisposable
         _input.AltTabStarted   -= OnAltTabStarted;
         _input.AltTabEnded     -= OnAltTabEnded;
 
+        _config.Changed -= OnUnfocusedConfigChanged;
         RestoreRuleOpacity();
+        RestoreUnfocusedAlpha();
         _projection?.Dispose();
     }
 
@@ -174,6 +183,51 @@ internal sealed class WindowManager : IDisposable
             _win32.SetWindowOpacity(hWnd, 255);
         _opacityApplied.Clear();
     }
+
+    /// <summary>The unfocused dim (step 9.1) is transient too: hand windows back fully opaque.</summary>
+    private void RestoreUnfocusedAlpha()
+    {
+        foreach (var hWnd in _unfocusedAlpha.Keys)
+            _win32.SetWindowOpacity(hWnd, 255);
+        _unfocusedAlpha.Clear();
+    }
+
+    /// <summary>
+    /// Step 9.1 unfocused dimming: apply UnfocusedOpacity to every tracked
+    /// window except the foreground one, skipping pinned/screen-fixed,
+    /// maximized (this codebase's fullscreen-equivalent) and rule-opacity
+    /// managed windows. alpha=255 restores a window's own extended style, so
+    /// refocusing, disabling the feature or removing the window is a full
+    /// hand-back.
+    /// </summary>
+    private void ApplyUnfocusedAlpha()
+    {
+        IntPtr foreground = _win32.GetForegroundWindow();
+
+        foreach (var (hWnd, world) in _canvas.Windows)
+        {
+            byte? target = hWnd == foreground
+                ? null
+                : UnfocusedAlphaPolicy.TargetAlpha(
+                    _config.UnfocusedOpacity,
+                    world.PinnedToScreen,
+                    _canvas.IsMaximized(hWnd),
+                    _opacityApplied.Contains(hWnd));
+
+            if (target is null)
+            {
+                if (_unfocusedAlpha.Remove(hWnd))
+                    _win32.SetWindowOpacity(hWnd, 255);
+            }
+            else if (!_unfocusedAlpha.TryGetValue(hWnd, out byte current) || current != target.Value)
+            {
+                _unfocusedAlpha[hWnd] = target.Value;
+                _win32.SetWindowOpacity(hWnd, target.Value);
+            }
+        }
+    }
+
+    private void OnUnfocusedConfigChanged() => ApplyUnfocusedAlpha();
 
     private void OnCommitted()
     {
@@ -240,6 +294,7 @@ internal sealed class WindowManager : IDisposable
     private void OnWindowFocusedEvent(IntPtr hWnd)
     {
         _canvas.BringToForeground(hWnd);
+        ApplyUnfocusedAlpha();
     }
 
     private void OnAltTabStarted()
@@ -558,7 +613,8 @@ internal sealed class WindowManager : IDisposable
         _offScreen.Remove(hWnd);
         _metadata?.Remove(hWnd);
         _opacityApplied.Remove(hWnd);
-
+        if (_unfocusedAlpha.Remove(hWnd))
+            _win32.SetWindowOpacity(hWnd, 255);
     }
 
     /// <summary>Restore regions on all clipped windows (for overview thumbnails).</summary>
@@ -650,6 +706,10 @@ internal sealed class WindowManager : IDisposable
         // or the seeding below would overwrite _lastScreen with the window's
         // pre-move rect and the next Reconcile would drag it back.
         WindowRegistered?.Invoke(hWnd);
+
+        // A freshly discovered window is unfocused until the user gives it
+        // focus: dim it right away instead of waiting for the next focus event.
+        ApplyUnfocusedAlpha();
     }
 
 
@@ -730,6 +790,7 @@ internal sealed class WindowManager : IDisposable
         _canvas.ClearWindows();
         _lastScreen.Clear();
         RestoreRuleOpacity();
+        RestoreUnfocusedAlpha();
     }
 
     // ==================== PRIVATE ====================
@@ -858,6 +919,10 @@ internal sealed class WindowManager : IDisposable
             int alpha = Math.Clamp((int)Math.Round(effective.Opacity.Value * 255.0), 1, 255);
             _win32.SetWindowOpacity(hWnd, (byte)alpha);
             _opacityApplied.Add(hWnd);
+            // The rule owns this window's alpha from now on: drop any stale
+            // unfocused-dim bookkeeping so a later sweep cannot "restore"
+            // the rule alpha back to 255.
+            _unfocusedAlpha.Remove(hWnd);
         }
     }
 

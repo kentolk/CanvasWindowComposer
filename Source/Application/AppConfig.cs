@@ -180,6 +180,23 @@ internal interface IAppConfig
     double ZoomClickThreshold { get; }
 
     /// <summary>
+    /// Layered alpha for non-foreground windows (step 9.1). 1.0 (default) =
+    /// off; values are clamped to [0.1, 1.0] like a window rule's Opacity.
+    /// Pinned/screen-fixed, maximized and rule-opacity windows are always
+    /// skipped, and every window is handed back opaque on refocus, removal,
+    /// Reset or Dispose. Persisted as UnfocusedOpacity=.
+    /// </summary>
+    double UnfocusedOpacity { get; }
+
+    /// <summary>
+    /// Opt-in: focus the window under the cursor after a 100ms dwell. Skipped
+    /// while the overview is open, for Fixed widgets and for windows a rule
+    /// explicitly passes the mouse to; rechecked after pan/zoom finishes.
+    /// Persisted as FocusFollowsMouse=; default false.
+    /// </summary>
+    bool FocusFollowsMouse { get; }
+
+    /// <summary>
     /// Raised after the backing config has been re-read, on the thread that owns
     /// the app (the UI thread for <see cref="AppConfig"/>). Flags that are only
     /// consulted once — hotkey registration, whether the mouse curve exists —
@@ -230,6 +247,8 @@ internal sealed class AppConfig : IAppConfig, IDisposable
     public bool WallpaperMirrorTile { get; private set; }
     public string WallpaperShaderPath { get; private set; } = "";
     public double ZoomClickThreshold { get; private set; } = 0.5;
+    public double UnfocusedOpacity { get; private set; } = 1.0;
+    public bool FocusFollowsMouse { get; private set; }
 
     // Reassigned Working Space positions, indexed by slot-1; null = default layout.
     private readonly (double X, double Y)?[] _workspacePositions =
@@ -286,6 +305,8 @@ internal sealed class AppConfig : IAppConfig, IDisposable
         WallpaperMirrorTile = GetBool(values, "WallpaperMirrorTile", defaultValue: false);
         WallpaperShaderPath = values.TryGetValue("WallpaperShaderPath", out string? shaderPath) ? shaderPath.Trim() : "";
         ZoomClickThreshold = GetDouble(values, "ZoomClickThreshold", defaultValue: 0.5);
+        UnfocusedOpacity = Math.Clamp(GetDouble(values, "UnfocusedOpacity", defaultValue: 1.0), 0.1, 1.0);
+        FocusFollowsMouse = GetBool(values, "FocusFollowsMouse", defaultValue: false);
 
         for (int slot = 1; slot <= WorkingSpaces.SlotCount; slot++)
             _workspacePositions[slot - 1] = ParseWorkspacePosition(values, slot);
@@ -584,6 +605,17 @@ internal sealed class AppConfig : IAppConfig, IDisposable
 ; window while the camera zoom is below this value zooms to 1.0 centred on
 ; the window (drags are unaffected at any zoom). Unparseable falls back 0.5.
 ;ZoomClickThreshold=0.5
+
+; Non-foreground window alpha: 1.0 (default) = off, e.g. 0.85 dims every
+; unfocused window. Clamped to [0.1, 1.0]. Pinned/screen-fixed, maximized
+; and rule-opacity windows are always skipped; windows are handed back
+; opaque on refocus/removal/exit.
+;UnfocusedOpacity=1.0
+
+; Opt-in focus-follows-mouse: after 100ms of cursor dwell a window is
+; focused. Skipped while the overview is open, for Fixed widgets and for
+; windows a rule passes the mouse to; rechecked after pan/zoom finishes.
+;FocusFollowsMouse=false
 
 ; Image for 'tile' mode - absolute, or relative to this config directory.
 ; A missing/unreadable file disables tiling (logged, dot-grid fallback).

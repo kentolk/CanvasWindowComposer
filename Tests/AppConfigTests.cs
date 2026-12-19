@@ -122,6 +122,8 @@ public class AppConfigTests
         Assert.False(config.WallpaperMirrorTile);
         Assert.Equal("", config.WallpaperShaderPath);
         Assert.Equal(0.5, config.ZoomClickThreshold);
+        Assert.Equal(1.0, config.UnfocusedOpacity);
+        Assert.False(config.FocusFollowsMouse);
     }
 
     [Fact]
@@ -148,7 +150,9 @@ public class AppConfigTests
             "WallpaperImagePath=wallpapers\\bg.png",
             "WallpaperMirrorTile=true",
             "WallpaperShaderPath=shaders\\custom.hlsl",
-            "ZoomClickThreshold=0.25"));
+            "ZoomClickThreshold=0.25",
+            "UnfocusedOpacity=0.85",
+            "FocusFollowsMouse=true"));
 
         Assert.True(config.DisableSearch);
         Assert.True(config.DisableAltPan);
@@ -170,6 +174,8 @@ public class AppConfigTests
         Assert.True(config.WallpaperMirrorTile);
         Assert.Equal(@"shaders\custom.hlsl", config.WallpaperShaderPath);
         Assert.Equal(0.25, config.ZoomClickThreshold);
+        Assert.Equal(0.85, config.UnfocusedOpacity);
+        Assert.True(config.FocusFollowsMouse);
     }
 
     // ==================== GRID COLUMNS (non-boolean setting) ====================
@@ -312,6 +318,20 @@ public class AppConfigTests
         var config = new AppConfig();
         config.ApplyValues(Parse($"ZoomClickThreshold={raw}"));
         Assert.Equal(expected, config.ZoomClickThreshold);
+    }
+
+    [Theory]
+    [InlineData("0.85", 0.85)]
+    [InlineData("0.05", 0.1)]   // below the rule range floor
+    [InlineData("1.5", 1.0)]    // above 1.0 = off
+    [InlineData("0", 0.1)]
+    [InlineData("garbage", 1.0)]
+    [InlineData("", 1.0)]
+    public void ApplyValues_UnfocusedOpacity_ClampsToRuleRange(string raw, double expected)
+    {
+        var config = new AppConfig();
+        config.ApplyValues(Parse($"UnfocusedOpacity={raw}"));
+        Assert.Equal(expected, config.UnfocusedOpacity);
     }
 
     [Fact]
