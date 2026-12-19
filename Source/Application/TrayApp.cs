@@ -55,6 +55,7 @@ internal sealed class TrayApp : ApplicationContext
     private readonly WindowShadeService _shade;
     private readonly IpcServer? _ipc;
     private readonly DesktopWallpaperHost? _wallpaper;
+    private HudToast? _hud;
     private bool _enabled = true;
 
     public TrayApp(IClock? clock = null, IScreens? screens = null)
@@ -408,6 +409,7 @@ internal sealed class TrayApp : ApplicationContext
     {
         _config.SetEnableCursorPan(!_config.EnableCursorPan);
         _edgePan.ApplyConfig();
+        ShowHud(_config.EnableCursorPan ? "Cursor pan: enabled" : "Cursor pan: disabled");
     }
 
     /// <summary>
@@ -470,7 +472,18 @@ internal sealed class TrayApp : ApplicationContext
         {
             case LauncherCommands.ArrangeGrid: OnArrangeGrid(null, EventArgs.Empty); break;
             case LauncherCommands.Refresh: OnRefresh(null, EventArgs.Empty); break;
-            case LauncherCommands.SuspendFront: _suspend.SuspendFrontWindow(); break;
+            case LauncherCommands.SuspendFront:
+                {
+                    // "Front" means the window that was in front when the
+                    // launcher opened: Show()/Activate() made the overlay
+                    // itself the foreground by the time a command runs, so
+                    // re-reading it here would suspend nothing.
+                    bool suspended = _suspend.SuspendFrontWindow(_search.ForegroundWindowAtOpen);
+                    ShowHud(suspended
+                        ? "Suspend Front: window suspended"
+                        : "Suspend Front: nothing to suspend in front");
+                    break;
+                }
             case LauncherCommands.ToggleEdgePan: OnToggleCursorPan(); break;
             case LauncherCommands.PortalAdd: _portal.AddPortalAtCursor(); break;
             case LauncherCommands.ToggleEcoQos: OnToggleEcoQos(); break;
@@ -485,7 +498,20 @@ internal sealed class TrayApp : ApplicationContext
     /// </summary>
     private void OnToggleEcoQos()
     {
-        _eco.ToggleEnabled();
+        bool next = _eco.ToggleEnabled();
+        ShowHud(next ? "EcoQoS: enabled" : "EcoQoS: disabled");
+    }
+
+    /// <summary>
+    /// Bottom-centre HUD notification for launcher commands and state toggles
+    /// (user report: activating a command gave no feedback at all). An earlier
+    /// toast is replaced; each one closes itself after its lifetime.
+    /// </summary>
+    private void ShowHud(string text)
+    {
+        _hud?.Close();
+        _hud = new HudToast(text);
+        _hud.Show();
     }
 
     // ==================== manual cluster groups (step 11) ====================
@@ -655,6 +681,7 @@ internal sealed class TrayApp : ApplicationContext
         SafeShutdown("overview", () => _overview.Dispose());
         SafeShutdown("desktops", () => _desktops.Dispose());
         SafeShutdown("search", () => _search.Dispose());
+        SafeShutdown("hud", () => _hud?.Dispose());
         SafeShutdown("minimap", () => _minimap.Dispose());
         // Audio highlight dies with its consumers (overview grid, minimap):
         // the service stops its timer first, then the COM enumerator releases.

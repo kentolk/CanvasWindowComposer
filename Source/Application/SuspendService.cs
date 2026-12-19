@@ -225,10 +225,17 @@ internal sealed class SuspendService
 
     // ==================== IPC front window ====================
 
-    /// <summary>IPC 'suspend': the front-most window, when the canvas tracks it.</summary>
-    public bool SuspendFrontWindow()
+    /// <summary>
+    /// The front-most window, when the canvas tracks it. IPC 'suspend' calls
+    /// this without an argument. The launcher passes
+    /// <see cref="SearchOverlay.ForegroundWindowAtOpen"/> instead: the overlay
+    /// is itself the foreground by the time a command runs, so re-reading
+    /// GetForegroundWindow() there would find no tracked window and fail
+    /// silently.
+    /// </summary>
+    public bool SuspendFrontWindow(IntPtr? frontWindow = null)
     {
-        IntPtr hWnd = _api.GetForegroundWindow();
+        IntPtr hWnd = frontWindow ?? _api.GetForegroundWindow();
         if (hWnd == IntPtr.Zero || !_canvas.HasWindow(hWnd)) return false;
         return SuspendWindow(hWnd);
     }

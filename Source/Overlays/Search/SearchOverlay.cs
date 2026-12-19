@@ -109,7 +109,6 @@ internal sealed class SearchOverlay : Form
         _launcherConfig = config;
         _activateLauncherItem = activateLauncherItem;
         _input.SearchHotkey += OnSearchHotkey;
-        _input.LauncherHotkey += OnLauncherHotkey;
         if (_launcher != null)
             _launcher.AppsIndexed += OnAppsIndexed;
 
@@ -207,7 +206,6 @@ internal sealed class SearchOverlay : Form
         if (disposing)
         {
             _input.SearchHotkey -= OnSearchHotkey;
-            _input.LauncherHotkey -= OnLauncherHotkey;
             if (_launcher != null)
                 _launcher.AppsIndexed -= OnAppsIndexed;
             foreach (var bmp in _iconCacheByPid.Values)
@@ -258,15 +256,6 @@ internal sealed class SearchOverlay : Form
         bool empty = string.IsNullOrEmpty(_searchBox.Text);
         _hintLabel.Visible = empty;
         Opacity = empty ? OpacityIdle : OpacityActive;
-    }
-
-    private void OnLauncherHotkey()
-    {
-        // Ctrl+Alt+L registration is config-gated in Win32InputRouter, so this
-        // normally never fires while launcher mode is off; the guard keeps
-        // fakes that raise it unconditionally honest.
-        if (!LauncherMode) return;
-        OnSearchHotkey();
     }
 
     private void OnSearchHotkey()
@@ -322,6 +311,15 @@ internal sealed class SearchOverlay : Form
         _altReleaseWatch.Stop();
     }
 
+    private IntPtr _foregroundAtOpen;
+
+    /// <summary>
+    /// The window that was in the foreground when the overlay opened. Launcher
+    /// commands acting on "the front window" (Suspend Front) must use this:
+    /// by the time a command runs, the overlay itself is the foreground.
+    /// </summary>
+    public IntPtr ForegroundWindowAtOpen => _foregroundAtOpen;
+
     /// <summary>
     /// Handle of the highlighted search result, or Zero when the overlay is
     /// closed, in launcher mode, or nothing is highlighted. Read by the
@@ -369,6 +367,12 @@ internal sealed class SearchOverlay : Form
                 PopulateLauncher(_launcher!.DefaultItems());
             else
                 PopulateResults(_searchService.GetRecentWindows());
+
+            // Capture the real foreground window BEFORE Show()/Activate():
+            // the overlay becomes the foreground itself, and launcher
+            // commands that act on "the front window" (Suspend Front) would
+            // otherwise read the overlay's own HWND and find nothing to do.
+            _foregroundAtOpen = PInvoke.GetForegroundWindow();
 
             Show();
             Activate();

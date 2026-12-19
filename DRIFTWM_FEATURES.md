@@ -31,7 +31,7 @@
   показывает позицию зоны и автоматически возвращается при отпускании (короткий
   тап остаётся телепортом); `Ctrl+Alt+O` — то же для окна, выбранного в
   поиске (всё под `EnableHoldToPeek`, по умолчанию включено).
-- **Единый fuzzy-лаунчер** (шаг 14): `Alt+S` / `Ctrl+Alt+L` — один оверлей
+- **Единый fuzzy-лаунчер** (шаг 14): `Alt+S` — один оверлей
   ранжирует открытые окна (иконка процесса + pin), ghost-окна (Enter
   возвращает приложение), закладки, Working Spaces, anchors, ярлыки меню
   «Пуск» (фоновая индексация) и быстрые команды холста (`Arrange Grid`,
@@ -235,7 +235,7 @@
 | `AutoGridNewWindows`              | `true`       | Новые окна падают в следующую свободную ячейку, только если канвас уже сетка. Диалоги и fixed-size окна не автопланируются.                                                                                                                                                                                                          |
 | `FollowFocusedWindows`            | `false`      | Опционально: камера едет к полностью off-screen окну после клика по таскбару/Alt-Tab. Обычные клики и Win+Space камеру не двигают.                                                                                                                                                                                                   |
 | `EnableCursorPan`                 | `false`      | Edge-pan: курсор у края (4px) непрерывно панорамирует (~120 Hz, ~900 px/s). Тумблер — Ctrl+Alt+E. При `false` drag за край всё равно скроллит канвас.                                                                                                                                                                                |
-| `EnableFuzzyLauncher`             | `true`       | Единый fuzzy-лаунчер (шаг 14): расширенный `Alt+S` + хоткей `Ctrl+Alt+L`. При `false` поиск остаётся оконным. Hot reload.                                                                                                                                                                                                            |
+| `EnableFuzzyLauncher`             | `true`       | Единый fuzzy-лаунчер (шаг 14): расширенный `Alt+S`. При `false` поиск остаётся оконным. Hot reload.                                                                                                                                                                                                            |
 | `EnableIpc`                       | `true`       | Named pipe `\\.\pipe\CanvasDesktop` + CLI `--msg`. **Перезапуск** для смены.                                                                                                                                                                                                                                                         |
 | `WindowPlacement`                 | `default`    | `auto` — автопланирование новых окон (вместе с `AutoGridNewWindows`).                                                                                                                                                                                                                                                                |
 | `DisableFitHotkey`                | `false`      | Отключает Alt+M (FitWindow).                                                                                                                                                                                                                                                                                                         |
@@ -375,7 +375,7 @@ fixed-widget, исключённым из навигации, и получае�
 | F15 | 54 | Close target (внутри overview zoom mode) |
 | Ctrl+Alt+W/A/S/D | 55–58 | WASD-алиасы направленной навигации (W=вверх, A=влево, S=вниз, D=вправо) |
 | Ctrl+Alt+E | 59 | Тумблер edge-pan (`EnableCursorPan`) |
-| Ctrl+Alt+L | 60 | Открыть единый fuzzy-лаунчер (шаг 14; регистрируется только при `EnableFuzzyLauncher=true`) |
+| ~~Ctrl+Alt+L~~ | 60 | Отменён по требованию пользователя: единый лаунчер открывается только через `Alt+S`. Id 60 не переиспользуется. |
 | Ctrl+Alt+P | 61 | Открыть живой DWM-портал (PiP) окна под курсором (шаг 18; регистрируется всегда) |
 | Ctrl+Alt+O | 62 | Hold-to-peek на окне, выбранном в поиске (шаг 16; регистрируется только при `EnableHoldToPeek=true`) |
 | Ctrl+Alt+PageDown | 63 | Следующая вкладка стопки фокусированного окна (шаг 13; регистрируется только при `EnableTabStacks=true`) |

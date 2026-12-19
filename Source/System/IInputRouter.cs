@@ -57,9 +57,6 @@ internal interface IInputRouter
     /// <summary>Ctrl+Alt+E: toggle edge pan (cursor-at-screen-edge canvas panning).</summary>
     event Action? ToggleCursorPanHotkey;
 
-    /// <summary>Ctrl+Alt+L: open the unified fuzzy launcher (step 14).</summary>
-    event Action? LauncherHotkey;
-
     /// <summary>Ctrl+Alt+P: live portal for the window under the cursor (step 18).</summary>
     event Action? PortalHotkey;
 

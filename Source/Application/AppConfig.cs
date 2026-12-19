@@ -87,9 +87,8 @@ internal interface IAppConfig
     /// <summary>
     /// Unified fuzzy launcher (step 14): when on, Alt+S opens the extended
     /// search that also ranks suspended apps, bookmarks, working spaces,
-    /// anchors, Start Menu shortcuts and quick commands, and Ctrl+Alt+L
-    /// opens the same overlay directly. Default true; persisted as
-    /// EnableFuzzyLauncher= in config.ini.
+    /// anchors, Start Menu shortcuts and quick commands. Default true;
+    /// persisted as EnableFuzzyLauncher= in config.ini.
     /// </summary>
     bool EnableFuzzyLauncher { get; }
 
@@ -814,7 +813,7 @@ internal sealed class AppConfig : IAppConfig, IDisposable
 
 ; Unified fuzzy launcher (step 14): while on, Alt+S ranks open windows,
 ; suspended apps, bookmarks, working spaces, anchors, Start Menu shortcuts
-; and quick commands; Ctrl+Alt+L opens the same overlay. On by default.
+; and quick commands. On by default.
 ;EnableFuzzyLauncher=true
 
 ; Hold-and-dive (step 15): while on, holding Alt+Q past 180ms dives the
