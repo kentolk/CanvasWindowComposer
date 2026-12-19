@@ -251,20 +251,26 @@ internal sealed class TrayApp : ApplicationContext
         {
             Checked = _config.FollowFocusedWindows
         };
+        // The checkmarks of every config-backed toggle re-sync when the tray
+        // menu opens (below): the flags also flip through IPC, the launcher and
+        // config-file edits. Per-item DropDown.Opening resync was dead code —
+        // a leaf item's own dropdown never opens — so the checkmark could stay
+        // stale after launch and the first click flipped a working feature off.
         var ecoQosItem = new ToolStripMenuItem(
-            "EcoQoS (throttle off-screen windows)", null, (_, _) => OnToggleEcoQos());
-        // The flag also flips through IPC/launcher, so re-sync the checkmark
-        // every time the menu opens instead of trusting the last click.
-        ecoQosItem.DropDown.Opening += (_, _) =>
-            ecoQosItem.Checked = _config.EnableEcoQos;
+            "EcoQoS (throttle off-screen windows)", null, (_, _) => OnToggleEcoQos())
+        {
+            Checked = _config.EnableEcoQos
+        };
         var audioHighlightItem = new ToolStripMenuItem(
-            "Audio Highlight (pulse sounding windows)", null, OnToggleAudioHighlight);
-        audioHighlightItem.DropDown.Opening += (_, _) =>
-            audioHighlightItem.Checked = _config.EnableAudioHighlight;
+            "Audio Highlight (pulse sounding windows)", null, OnToggleAudioHighlight)
+        {
+            Checked = _config.EnableAudioHighlight
+        };
         var tabStacksItem = new ToolStripMenuItem(
-            "Tab Stacks (Ctrl-drop onto window)", null, (_, _) => OnToggleTabStacks());
-        tabStacksItem.DropDown.Opening += (_, _) =>
-            tabStacksItem.Checked = _config.EnableTabStacks;
+            "Tab Stacks (Ctrl-drop onto window)", null, (_, _) => OnToggleTabStacks())
+        {
+            Checked = _config.EnableTabStacks
+        };
         var scenesItem = new ToolStripMenuItem("Scenes");
         scenesItem.DropDownItems.Add(new ToolStripMenuItem("Save Current Scene", null, OnSaveScene));
         scenesItem.DropDownItems.Add(new ToolStripSeparator());
@@ -300,6 +306,16 @@ internal sealed class TrayApp : ApplicationContext
         menu.Items.Add(openConfigItem);
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(exitItem);
+
+        menu.Opening += (_, _) =>
+        {
+            showScreenFixedItem.Checked = _config.ShowScreenFixedWindowsDuringPan;
+            autoGridItem.Checked = _config.AutoGridNewWindows;
+            followFocusItem.Checked = _config.FollowFocusedWindows;
+            audioHighlightItem.Checked = _config.EnableAudioHighlight;
+            ecoQosItem.Checked = _config.EnableEcoQos;
+            tabStacksItem.Checked = _config.EnableTabStacks;
+        };
 
         _trayIcon = new NotifyIcon
         {
