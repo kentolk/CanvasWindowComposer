@@ -34,6 +34,7 @@ internal sealed class EcoQosService : IDisposable
     private readonly IProcessThrottleApi _throttle;
     private readonly TrackedWindowMetadata? _metadata;
     private readonly WindowRulesStore? _rules;
+    private readonly IAudioActivityProvider? _audio;
 
     private readonly Timer _timer;
     private readonly EcoQosPolicy _policy;
@@ -49,7 +50,8 @@ internal sealed class EcoQosService : IDisposable
         IProcessThrottleApi throttle,
         IClock? clock = null,
         TrackedWindowMetadata? metadata = null,
-        WindowRulesStore? rules = null)
+        WindowRulesStore? rules = null,
+        IAudioActivityProvider? audio = null)
     {
         _canvas = canvas;
         _win32 = win32;
@@ -59,6 +61,7 @@ internal sealed class EcoQosService : IDisposable
         _clock = clock ?? SystemClock.Instance;
         _metadata = metadata;
         _rules = rules;
+        _audio = audio;
 
         _policy = new EcoQosPolicy((uint)Environment.ProcessId,
             whitelist: ParseWhitelist(config.EcoQosExcludeProcesses));
@@ -149,9 +152,14 @@ internal sealed class EcoQosService : IDisposable
                 ProcessName: info.Name));
         }
 
-        // Audio protection (step 17's session monitor) is not wired yet;
-        // null tells the policy "no audio information".
-        EcoQosDecision decision = _policy.Evaluate(facts, audioPids: null,
+        // Audio protection (step 17): a process that sounds right now is
+        // never throttled, even when every window is off-screen. Null when no
+        // provider is wired tells the policy "no audio information".
+        IReadOnlySet<uint>? audioPids = null;
+        if (_audio != null && facts.Count > 0)
+            audioPids = new HashSet<uint>(_audio.GetActiveAudioPids(_config.AudioPeakThreshold));
+
+        EcoQosDecision decision = _policy.Evaluate(facts, audioPids,
             _clock.TickCount64, _config.EcoQosDelaySec * 1000L);
 
         foreach (uint pid in decision.Throttle)

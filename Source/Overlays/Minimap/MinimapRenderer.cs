@@ -18,7 +18,7 @@ namespace CanvasDesktop;
 /// One window as the minimap needs it: where it sits in the world, and which
 /// atlas slot holds its application icon (-1 when we could not read one).
 /// </summary>
-internal readonly record struct MinimapWindow(WorldRect Rect, int IconSlot);
+internal readonly record struct MinimapWindow(WorldRect Rect, int IconSlot, bool Audio = false);
 
 /// <summary>
 /// One Working Space zone as the minimap needs it: a world-space rect drawn
@@ -46,8 +46,8 @@ internal sealed class MinimapRenderer
     // Up to 256 windows shown. Anything past that is dropped silently — a
     // minimap that dense isn't useful anyway.
     private const int WindowBufferCapacity = 32700;
-    // float2 mn, float2 mx, float pinned, float iconSlot, float cluster
-    private const int WindowStructBytes = 28;
+    // float2 mn, float2 mx, float pinned, float iconSlot, float cluster, float audio
+    private const int WindowStructBytes = 32;
     private const int WindowStructFloats = WindowStructBytes / 4;
 
     // Working Space zones: one 1px-bordered rect each.
@@ -107,6 +107,11 @@ internal sealed class MinimapRenderer
 
     private int _width, _height;
 
+    // Pulse phase for the audio dot. Restarted on every wake so the phase is
+    // continuous with what the user last saw instead of jumping after a long
+    // hidden stretch (float seconds lose precision fast).
+    private readonly System.Diagnostics.Stopwatch _clock = System.Diagnostics.Stopwatch.StartNew();
+
     [StructLayout(LayoutKind.Sequential)]
     private struct MinimapConstants
     {
@@ -118,9 +123,9 @@ internal sealed class MinimapRenderer
         public int ZoneCount;     // 32
         public int MarkerCount;   // 36
         public int GhostCount;    // 40
+        public float Time;        // 44 — pulse phase for the audio dot
         // HLSL packs float4 viewportRect at offset 48 (16-byte alignment after
-        // the 44 bytes of scalars); C# sequential layout would place it at 44.
-        public float _vpPad0;
+        // the 48 bytes of scalars); C# sequential layout would place it at 48.
         public float ViewportMinX, ViewportMinY, ViewportMaxX, ViewportMaxY;
     }
 
@@ -157,6 +162,7 @@ cbuffer MinimapCB : register(b0)
     int zoneCount;     // offset 32
     int markerCount;   // offset 36
     int ghostCount;    // offset 40
+    float time;        // offset 44 — pulse phase for the audio dot
     float4 viewportRect; // minX, minY, maxX, maxY in map-local pixels (offset 48)
 };
 
@@ -167,6 +173,7 @@ struct MapRect
     float  pinned;
     float  iconSlot; // index into the icon atlas, negative when unknown
     float  cluster;  // 1 while the window is a member of the active drag cluster
+    float  audio;    // 1 while the window's process sounds (step 17)
 };
 
 struct MapZone
@@ -302,6 +309,17 @@ float4 PSMain(VSOut input) : SV_Target
                     float4 icon = sampleIcon(w.iconSlot, (mapPos - bmn) / box);
                     color = lerp(color, icon.rgb, icon.a);
                 }
+            }
+
+            // Audio highlight (step 17): pulsing dot in the top-right corner
+            // of the winning window while its process sounds.
+            if (w.audio > 0.5)
+            {
+                float pulse = 0.5 + 0.5 * sin(time * 5.0);
+                float2 bpos = float2(w.mx.x - 7.0, w.mn.y + 7.0);
+                float bd = length(mapPos - bpos);
+                float dot = 1.0 - smoothstep(1.5, 2.5 + 1.5 * pulse, bd);
+                color = lerp(color, float3(0.45, 1.0, 0.55), dot * (0.55 + 0.45 * pulse));
             }
             break;
 
@@ -668,6 +686,7 @@ float4 PSMain(VSOut input) : SV_Target
                 _windowRects[o + 4] = w.PinnedToScreen ? 1f : 0f;
                 _windowRects[o + 5] = entry.IconSlot;
                 _windowRects[o + 6] = MinimapMapTransform.IsInCluster(w, clusterRects) ? 1f : 0f;
+                _windowRects[o + 7] = entry.Audio ? 1f : 0f;
                 count++;
 
             }
@@ -764,6 +783,7 @@ float4 PSMain(VSOut input) : SV_Target
 
     public void Start()
     {
+        _clock.Restart();
         lock (_runLock)
         {
             if (!_alive) return;
@@ -859,6 +879,7 @@ float4 PSMain(VSOut input) : SV_Target
             ZoneCount = _zoneCount,
             MarkerCount = _markerCount,
             GhostCount = _ghostCount,
+            Time = (float)_clock.Elapsed.TotalSeconds,
             ViewportMinX = _vpMinX,
             ViewportMinY = _vpMinY,
             ViewportMaxX = _vpMaxX,

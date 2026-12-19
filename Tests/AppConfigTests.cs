@@ -132,6 +132,9 @@ public class AppConfigTests
         Assert.Equal(15, config.EcoQosDelaySec);
         Assert.False(config.EcoQosLowerPriority);
         Assert.Equal("", config.EcoQosExcludeProcesses);
+        Assert.False(config.EnableAudioHighlight);
+        Assert.Equal(250, config.AudioPollIntervalMs);
+        Assert.Equal(0.02, config.AudioPeakThreshold);
     }
 
     [Fact]
@@ -168,7 +171,10 @@ public class AppConfigTests
             "EnableEcoQos=true",
             "EcoQosDelaySec=45",
             "EcoQosLowerPriority=true",
-            "EcoQosExcludeProcesses=spotify, chrome"));
+            "EcoQosExcludeProcesses=spotify, chrome",
+            "EnableAudioHighlight=true",
+            "AudioPollIntervalMs=500",
+            "AudioPeakThreshold=0.1"));
 
         Assert.True(config.DisableSearch);
         Assert.True(config.DisableAltPan);
@@ -200,6 +206,33 @@ public class AppConfigTests
         Assert.Equal(45, config.EcoQosDelaySec);
         Assert.True(config.EcoQosLowerPriority);
         Assert.Equal("spotify, chrome", config.EcoQosExcludeProcesses);
+        Assert.True(config.EnableAudioHighlight);
+        Assert.Equal(500, config.AudioPollIntervalMs);
+        Assert.Equal(0.1, config.AudioPeakThreshold);
+    }
+
+    [Fact]
+    public void ApplyValues_AudioPollIntervalMs_ClampsToDocumentedRange()
+    {
+        var low = new AppConfig();
+        low.ApplyValues(Parse("AudioPollIntervalMs=1"));
+        Assert.Equal(50, low.AudioPollIntervalMs);
+
+        var high = new AppConfig();
+        high.ApplyValues(Parse("AudioPollIntervalMs=99999"));
+        Assert.Equal(2000, high.AudioPollIntervalMs);
+    }
+
+    [Fact]
+    public void ApplyValues_AudioPeakThreshold_ClampsToUnitRange()
+    {
+        var low = new AppConfig();
+        low.ApplyValues(Parse("AudioPeakThreshold=-1"));
+        Assert.Equal(0.0, low.AudioPeakThreshold);
+
+        var high = new AppConfig();
+        high.ApplyValues(Parse("AudioPeakThreshold=2"));
+        Assert.Equal(1.0, high.AudioPeakThreshold);
     }
 
     [Fact]

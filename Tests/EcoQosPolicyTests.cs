@@ -549,6 +549,48 @@ public class EcoQosServiceTests : IDisposable
         Assert.Equal(1, _throttle.ThrottleCalls.Count(c => c == (Pid, false)));
     }
 
+    // ==================== audio protection (step 17) ====================
+
+    [Fact]
+    public void Tick_SoundingPid_IsProtectedUntilSilenceThenThrottles()
+    {
+        var provider = new FakeAudioActivityProvider();
+        using var audio = new EcoQosService(_canvas, _api, _screens, _config, _throttle,
+            _clock, _metadata, _rules, provider);
+
+        _canvas.SetWindow(_hWnd, -5000, -5000, 100, 100);
+        provider.SetSounding(Pid);
+        audio.Tick();                       // off-screen; audio protects
+        _clock.Advance(60_000);
+        audio.Tick();                       // far past grace — still protected
+        Assert.Empty(_throttle.ThrottleCalls);
+
+        // Silence resets the grace timer (policy semantics): the throttle
+        // needs a fresh full delay from here.
+        provider.SetSounding();
+        audio.Tick();
+        _clock.Advance(999);
+        audio.Tick();
+        Assert.Empty(_throttle.ThrottleCalls);
+
+        _clock.Advance(1);
+        audio.Tick();
+        Assert.Contains((Pid, true), _throttle.ThrottleCalls);
+    }
+
+    [Fact]
+    public void Tick_NoFacts_ProviderIsNotPolled()
+    {
+        var provider = new FakeAudioActivityProvider();
+        using var audio = new EcoQosService(_canvas, _api, _screens, _config, _throttle,
+            _clock, _metadata, _rules, provider);
+
+        _canvas.RemoveWindow(_hWnd);
+        audio.Tick();
+
+        Assert.Equal(0, provider.CallCount);
+    }
+
     // ==================== whitelist parsing ====================
 
     [Theory]

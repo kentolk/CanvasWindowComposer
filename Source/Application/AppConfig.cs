@@ -154,6 +154,29 @@ internal interface IAppConfig
     /// </summary>
     string EcoQosExcludeProcesses { get; }
 
+    /// <summary>
+    /// Audio highlight (step 17): when on, windows whose process currently
+    /// plays audio get a soft pulsing frame in the overview grid and a
+    /// pulsing dot in the minimap. A pid must sound continuously for 800ms
+    /// to light up and stays lit through pauses shorter than 1200ms.
+    /// Default false; persisted as EnableAudioHighlight= in config.ini.
+    /// </summary>
+    bool EnableAudioHighlight { get; }
+
+    /// <summary>
+    /// How often the audio session monitor is polled while
+    /// EnableAudioHighlight is on (milliseconds, clamped to 50..2000).
+    /// Default 250; persisted as AudioPollIntervalMs= in config.ini.
+    /// </summary>
+    int AudioPollIntervalMs { get; }
+
+    /// <summary>
+    /// Meter peak level (0..1) above which a session counts as sounding
+    /// (clamped to 0..1). Default 0.02; persisted as AudioPeakThreshold= in
+    /// config.ini.
+    /// </summary>
+    double AudioPeakThreshold { get; }
+
     void SetEnableEcoQos(bool value);
 
     /// <summary>
@@ -314,6 +337,9 @@ internal sealed class AppConfig : IAppConfig, IDisposable
     public int EcoQosDelaySec { get; private set; } = 15;
     public bool EcoQosLowerPriority { get; private set; }
     public string EcoQosExcludeProcesses { get; private set; } = "";
+    public bool EnableAudioHighlight { get; private set; }
+    public int AudioPollIntervalMs { get; private set; } = 250;
+    public double AudioPeakThreshold { get; private set; } = 0.02;
     public bool EnableIpc { get; private set; } = true;
     public string WindowPlacement { get; private set; } = "default";
     public bool DisableFitHotkey { get; private set; }
@@ -383,6 +409,10 @@ internal sealed class AppConfig : IAppConfig, IDisposable
         EcoQosLowerPriority = GetBool(values, "EcoQosLowerPriority", defaultValue: false);
         EcoQosExcludeProcesses = values.TryGetValue("EcoQosExcludeProcesses", out string? ecoExclude)
             ? ecoExclude.Trim() : "";
+        EnableAudioHighlight = GetBool(values, "EnableAudioHighlight", defaultValue: false);
+        AudioPollIntervalMs = GetInt(values, "AudioPollIntervalMs",
+            defaultValue: 250, min: 50, max: 2000);
+        AudioPeakThreshold = Math.Clamp(GetDouble(values, "AudioPeakThreshold", defaultValue: 0.02), 0.0, 1.0);
         EnableIpc = GetBool(values, "EnableIpc", defaultValue: true);
         WindowPlacement = ParseWindowPlacement(values);
         DisableFitHotkey = GetBool(values, "DisableFitHotkey", defaultValue: false);
@@ -690,6 +720,16 @@ internal sealed class AppConfig : IAppConfig, IDisposable
 ;EcoQosDelaySec=15
 ;EcoQosLowerPriority=false
 ;EcoQosExcludeProcesses=
+
+; Audio highlight (step 17): while on, windows whose process currently plays
+; audio get a soft pulsing frame in the overview grid and a pulsing dot in
+; the minimap. A pid must sound continuously for 800ms to light up and stays
+; lit through pauses shorter than 1200ms, so track gaps never flicker.
+; AudioPeakThreshold is the meter peak level (0..1) above which a session
+; counts as sounding. Hot reload applies — no restart needed.
+;EnableAudioHighlight=false
+;AudioPollIntervalMs=250
+;AudioPeakThreshold=0.02
 
 ; IPC server: while on, the app listens on the CanvasDesktop named pipe for
 ; one-line JSON commands from external tools (--msg CLI). On by default;

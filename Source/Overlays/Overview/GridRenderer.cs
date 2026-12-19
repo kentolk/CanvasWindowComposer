@@ -50,6 +50,8 @@ internal sealed class GridRenderer : IDisposable
     private ID3D11ShaderResourceView? _outlineSrv;
     private ID3D11Buffer? _markerBuffer;
     private ID3D11ShaderResourceView? _markerSrv;
+    private ID3D11Buffer? _audioBuffer;
+    private ID3D11ShaderResourceView? _audioSrv;
     private ID3D11Texture2D? _wallpaperTex;
     private ID3D11ShaderResourceView? _wallpaperTexSrv;
     private ID3D11SamplerState? _wallpaperSampler;
@@ -86,6 +88,11 @@ internal sealed class GridRenderer : IDisposable
     private const int MarkerStructBytes = 12;
     private const int MarkerStructFloats = 3;
 
+    // Audio highlight (step 17): world rects of windows whose process sounds,
+    // drawn as soft pulsing frames. Same 16-byte visual stride as zones and
+    // clusters (float2 mn, float2 mx).
+    public const int AudioBufferCapacity = 32;
+
     [StructLayout(LayoutKind.Sequential)]
     private struct GridConstants
     {
@@ -108,6 +115,7 @@ internal sealed class GridRenderer : IDisposable
         public int MarkerCount;
         public int OutlineCount;
         public int WallpaperMode;
+        public int AudioCount;
     }
 
     private readonly System.Diagnostics.Stopwatch _clock = System.Diagnostics.Stopwatch.StartNew();
@@ -170,6 +178,7 @@ cbuffer GridCB : register(b0)
     int markerCount;
     int outlineCount;
     int wallpaperMode;
+    int audioCount;
 };
 
 struct MonitorRect
@@ -237,6 +246,14 @@ StructuredBuffer<MarkerPointData> markers : register(t7);
 
 Texture2D wallpaperTex : register(t8);
 SamplerState wallpaperSampler : register(s1);
+
+// Audio highlight (step 17): world-space rects of sounding windows.
+struct AudioRect
+{
+    float2 mn;
+    float2 mx;
+};
+StructuredBuffer<AudioRect> audioRects : register(t9);
 
 static const float GHOST_CARD_W = 512.0;
 static const float GHOST_CARD_H = 384.0;
@@ -651,6 +668,31 @@ float4 PSMain(VSOut input) : SV_Target
         }
     }
 
+    if (audioCount > 0)
+    {
+        // Audio highlight (step 17): soft pulsing frame around windows whose
+        // process sounds. The pulse rides the existing `time` uniform, so it
+        // costs nothing extra at vsync pace.
+        float pulse = 0.55 + 0.45 * sin(time * 4.0);
+        float3 audioColor = float3(0.35, 1.0, 0.55);
+        for (int ai = 0; ai < audioCount; ai++)
+        {
+            float2 s0 = (audioRects[ai].mn - camPos) * zoom - float2(passOffX, passOffY);
+            float2 s1 = (audioRects[ai].mx - camPos) * zoom - float2(passOffX, passOffY);
+            float2 centre = 0.5 * (s0 + s1);
+            float2 halfSize = 0.5 * (s1 - s0);
+            float2 q = abs(screenPos - centre) - halfSize;
+            float outsideDistance = length(max(q, float2(0.0, 0.0)));
+            float insideDistance = min(max(q.x, q.y), 0.0);
+            float sd = outsideDistance + insideDistance;
+            float border = 1.0 - smoothstep(1.0, 2.5, abs(sd));
+            float halo = exp(-max(sd, 0.0) * 0.04) * 0.30;
+            float mask = saturate(border * 0.85 + halo) * pulse;
+            color += audioColor * mask;
+            visualAlpha = max(visualAlpha, mask);
+        }
+    }
+
     return float4(color, (drawGrid != 0 || wallpaperMode != 0) ? 1.0 : visualAlpha);
 }
 ";
@@ -688,6 +730,7 @@ float4 PSMain(VSOut input) : SV_Target
         CreateGhostAtlas();
         CreateOutlineBuffer();
         CreateMarkerBuffer();
+        CreateAudioBuffer();
         return true;
     }
 
@@ -793,6 +836,11 @@ float4 PSMain(VSOut input) : SV_Target
     private void CreateOutlineBuffer()
     {
         _outlineBuffer = CreateVisualBuffer(OutlineBufferCapacity, out _outlineSrv);
+    }
+
+    private void CreateAudioBuffer()
+    {
+        _audioBuffer = CreateVisualBuffer(AudioBufferCapacity, out _audioSrv);
     }
 
     private void CreateMarkerBuffer()
@@ -910,6 +958,10 @@ float4 PSMain(VSOut input) : SV_Target
     private readonly float[] _markerPts = new float[MarkerBufferCapacity * MarkerStructFloats];
     private volatile int _markerCount;
     private readonly object _markersLock = new();
+
+    private readonly float[] _audioRects = new float[AudioBufferCapacity * 4];
+    private volatile int _audioCount;
+    private readonly object _audioLock = new();
 
     // Wallpaper (step 8.2): jobs arrive on the UI thread and are applied on
     // the render thread, same pattern as the ghost-card queue. Mode 0 = off,
@@ -1063,6 +1115,28 @@ float4 PSMain(VSOut input) : SV_Target
                 _markerPts[pinCount * MarkerStructFloats + 2] = 1f;
             }
             _markerCount = markerCount;
+        }
+    }
+
+    /// <summary>
+    /// World-space rects of windows whose process currently sounds (step 17),
+    /// drawn as soft pulsing frames. Empty list clears them; capacity is
+    /// clamped.
+    /// </summary>
+    public void SetAudioVisuals(WorldRect[]? rects)
+    {
+        int count = Math.Min(rects?.Length ?? 0, AudioBufferCapacity);
+        lock (_audioLock)
+        {
+            for (int i = 0; i < count; i++)
+            {
+                var rect = rects![i];
+                _audioRects[i * 4 + 0] = (float)rect.X;
+                _audioRects[i * 4 + 1] = (float)rect.Y;
+                _audioRects[i * 4 + 2] = (float)(rect.X + rect.W);
+                _audioRects[i * 4 + 3] = (float)(rect.Y + rect.H);
+            }
+            _audioCount = count;
         }
     }
 
@@ -1429,6 +1503,18 @@ float4 PSMain(VSOut input) : SV_Target
             }
         }
 
+        int audioCount;
+        lock (_audioLock)
+        {
+            audioCount = _audioCount;
+            if (audioCount > 0)
+            {
+                var mapped = _context.Map(_audioBuffer!, MapMode.WriteDiscard);
+                Marshal.Copy(_audioRects, 0, mapped.DataPointer, audioCount * 4);
+                _context.Unmap(_audioBuffer!);
+            }
+        }
+
         var cbMapped = _context.Map(_constantBuffer!, MapMode.WriteDiscard);
         var constants = new GridConstants
         {
@@ -1449,6 +1535,7 @@ float4 PSMain(VSOut input) : SV_Target
             MarkerCount = markerCount,
             OutlineCount = outlineCount,
             WallpaperMode = _wallpaperMode,
+            AudioCount = audioCount,
             TileW = _tileW,
             TileH = _tileH
         };
@@ -1478,7 +1565,7 @@ float4 PSMain(VSOut input) : SV_Target
         _context.OMSetRenderTargets(_rtv!);
         _context.RSSetViewport(0, 0, _width, _height);
 
-        if (DrawGrid || guideCount > 0 || clusterCount > 0 || ghostCount > 0 || markerCount > 0 || outlineCount > 0 || _wallpaperMode != 0)
+        if (DrawGrid || guideCount > 0 || clusterCount > 0 || ghostCount > 0 || markerCount > 0 || outlineCount > 0 || audioCount > 0 || _wallpaperMode != 0)
         {
             _context.VSSetShader(_vertexShader);
             _context.PSSetShader(_wallpaperMode == 2 && _wallpaperShader is not null ? _wallpaperShader : _pixelShader);
@@ -1495,6 +1582,7 @@ float4 PSMain(VSOut input) : SV_Target
             }
             if (outlineCount > 0) _context.PSSetShaderResource(6, _outlineSrv!);
             if (markerCount > 0) _context.PSSetShaderResource(7, _markerSrv!);
+            if (audioCount > 0) _context.PSSetShaderResource(9, _audioSrv!);
             if (_wallpaperMode == 1 && _wallpaperTexSrv is not null)
             {
                 _context.PSSetShaderResource(8, _wallpaperTexSrv!);
@@ -1550,6 +1638,8 @@ float4 PSMain(VSOut input) : SV_Target
         _outlineBuffer?.Dispose();
         _markerSrv?.Dispose();
         _markerBuffer?.Dispose();
+        _audioSrv?.Dispose();
+        _audioBuffer?.Dispose();
         DisposeWallpaperTexture();
         DisposeWallpaperShader();
         _pixelShader?.Dispose();

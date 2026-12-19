@@ -37,6 +37,8 @@ internal sealed class TrayApp : ApplicationContext
     private readonly FocusFollowMouseService _focusFollow;
     private readonly SuspendService _suspend;
     private readonly EcoQosService _eco;
+    private readonly AudioSessionMonitor _audioMonitor;
+    private readonly AudioHighlightService _audio;
     private readonly IpcServer? _ipc;
     private readonly DesktopWallpaperHost? _wallpaper;
     private bool _enabled = true;
@@ -67,7 +69,12 @@ internal sealed class TrayApp : ApplicationContext
         _wm = new WindowManager(_canvas, winApi, _config, _input, _clock, _vds, useAsyncProjection: true,
             rules: rulesStore, metadata: windowMetadata, positions: positionsStore,
             sessionRestore: _suspend.ConsumeMatch);
-        _overview = new OverviewManager(_canvas, _wm, winApi, _input, _config, _screens, windowMetadata, _suspend, positionsStore);
+        // Audio highlight (step 17): the session monitor and the highlight
+        // service exist before the overview and the minimap because both of
+        // those consume the service; EcoQoS consumes the raw monitor.
+        _audioMonitor = new AudioSessionMonitor();
+        _audio = new AudioHighlightService(_canvas, winApi, _audioMonitor, _config, _clock);
+        _overview = new OverviewManager(_canvas, _wm, winApi, _input, _config, _screens, windowMetadata, _suspend, positionsStore, _audio);
         _overview.Warmup();
         _foreground = new ForegroundCoordinator(
             _canvas, _overview, _input, _clock, _screens, _config, winApi.GetForegroundWindow);
@@ -89,7 +96,7 @@ internal sealed class TrayApp : ApplicationContext
         // EcoQoS (step 20): built before the IPC dispatcher so eco.status /
         // eco.toggle can reach it; the timer only runs while the flag is on.
         _eco = new EcoQosService(_canvas, winApi, _screens, _config,
-            new Win32ProcessThrottleApi(), _clock, windowMetadata, rulesStore);
+            new Win32ProcessThrottleApi(), _clock, windowMetadata, rulesStore, _audioMonitor);
         _input.ToggleCursorPanHotkey += OnToggleCursorPan;
         _input.PortalHotkey += OnPortalHotkey;
         _input.PeekHotkey += OnPeekHotkey;
@@ -118,7 +125,7 @@ internal sealed class TrayApp : ApplicationContext
 
         // Constructed last so they can self-subscribe to canvas/input/desktops events.
         _minimap = new MinimapOverlay(_canvas, _input, _desktops, winApi, _screens, _workspaces,
-            _wm, positionsStore, _suspend);
+            _wm, positionsStore, _suspend, _audio);
         _search = new SearchOverlay(_canvas, _wm, winApi, _input, _screens, _launcher, _config, ActivateLauncherItem);
 
         _bgTimer = new Timer { Interval = ReconcileTimerIntervalMs };
@@ -422,6 +429,10 @@ internal sealed class TrayApp : ApplicationContext
         _desktops.Dispose();
         _search.Dispose();
         _minimap.Dispose();
+        // Audio highlight dies with its consumers (overview grid, minimap):
+        // the service stops its timer first, then the COM enumerator releases.
+        _audio.Dispose();
+        _audioMonitor.Dispose();
         _wallpaper?.Dispose();
         _vds.Dispose();
         _config.Dispose();

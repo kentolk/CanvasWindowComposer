@@ -77,6 +77,7 @@ internal sealed class MinimapOverlay : Form
 
     private readonly IconSlotCache _iconSlots;
     private readonly WorkspaceManager? _workspaces;
+    private readonly AudioHighlightService? _audio;
 
 
     protected override CreateParams CreateParams
@@ -98,7 +99,7 @@ internal sealed class MinimapOverlay : Form
     public MinimapOverlay(Canvas canvas, IInputRouter input, DesktopStateCache desktops,
         IWindowApi win32, IScreens? screens = null, WorkspaceManager? workspaces = null,
         WindowManager? wm = null, WindowPositionStore? positions = null,
-        SuspendService? suspend = null)
+        SuspendService? suspend = null, AudioHighlightService? audio = null)
     {
         _canvas = canvas;
         _input = input;
@@ -108,6 +109,7 @@ internal sealed class MinimapOverlay : Form
         _wm = wm;
         _positions = positions;
         _suspend = suspend;
+        _audio = audio;
         _iconSlots = new IconSlotCache(
             win32, MinimapRenderer.IconSlotCount, MinimapRenderer.IconPx, _renderer.SetIcon);
 
@@ -136,6 +138,10 @@ internal sealed class MinimapOverlay : Form
         canvas.WindowRemoved      += OnCanvasWindowRemoved;
         if (workspaces != null)
             workspaces.ZonesChanged += NotifyCanvasChanged;
+        // Audio membership changes refresh highlights without waking a hidden
+        // minimap, same policy as SnapVisualsChanged.
+        if (audio != null)
+            audio.HighlightChanged += OnAudioHighlightChanged;
     }
 
     /// <summary>Called on canvas changes + by <see cref="DesktopStateCache"/> after restore.</summary>
@@ -313,7 +319,8 @@ internal sealed class MinimapOverlay : Form
 
         _snapshot.Clear();
         foreach (var (hWnd, rect) in _orderedWindows)
-            _snapshot.Add(new MinimapWindow(rect, _iconSlots.SlotFor(hWnd)));
+            _snapshot.Add(new MinimapWindow(rect, _iconSlots.SlotFor(hWnd),
+                _audio != null && _audio.HighlightedWindows.Contains(hWnd)));
 
         var primary = _screens.PrimaryBounds;
         var viewport = _canvas.GetViewport(primary.Width, primary.Height);
@@ -461,6 +468,9 @@ internal sealed class MinimapOverlay : Form
     // without waking a hidden minimap, same policy as FrontChanged.
     private void OnSnapVisualsChanged() => RefreshSnapshotIfVisible();
 
+    // Audio highlight membership changes (step 17): same no-wake policy.
+    private void OnAudioHighlightChanged() => RefreshSnapshotIfVisible();
+
     private void OnCanvasWindowRemoved(IntPtr hWnd) => _iconSlots.Forget(hWnd);
 
     private void DetachSubscriptions()
@@ -479,6 +489,8 @@ internal sealed class MinimapOverlay : Form
         _desktops.AfterStateLoaded -= NotifyCanvasChanged;
         if (_workspaces != null)
             _workspaces.ZonesChanged -= NotifyCanvasChanged;
+        if (_audio != null)
+            _audio.HighlightChanged -= OnAudioHighlightChanged;
     }
 
     private void DisposeRenderer()

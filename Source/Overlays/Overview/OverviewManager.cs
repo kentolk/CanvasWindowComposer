@@ -109,6 +109,7 @@ internal sealed class OverviewManager : IDisposable, IOverviewController
     private readonly OverviewGhostList _ghosts = new();
     private readonly GhostCardComposer _ghostCards = new();
     private readonly WindowPositionStore? _positions;
+    private readonly AudioHighlightService? _audio;
     private readonly Timer _refreshTimer;
     private string? _ghostSignature;
     private const int GhostRefreshIntervalMs = 500;
@@ -155,7 +156,7 @@ internal sealed class OverviewManager : IDisposable, IOverviewController
     private double _resizeStartW, _resizeStartH;
     private Dictionary<IntPtr, WindowRect> _resizeClusterRects = new();
 
-    public OverviewManager(Canvas mainCanvas, WindowManager wm, IWindowApi win32, IInputRouter input, IAppConfig appConfig, IScreens? screens = null, TrackedWindowMetadata? metadata = null, SuspendService? suspend = null, WindowPositionStore? positions = null)
+    public OverviewManager(Canvas mainCanvas, WindowManager wm, IWindowApi win32, IInputRouter input, IAppConfig appConfig, IScreens? screens = null, TrackedWindowMetadata? metadata = null, SuspendService? suspend = null, WindowPositionStore? positions = null, AudioHighlightService? audio = null)
     {
         _mainCanvas = mainCanvas;
         _wm = wm;
@@ -164,6 +165,7 @@ internal sealed class OverviewManager : IDisposable, IOverviewController
         _metadata = metadata;
         _suspend = suspend;
         _positions = positions;
+        _audio = audio;
         _input = input;
         _screens = screens ?? WinFormsScreens.Instance;
         _camera = new OverviewCamera(_screens);
@@ -206,6 +208,7 @@ internal sealed class OverviewManager : IDisposable, IOverviewController
         _input.AltTabStarted += OnHoldDiveAltTab;
         _mainCanvas.WindowRemoved += OnCanvasWindowRemoved;
         _mainCanvas.SnapVisualsChanged += UpdateSnapVisuals;
+        if (audio != null) audio.HighlightChanged += OnAudioHighlightChanged;
     }
 
     private void OnConfigChanged()
@@ -1202,6 +1205,31 @@ internal sealed class OverviewManager : IDisposable, IOverviewController
     {
         foreach (var pass in _passes)
             pass.Grid?.SetSnapVisuals(_mainCanvas.ActiveSnapGuides, _mainCanvas.ActiveClusterRects);
+        PushAudioVisuals();
+    }
+
+    // ==================== AUDIO HIGHLIGHT (step 17) ====================
+
+    private void OnAudioHighlightChanged() => PushAudioVisuals();
+
+    /// <summary>
+    /// Push the lit windows' world rects to every pass's grid. Membership
+    /// changes are event-driven and rare (hysteresis); the snap-visual hook
+    /// re-pushes after pass rebuilds and window moves so the frames never
+    /// lag a drag.
+    /// </summary>
+    private void PushAudioVisuals()
+    {
+        if (_audio is null) return;
+
+        var rects = new List<WorldRect>();
+        foreach (KeyValuePair<IntPtr, WorldRect> entry in _mainCanvas.Windows)
+            if (_audio.HighlightedWindows.Contains(entry.Key))
+                rects.Add(entry.Value);
+
+        WorldRect[] array = rects.ToArray();
+        foreach (var p in _passes)
+            p.Grid?.SetAudioVisuals(array);
     }
 
     // ==================== GHOST CARDS (suspended windows) ====================
@@ -1552,6 +1580,7 @@ internal sealed class OverviewManager : IDisposable, IOverviewController
         _input.AltTabStarted -= OnHoldDiveAltTab;
         _mainCanvas.WindowRemoved -= OnCanvasWindowRemoved;
         _mainCanvas.SnapVisualsChanged -= UpdateSnapVisuals;
+        if (_audio != null) _audio.HighlightChanged -= OnAudioHighlightChanged;
         _holdDiveTimer.Stop();
         _holdDiveTimer.Dispose();
 
