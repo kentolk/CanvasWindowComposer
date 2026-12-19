@@ -31,6 +31,13 @@ internal sealed class FocusPulseService : IDisposable
     private FocusPulseOverlay? _overlay;
     private bool _disposed;
     private bool _paused;
+    // Language-switch round trip (Win+Space): an untracked shell flyout takes
+    // focus and hands it straight back to the same tracked window. Remember
+    // both sides so no pulse fires on the return leg — the user focused
+    // nothing, Windows just closed the flyout (user report: switching
+    // language "highlights the window as if it were selected").
+    private IntPtr _preFlyoutHWnd;
+    private bool _inFlyoutGap;
 
     public FocusPulseService(
         Canvas canvas,
@@ -83,15 +90,27 @@ internal sealed class FocusPulseService : IDisposable
     private void OnWindowFocused(IntPtr hWnd)
     {
         if (_disposed || _paused || !_config.EnableFocusPulse) return;
-        if (!_canvas.Windows.TryGetValue(hWnd, out var world)) return;
+        if (!_canvas.Windows.TryGetValue(hWnd, out var world))
+        {
+            // Untracked shell surface (Win+Space language flyout, IME popups):
+            // focus leaving a tracked window for one of these and returning
+            // is a round trip, not a user focus change.
+            _inFlyoutGap = true;
+            return;
+        }
+
+        bool roundTrip = _inFlyoutGap;
+        _inFlyoutGap = false;
         if (world.State == WindowState.Minimized) return;
         if (_canvas.IsPinnedToScreen(hWnd)) return;
+        if (roundTrip && hWnd == _preFlyoutHWnd) return;
 
         var (x, y, w, h) = _api.GetWindowRect(hWnd);
         if (w <= 0 || h <= 0) return;
         // A fullscreen game/video covers a whole monitor — no frame there.
         if (AutomationService.CoversAnyMonitor(x, y, w, h, _screens.AllBounds)) return;
 
+        _preFlyoutHWnd = hWnd;
         if (!_animator.Trigger(hWnd, _clock.TickCount64)) return;
         _timer.Start();
         RenderFrame();
