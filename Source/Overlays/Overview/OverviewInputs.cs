@@ -97,12 +97,22 @@ internal sealed class OverviewInputs : IDisposable
             _overview.TransitionTo(OverviewMode.Hidden);
     }
 
+    private long _lastToggleTick;
+
     private void OnOverviewHotkey()
     {
         // Hold-and-dive (step 15) consumes the press when enabled; the
         // controller decides tap-vs-hold on release. Off = legacy toggle.
         if (_overview.TryBeginHoldAndDive())
             return;
+
+        // The hotkey carries MOD_NOREPEAT, so WM_HOTKEY fires once per
+        // physical press - yet holding Alt+Q was reported to churn overview
+        // <-> desktop visibly. Per-instance debounce caps the toggle rate
+        // whatever re-fires this path.
+        long now = Environment.TickCount64;
+        if (now - _lastToggleTick < 200) return;
+        _lastToggleTick = now;
 
         if (_overview.CurrentMode == OverviewMode.Zooming)
             _overview.TransitionTo(OverviewMode.Hidden);

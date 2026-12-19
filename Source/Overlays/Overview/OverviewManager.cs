@@ -144,9 +144,17 @@ internal sealed class OverviewManager : IDisposable, IOverviewController
     private readonly Timer _holdDiveTimer;
     private const int HoldDivePollMs = 30;
     private const int HoldDiveVkQ = 0x51;
-    private const int HoldDiveVkMenu = 0x10;
+    // VK_MENU is the Alt key; 0x10 is VK_SHIFT. With the wrong constant the
+    // poll read Shift as "Alt still held", so every hold-and-dive gesture was
+    // cancelled on the first 30ms tick and the camera churned.
+    private const int HoldDiveVkMenu = 0x12;
     private const int HoldDiveKeyStateDownBit = 0x8000;
     private const double HoldDiveBookmarkRadiusPx = 24;
+
+    // Entry zoom-out (user spec): a full zoom-out flight of ~1s, extended by
+    // 0.5s for every working space beyond the first.
+    private const long EntryZoomOutBaseMs = 1000;
+    private const long EntryZoomOutPerSpaceMs = 500;
     private OverviewMode _holdDiveModeAtPress;
     private double _holdDiveCamX, _holdDiveCamY, _holdDiveZoom;
 
@@ -485,6 +493,8 @@ internal sealed class OverviewManager : IDisposable, IOverviewController
 
         foreach (var p in _passes)
             p.Grid?.Start(_camera.X, _camera.Y, _camera.Zoom);
+
+        StartEntryZoomOut();
     }
 
     private void HideInternal(bool syncCamera)
@@ -1544,17 +1554,63 @@ internal sealed class OverviewManager : IDisposable, IOverviewController
 
     /// <summary>
     /// Smoothly zoom toward <paramref name="targetZoom"/> with the anchor
-    /// world point landing centred in the pass under the cursor — the same
-    /// run shape as the step-8.3 click-zoom.
+    /// world point pinned under the REAL cursor — the same run shape as the
+    /// step-8.3 wheel zoom. Anchoring at the pass centre instead made the
+    /// camera fly toward the middle of a (possibly different) monitor.
     /// </summary>
     private void StartDiveZoom(double targetZoom, double anchorWorldX, double anchorWorldY)
     {
         OverviewOverlay? pass = PassUnderCursor() ?? (_passes.Count > 0 ? _passes[0] : null);
         if (pass is null) return;
 
+        var pos = Control.MousePosition;
         _zoomAnchor.Start(_camera.Zoom, targetZoom, anchorWorldX, anchorWorldY,
-            pass.OriginX + pass.Width / 2, pass.OriginY + pass.Height / 2,
+            pos.X, pos.Y,
             OverviewCamera.ZoomMin, OverviewCamera.ZoomMax);
+        _zoomAnimTimer.Start();
+    }
+
+    /// <summary>
+    /// Automatic zoom-out when the overview opens: fly toward the zoom that
+    /// fits every tracked window plus all working-space zones, keeping the
+    /// content centre pinned at the primary pass centre for the whole flight.
+    /// A hold-and-dive started right after opens retargets the same run.
+    /// </summary>
+    private void StartEntryZoomOut()
+    {
+        if (_passes.Count == 0) return;
+
+        double minX = double.MaxValue, minY = double.MaxValue;
+        double maxX = double.MinValue, maxY = double.MinValue;
+        bool any = false;
+
+        if (_mainCanvas.GetWorldExtents() is (double wx0, double wy0, double wx1, double wy1))
+        {
+            minX = wx0; minY = wy0; maxX = wx1; maxY = wy1; any = true;
+        }
+        var zones = WorkingSpaces.CurrentZones(_appConfig);
+        foreach (var (zx, zy, zw, zh) in zones)
+        {
+            minX = Math.Min(minX, zx); minY = Math.Min(minY, zy);
+            maxX = Math.Max(maxX, zx + zw); maxY = Math.Max(maxY, zy + zh);
+            any = true;
+        }
+        if (!any) return;
+
+        var vs = _screens.VirtualScreen;
+        double target = Math.Clamp(
+            Math.Min(vs.Width / Math.Max(1.0, maxX - minX),
+                     vs.Height / Math.Max(1.0, maxY - minY)),
+            OverviewCamera.ZoomMin, OverviewCamera.ZoomMax);
+        if (Math.Abs(target - _camera.Zoom) < OverviewCamera.ZoomEpsilon) return;
+
+        var pb = _screens.PrimaryBounds;
+        int extraSpaces = Math.Max(0, zones.Length - 1);
+        _zoomAnchor.Start(_camera.Zoom, target,
+            (minX + maxX) / 2, (minY + maxY) / 2,
+            pb.X + pb.Width / 2, pb.Y + pb.Height / 2,
+            OverviewCamera.ZoomMin, OverviewCamera.ZoomMax,
+            EntryZoomOutBaseMs + extraSpaces * EntryZoomOutPerSpaceMs);
         _zoomAnimTimer.Start();
     }
 
