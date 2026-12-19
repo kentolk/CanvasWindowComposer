@@ -114,6 +114,8 @@ public class AppConfigTests
         Assert.False(config.FollowFocusedWindows);
         Assert.False(config.EnableCursorPan);
         Assert.True(config.EnableIpc);
+        Assert.Equal("off", config.RestoreWindowsMode);
+        Assert.False(config.SuspendOnClose);
     }
 
     [Fact]
@@ -132,7 +134,9 @@ public class AppConfigTests
             "FollowFocusedWindows=true",
             "EnableMruSwitcher=true",
             "EnableCursorPan=true",
-            "EnableIpc=false"));
+            "EnableIpc=false",
+            "RestoreWindowsMode=relaunch",
+            "SuspendOnClose=true"));
 
         Assert.True(config.DisableSearch);
         Assert.True(config.DisableAltPan);
@@ -146,6 +150,8 @@ public class AppConfigTests
         Assert.True(config.EnableMruSwitcher);
         Assert.True(config.EnableCursorPan);
         Assert.False(config.EnableIpc);
+        Assert.Equal("relaunch", config.RestoreWindowsMode);
+        Assert.True(config.SuspendOnClose);
     }
 
     // ==================== GRID COLUMNS (non-boolean setting) ====================
@@ -233,5 +239,22 @@ public class AppConfigTests
         var config = new AppConfig();
         config.ApplyValues(Parse($"WindowPlacement={raw}"));
         Assert.Equal(expected, config.WindowPlacement);
+    }
+
+    // ==================== RESTORE WINDOWS MODE (string setting) ====================
+
+    [Theory]
+    [InlineData("placeholders", "placeholders")]
+    [InlineData("PLACEHOLDERS", "placeholders")]
+    [InlineData("relaunch", "relaunch")]
+    [InlineData("Relaunch", "relaunch")]
+    [InlineData("off", "off")]
+    [InlineData("garbage", "off")]
+    [InlineData("", "off")]
+    public void ApplyValues_RestoreWindowsMode_OnlyRecognizedValuesApply(string raw, string expected)
+    {
+        var config = new AppConfig();
+        config.ApplyValues(Parse($"RestoreWindowsMode={raw}"));
+        Assert.Equal(expected, config.RestoreWindowsMode);
     }
 }

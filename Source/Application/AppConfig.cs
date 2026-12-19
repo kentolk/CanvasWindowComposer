@@ -120,6 +120,22 @@ internal interface IAppConfig
     bool EnableMruSwitcher { get; }
 
     /// <summary>
+    /// What happens to windows suspended into the session (session.json)
+    /// when the app exits: 'off' (do nothing), 'placeholders' (ghost cards
+    /// on the overlay), or 'relaunch' (start the exe again at launch).
+    /// Read from config.ini (RestoreWindowsMode=); anything unrecognised
+    /// falls back to 'off'. Default 'off'.
+    /// </summary>
+    string RestoreWindowsMode { get; }
+
+    /// <summary>
+    /// When true, exiting suspends the app's tracked windows into the
+    /// session store instead of only saving their positions. Persisted as
+    /// SuspendOnClose= in config.ini; default false.
+    /// </summary>
+    bool SuspendOnClose { get; }
+
+    /// <summary>
     /// Raised after the backing config has been re-read, on the thread that owns
     /// the app (the UI thread for <see cref="AppConfig"/>). Flags that are only
     /// consulted once — hotkey registration, whether the mouse curve exists —
@@ -162,6 +178,8 @@ internal sealed class AppConfig : IAppConfig, IDisposable
     public bool DisableFitHotkey { get; private set; }
     public bool DisableFillFreeSpace { get; private set; }
     public bool EnableMruSwitcher { get; private set; }
+    public string RestoreWindowsMode { get; private set; } = "off";
+    public bool SuspendOnClose { get; private set; }
 
     // Reassigned Working Space positions, indexed by slot-1; null = default layout.
     private readonly (double X, double Y)?[] _workspacePositions =
@@ -210,6 +228,8 @@ internal sealed class AppConfig : IAppConfig, IDisposable
         DisableFitHotkey = GetBool(values, "DisableFitHotkey", defaultValue: false);
         DisableFillFreeSpace = GetBool(values, "DisableFillFreeSpace", defaultValue: false);
         EnableMruSwitcher = GetBool(values, "EnableMruSwitcher", defaultValue: false);
+        RestoreWindowsMode = ParseRestoreWindowsMode(values);
+        SuspendOnClose = GetBool(values, "SuspendOnClose", defaultValue: false);
 
         for (int slot = 1; slot <= WorkingSpaces.SlotCount; slot++)
             _workspacePositions[slot - 1] = ParseWorkspacePosition(values, slot);
@@ -225,6 +245,23 @@ internal sealed class AppConfig : IAppConfig, IDisposable
             raw.Equals("auto", StringComparison.OrdinalIgnoreCase))
             return "auto";
         return "default";
+    }
+
+    /// <summary>
+    /// 'placeholders' or 'relaunch' when config.ini says so
+    /// (case-insensitive); anything else, including a missing or misspelled
+    /// value, is 'off'.
+    /// </summary>
+    private static string ParseRestoreWindowsMode(Dictionary<string, string> values)
+    {
+        if (values.TryGetValue("RestoreWindowsMode", out string? raw))
+        {
+            if (raw.Equals("placeholders", StringComparison.OrdinalIgnoreCase))
+                return "placeholders";
+            if (raw.Equals("relaunch", StringComparison.OrdinalIgnoreCase))
+                return "relaunch";
+        }
+        return "off";
     }
 
     private static (double X, double Y)? ParseWorkspacePosition(Dictionary<string, string> values, int slot)
@@ -451,6 +488,13 @@ internal sealed class AppConfig : IAppConfig, IDisposable
 ; Optional hold-to-commit MRU switcher: hold Ctrl+Alt+Space to cycle,
 ; release Space to activate. Windows Alt+Tab remains unchanged.
 ;EnableMruSwitcher=false
+
+; Session restore: what happens to windows suspended when the app exits —
+; 'off' (default, do nothing), 'placeholders' (ghost cards on the overlay),
+; or 'relaunch' (start the exe again at launch). SuspendOnClose records the
+; tracked windows into session.json on exit.
+;RestoreWindowsMode=off
+;SuspendOnClose=false
 
 ; Working Spaces: five 5760x1080 zones (a three-monitor span) the camera
 ; teleports to with Shift+Alt+1-5. Shift+Ctrl+Alt+1-5 reassigns a zone to

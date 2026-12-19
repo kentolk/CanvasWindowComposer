@@ -101,7 +101,7 @@ Branch: `feat/driftwm-parity` | Base commit: `ed41128` | Started: 2026-12-17
   - `EnableIpc` (default true) gates server STARTUP ONLY — flipping config.ini needs an app restart; updated `AppConfig` (property, parse, ini template), `FakeAppConfig`, `AppConfigTests`. `TrayApp` creates the server after `WorkspaceManager` and disposes it first on exit.
   - Tests: +18 `Tests\IpcServerTests.cs` (end-to-end over a unique real pipe per test: ping, state, pan, bookmark set/get/jump/defaults, bad slots/coords, unknown, malformed, not-implemented, ordered multi-request connection, sequential connections); build succeeds; **662 passed**, 0 failed/skipped.
 
-- [x] **6.3** — `--msg` CLI client mode and IPC docs (`feat(ipc): add --msg CLI client mode and IPC docs`) — COMMIT: this commit
+- [x] **6.3** — `--msg` CLI client mode and IPC docs (`feat(ipc): add --msg CLI client mode and IPC docs`) — COMMIT: fa831a4
   - Handle `--msg <command> [jsonArgs]` at start of `Program.cs` BEFORE creating UI/mutex/tray (`NamedPipeClientStream`, 2s timeout, 1 NDJSON line, print JSON to `stdout`, exit `0` if `Ok`, `1` if `!Ok`, `2` on connection/arg error).
   - Create `docs\ipc.md` documenting all commands with `cmd.exe`, PowerShell, and AutoHotkey examples.
   - Implementation: `MsgClient` — `TryRun(args)` fires only on `--msg` and sets `Environment.ExitCode`; `Run` builds the request line (`TryBuildRequestLine`: command quoted via `JsonSerializer.Serialize`; optional `jsonArgs` validated as a JSON object, malformed args never leave the client → exit 2; unknown commands are NOT validated client-side — the server answers `unknown_command` → exit 1). Connect timeout 2000ms; response printed to stdout; exit code from the parsed `ok` field (unparseable response → exit 2).
@@ -111,12 +111,16 @@ Branch: `feat/driftwm-parity` | Base commit: `ed41128` | Started: 2026-12-17
 
 #### Phase 7 — Suspend & Session Restore
 
-- [ ] **7.1** — Pure `SessionStore` for suspended window entries (`feat(session): add pure SessionStore for suspended window entries`)
+- [x] **7.1** — Pure `SessionStore` for suspended window entries (`feat(session): add pure SessionStore for suspended window entries`) — COMMIT: this commit
   - Keep separate from existing AD-HOC position persistence (`#16`) — do NOT overwrite `#16`.
   - Pure `SuspendedWindowEntry` and `SessionStore` (`System.Text.Json`, atomic temp-file write + `File.Move(..., overwrite: true)`, `session.json` next to `config.ini`).
   - Add `IAppConfig.RestoreWindowsMode` (`"off"` | `"placeholders"` | `"relaunch"`, default `"off"`) and `SuspendOnClose` (`bool`, default `false`); update all implementations and fakes.
   - `TryMatchDiscovered(pid, exePath, title)` prioritizing expected PID → exe+title → exe.
   - Tests: `Tests\SessionStoreTests.cs`.
+  - Implementation: `Source\Core\SessionStore.cs` — `SuspendedWindowEntry(Pid, ExePath, Title, Rect, SnapshotPath = null)` positional record (nested `WindowRect` round-trips through STJ); `SessionStore(string? directory = null)` defaults to `session.json` in `AppConfig.ConfigDir`; `Load` filters exe-path-less entries and keeps the last valid ones on malformed JSON; `Save` writes `session.json.tmp` then `File.Move(..., overwrite: true)` (crash mid-write leaves the previous session intact); `Add` replaces a same-PID entry, `Remove(pid)` drops one — both save immediately. Separate file from `window_positions.json` (#16 untouched).
+  - `TryMatchDiscovered` tiers: recorded PID (pid > 0 only) → exe+title (exe path OrdinalIgnoreCase, title Ordinal) → exe alone for a drifted title; empty exe path skips the exe tiers.
+  - `IAppConfig.RestoreWindowsMode` (case-insensitive `off`/`placeholders`/`relaunch`, unrecognised → `off`, mirrors `WindowPlacement` parsing) + `SuspendOnClose` (default false) added to `IAppConfig`, `AppConfig` (property, `ParseRestoreWindowsMode`, ini template), `FakeAppConfig`, `AppConfigTests` (defaults, OverridesEveryFlag, +7-case theory).
+  - Tests: +18 `Tests\SessionStoreTests.cs` (round-trip incl. nested rect and snapshot path, malformed JSON, lowercase property names, atomic save leaves no temp file, directory creation, same-PID replace, insertion order, remove, all match tiers) + 7 `AppConfigTests` RestoreWindowsMode cases; build succeeds; **702 passed**, 0 failed/skipped.
 
 - [ ] **7.2** — Window snapshot capture, suspend, and restore service (`feat(session): add window snapshot capture, suspend, and restore service`)
   - `WindowSnapshotCapture` (`PrintWindow` with `PW_RENDERFULLCONTENT = 2`; safe `null` fallback; PNGs under `snapshots\` next to `session.json`; delete PNG on delete/restore).
@@ -204,6 +208,7 @@ Branch: `feat/driftwm-parity` | Base commit: `ed41128` | Started: 2026-12-17
 - Step 6.1: pure `IpcProtocol` in `Source\Core` (no pipe, no UI). Wire decisions the 6.2 server / 6.3 CLI must follow: one JSON object per line with NO trailing newline from `SerializeResponse` (framing is the caller's job); request property names are case-insensitive but command VALUES are exact lowercase; error taxonomy `bad_request` / `unknown_command` / `not_implemented` / `serialization_failed` (all constants on `IpcProtocol`); `suspend` and `restore` are already valid protocol commands but must answer `not_implemented` from the 6.2 dispatcher until 7.2; per-command argument schemas are dispatcher (6.2) work — 6.1 only enforces that `args`, when present, is a JSON object.
 - Step 6.2: `EnableIpc` gates startup only (no hot toggle, no tray item — flipping it in config.ini needs a restart). Wired dispatcher commands so far: ping, state, pan, bookmark.get/set/jump; focus/move/resize/fit/fill/fullscreen/nudge/zoom/camera.set/bookmark.move/rules.reload/suspend/restore/screenshot answer `not_implemented` — the 6.3 `docs\ipc.md` must state this honestly per command. `pan` does Pan+Commit (lands the real windows once, like the end of an edge-pan burst). `bookmark.set` with omitted x/y/zoom saves the CURRENT camera (mirrors the in-app Alt+Shift+F1..F9 semantics) and defaults the name to "Bookmark {slot}". Dispatcher UI-marshalling reuses the RawMouseInput pattern (capture `SynchronizationContext.Current` at construction); timeout 2000ms.
 - Step 6.3: the CLI client mirrors the server's pipe options (`NamedPipeClientStream(".", name, InOut)`, `CurrentUserOnly` server side means same-user only). Exit codes: 0 `ok:true`, 1 `ok:false` (any server error), 2 connection/argument/parse failure. Argument errors are caught client-side before connecting; unknown commands intentionally reach the server. `docs\ipc.md` documents per-command status honestly and gives shell quoting for cmd.exe / PowerShell 5.1 / PS 7.3+ / AHK v2 (`WScript.Shell.Run` for the exit code, `.Exec` + `StdOut.ReadAll()` for the JSON).
+- Step 7.1: `SessionStore` is PURE storage only — no snapshot capture, no WM_CLOSE, no process launching (all 7.2). It writes `session.json` next to `config.ini` atomically (`session.json.tmp` + `File.Move(overwrite: true)`), completely separate from `window_positions.json` (#16 AD-HOC persistence is untouched and must stay untouched). Entry schema: `Pid`, `ExePath`, `Title`, screen `Rect` (WindowRect), optional `SnapshotPath`. `Add` keys on PID (re-suspending one process replaces its entry); `Remove(pid)` is what 7.2 pairs with PNG deletion. `TryMatchDiscovered`'s PID tier exists for relaunch mode (the service records the NEW process id it spawned); exe-tier matching is case-insensitive on path, exact on title. 7.2 must wire: `SuspendOnClose` gates suspension on exit, `RestoreWindowsMode` selects placeholders vs relaunch handling, and the IPC `suspend`/`restore` commands stop answering `not_implemented`.
 
 ## Baseline
 - xUnit tests (pre-step-0.2): 346 expected per QWEN.md; actual: 346 passed, 0 failed, 0 skipped (2026-12-17).
@@ -222,6 +227,7 @@ Branch: `feat/driftwm-parity` | Base commit: `ed41128` | Started: 2026-12-17
 - xUnit tests (post-step-6.1, 2026-12-19): 644 passed, 0 failed, 0 skipped (+33 IpcProtocolTests).
 - xUnit tests (post-step-6.2, 2026-12-19): 662 passed, 0 failed, 0 skipped (+18 IpcServerTests; AppConfigTests EnableIpc default/override assertions).
 - xUnit tests (post-step-6.3, 2026-12-19): 677 passed, 0 failed, 0 skipped (+15 MsgClientTests).
+- xUnit tests (post-step-7.1, 2026-12-19): 702 passed, 0 failed, 0 skipped (+18 SessionStoreTests, +7 AppConfigTests RestoreWindowsMode theory cases).
 - Build: `dotnet build --nologo -v q` succeeded, 0 warnings, 0 errors.
 
 ## Whole-codebase audit
