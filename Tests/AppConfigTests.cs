@@ -111,7 +111,7 @@ public class AppConfigTests
         Assert.False(config.DisableFitHotkey);
         Assert.False(config.DisableFillFreeSpace);
         Assert.False(config.EnableMruSwitcher);
-        Assert.False(config.FollowFocusedWindows);
+        Assert.True(config.FollowFocusedWindows);
         Assert.False(config.EnableCursorPan);
         Assert.True(config.EnableFuzzyLauncher);
         Assert.False(config.EnableHoldAndDive);
@@ -139,7 +139,7 @@ public class AppConfigTests
         Assert.Equal(0.02, config.AudioPeakThreshold);
         Assert.Equal(2, config.MinimapHoldSeconds);
         Assert.Equal(0, config.AutoSuspendIdleMinutes);
-        Assert.False(config.EnableFocusPulse);
+        Assert.True(config.EnableFocusPulse);
         Assert.Equal(500, config.FocusPulseDurationMs);
         Assert.Equal(0.25, config.FocusPulseMaxAlpha);
         Assert.Equal("#8AB4F8", config.FocusPulseColor);

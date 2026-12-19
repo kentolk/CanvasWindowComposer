@@ -6,7 +6,7 @@ using System.Windows.Forms;
 namespace CanvasDesktop;
 
 /// <summary>
-/// Opt-in soft focus pulse (step 19): while <see cref="IAppConfig.EnableFocusPulse"/>
+/// Soft focus pulse (step 19): while <see cref="IAppConfig.EnableFocusPulse"/>
 /// is on, a gentle 2px frame fades in and out around every newly focused
 /// tracked window. Minimized, pinned and fullscreen (game/video) windows are
 /// skipped, and the animator's per-window cooldown keeps a fast Alt+Tab or

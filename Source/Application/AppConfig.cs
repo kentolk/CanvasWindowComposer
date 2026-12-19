@@ -67,10 +67,11 @@ internal interface IAppConfig
     void SetWorkspacePosition(int slot, double x, double y);
 
     /// <summary>
-    /// Opt-in: whether focusing a window with no pixels on any monitor brings
-    /// the camera to it. Off by default so normal clicks and transient shell
-    /// focus changes (for example Win+Space) never move the camera. When enabled,
-    /// taskbar or Alt-Tab activation can bring an off-screen window into view.
+    /// Whether focusing a window with no pixels on any monitor (outside the
+    /// camera's view) brings the camera to it. On by default - the Alt+Tab
+    /// teleport the user asked back. A window with anything at all on screen
+    /// is left alone, and the vanish-suppression window keeps transient shell
+    /// focus changes (for example Win+Space) from moving the camera.
     ///
     /// Does not gate Ctrl+Alt+middle-click, which is the user asking outright.
     /// </summary>
@@ -197,7 +198,7 @@ internal interface IAppConfig
     /// <summary>
     /// Soft focus pulse (step 19): when on, a gentle 2px frame fades in and
     /// out around every newly focused tracked window (minimized, pinned and
-    /// fullscreen windows are skipped). Default false; persisted as
+    /// fullscreen windows are skipped). Default true; persisted as
     /// EnableFocusPulse= in config.ini. Hot reload applies.
     /// </summary>
     bool EnableFocusPulse { get; }
@@ -428,7 +429,7 @@ internal sealed class AppConfig : IAppConfig, IDisposable
     public int GridColumns { get; private set; } = GridArranger.DefaultColumns;
     public bool EnableDragEdgeNavigation { get; private set; }
     public bool AutoGridNewWindows { get; private set; } = true;
-    public bool FollowFocusedWindows { get; private set; }
+    public bool FollowFocusedWindows { get; private set; } = true;
     public bool EnableCursorPan { get; private set; }
     public bool EnableFuzzyLauncher { get; private set; } = true;
     public bool EnableHoldAndDive { get; private set; }
@@ -443,7 +444,7 @@ internal sealed class AppConfig : IAppConfig, IDisposable
     public double AudioPeakThreshold { get; private set; } = 0.02;
     public int MinimapHoldSeconds { get; private set; } = 2;
     public int AutoSuspendIdleMinutes { get; private set; } = 0;
-    public bool EnableFocusPulse { get; private set; }
+    public bool EnableFocusPulse { get; private set; } = true;
     public int FocusPulseDurationMs { get; private set; } = 500;
     public double FocusPulseMaxAlpha { get; private set; } = 0.25;
     public string FocusPulseColor { get; private set; } = "#8AB4F8";
@@ -508,7 +509,7 @@ internal sealed class AppConfig : IAppConfig, IDisposable
             GridArranger.MinColumns, GridArranger.MaxColumns);
         EnableDragEdgeNavigation = GetBool(values, "EnableDragEdgeNavigation", defaultValue: false);
         AutoGridNewWindows = GetBool(values, "AutoGridNewWindows", defaultValue: true);
-        FollowFocusedWindows = GetBool(values, "FollowFocusedWindows", defaultValue: false);
+        FollowFocusedWindows = GetBool(values, "FollowFocusedWindows", defaultValue: true);
         EnableCursorPan = GetBool(values, "EnableCursorPan", defaultValue: false);
         EnableFuzzyLauncher = GetBool(values, "EnableFuzzyLauncher", defaultValue: true);
         EnableHoldAndDive = GetBool(values, "EnableHoldAndDive", defaultValue: false);
@@ -532,7 +533,7 @@ internal sealed class AppConfig : IAppConfig, IDisposable
             defaultValue: 2, min: 0, max: 60);
         AutoSuspendIdleMinutes = GetInt(values, "AutoSuspendIdleMinutes",
             defaultValue: 0, min: 0, max: 10080);
-        EnableFocusPulse = GetBool(values, "EnableFocusPulse", defaultValue: false);
+        EnableFocusPulse = GetBool(values, "EnableFocusPulse", defaultValue: true);
         FocusPulseDurationMs = GetInt(values, "FocusPulseDurationMs",
             defaultValue: 500, min: 200, max: 5000);
         FocusPulseMaxAlpha = Math.Clamp(GetDouble(values, "FocusPulseMaxAlpha", defaultValue: 0.25), 0.05, 1.0);
@@ -836,10 +837,11 @@ internal sealed class AppConfig : IAppConfig, IDisposable
 ; Dialogs and fixed-size windows are never auto-placed either way.
 ;AutoGridNewWindows=true
 
-; Optional: bring the camera to a focused window that is entirely off screen
-; after a taskbar click or Alt-Tab. Disabled by default: normal clicks and
-; transient shell focus changes (such as Win+Space) do not move the camera.
-;FollowFocusedWindows=false
+; Bring the camera to a focused window that is entirely off screen (outside
+; the camera's view) after a taskbar click or Alt-Tab. On by default; a
+; window with anything at all on screen is never chased, and transient shell
+; focus changes (such as Win+Space) do not move the camera.
+;FollowFocusedWindows=true
 
 ; Edge pan: while on, holding the cursor against a screen edge pans the canvas
 ; continuously (~120 Hz). Off by default; toggle with Ctrl+Alt+E. While off,
@@ -905,11 +907,11 @@ internal sealed class AppConfig : IAppConfig, IDisposable
 ;AutoSuspendIdleMinutes=30
 
 ; Soft focus pulse (step 19): while on, a gentle 2px frame fades in/out around
-; every newly focused window (minimized/pinned/fullscreen skipped). Off by
+; every newly focused window (minimized/pinned/fullscreen skipped). On by
 ; default. Duration is the whole pulse (160ms rise + the rest fall, clamped
 ; 200-5000); MaxAlpha the frame's peak opacity (0.05-1.0); Color is #RRGGBB
 ; (anything unparseable falls back to #8AB4F8). Hot reload applies.
-;EnableFocusPulse=false
+;EnableFocusPulse=true
 ;FocusPulseDurationMs=500
 ;FocusPulseMaxAlpha=0.25
 ;FocusPulseColor=#8AB4F8
