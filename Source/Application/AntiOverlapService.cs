@@ -20,18 +20,21 @@ internal sealed class AntiOverlapService : IDisposable
     private readonly WindowManager _wm;
     private readonly IAppConfig _config;
     private readonly TrackedWindowMetadata? _metadata;
+    private readonly Func<IntPtr, bool>? _skipWindow;
 
     private Dictionary<IntPtr, WorldRect>? _lastSnapshot;
     private bool _disposed;
 
     public AntiOverlapService(
         Canvas canvas, WindowManager wm, IAppConfig config,
-        TrackedWindowMetadata? metadata = null)
+        TrackedWindowMetadata? metadata = null,
+        Func<IntPtr, bool>? skipWindow = null)
     {
         _canvas = canvas;
         _wm = wm;
         _config = config;
         _metadata = metadata;
+        _skipWindow = skipWindow;
         wm.WindowRegistered += OnWindowRegistered;
     }
 
@@ -129,7 +132,10 @@ internal sealed class AntiOverlapService : IDisposable
     /// <summary>
     /// Canvas windows as solver candidates. Fixed widgets are excluded here
     /// (the solver has no metadata); pinned and minimized/maximized windows
-    /// stay in and are filtered by the solver's own pushability check.
+    /// stay in and are filtered by the solver's own pushability check. The
+    /// optional skip predicate drops windows another service owns outright —
+    /// step 13 tab-stack members share one rect by design and must never be
+    /// pushed apart.
     /// </summary>
     private Dictionary<IntPtr, WorldRect> BuildCandidates()
     {
@@ -137,6 +143,7 @@ internal sealed class AntiOverlapService : IDisposable
         foreach (var (hWnd, world) in _canvas.Windows)
         {
             if ((_metadata?.GetWidgetMode(hWnd) ?? WidgetMode.None) == WidgetMode.Fixed) continue;
+            if (_skipWindow?.Invoke(hWnd) == true) continue;
             result[hWnd] = world;
         }
         return result;

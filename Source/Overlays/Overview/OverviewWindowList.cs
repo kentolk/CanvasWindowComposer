@@ -20,6 +20,7 @@ internal sealed class OverviewWindowList
     private readonly Canvas _canvas;
     private readonly IWindowApi _win32;
     private readonly TrackedWindowMetadata? _metadata;
+    private readonly Func<IntPtr, bool>? _hiddenStackMember;
     private readonly List<Entry> _windows = new();
     private bool _clusterOnly;
     private IntPtr _clusterRootHwnd;
@@ -30,11 +31,18 @@ internal sealed class OverviewWindowList
     public bool IsClusterOnly => _clusterOnly;
     public IntPtr ClusterRootHwnd => _clusterRootHwnd;
 
-    public OverviewWindowList(Canvas canvas, IWindowApi win32, TrackedWindowMetadata? metadata = null)
+    /// <summary>
+    /// <paramref name="hiddenStackMember"/> excludes windows another owner
+    /// hides from the overview — step 13 passes "inactive tab-stack member",
+    /// so only the visible tab of a stack is selectable there.
+    /// </summary>
+    public OverviewWindowList(Canvas canvas, IWindowApi win32, TrackedWindowMetadata? metadata = null,
+        Func<IntPtr, bool>? hiddenStackMember = null)
     {
         _canvas = canvas;
         _win32 = win32;
         _metadata = metadata;
+        _hiddenStackMember = hiddenStackMember;
     }
 
     /// <summary>Rebuild the list from canvas + Z-order. Resets selection.</summary>
@@ -44,6 +52,8 @@ internal sealed class OverviewWindowList
         SelectedIndex = -1;
         _win32.EnumWindows(hWnd =>
         {
+            if (_hiddenStackMember?.Invoke(hWnd) == true)
+                return true;
             if (_canvas.Windows.TryGetValue(hWnd, out var world))
             {
                 AddCanvasWindow(hWnd, world, includeScreenFixedWindows);

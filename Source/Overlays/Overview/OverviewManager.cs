@@ -156,7 +156,7 @@ internal sealed class OverviewManager : IDisposable, IOverviewController
     private double _resizeStartW, _resizeStartH;
     private Dictionary<IntPtr, WindowRect> _resizeClusterRects = new();
 
-    public OverviewManager(Canvas mainCanvas, WindowManager wm, IWindowApi win32, IInputRouter input, IAppConfig appConfig, IScreens? screens = null, TrackedWindowMetadata? metadata = null, SuspendService? suspend = null, WindowPositionStore? positions = null, AudioHighlightService? audio = null)
+    public OverviewManager(Canvas mainCanvas, WindowManager wm, IWindowApi win32, IInputRouter input, IAppConfig appConfig, IScreens? screens = null, TrackedWindowMetadata? metadata = null, SuspendService? suspend = null, WindowPositionStore? positions = null, AudioHighlightService? audio = null, Func<IntPtr, bool>? hiddenStackMember = null)
     {
         _mainCanvas = mainCanvas;
         _wm = wm;
@@ -169,7 +169,7 @@ internal sealed class OverviewManager : IDisposable, IOverviewController
         _input = input;
         _screens = screens ?? WinFormsScreens.Instance;
         _camera = new OverviewCamera(_screens);
-        _windows = new OverviewWindowList(mainCanvas, win32, metadata);
+        _windows = new OverviewWindowList(mainCanvas, win32, metadata, hiddenStackMember);
         _thumbnails = new OverviewThumbnails(_passes, _windows, _camera, _state, _win32, _screens);
 
         _panningWatchdog = new Timer { Interval = PanningWatchdogMs };

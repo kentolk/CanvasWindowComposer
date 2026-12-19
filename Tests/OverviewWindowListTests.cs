@@ -37,6 +37,24 @@ public class OverviewWindowListTests
     }
 
     [Fact]
+    public void Refresh_HidesWindowsThePredicateExcludes()
+    {
+        var canvas = new Canvas();
+        var api = new FakeWindowApi();
+        // Step 13: inactive tab-stack members stay out of the overview.
+        var list = new OverviewWindowList(canvas, api, hiddenStackMember: h => h == (IntPtr)2);
+        canvas.SetWindow((IntPtr)1, 100, 100, 400, 300);
+        canvas.SetWindow((IntPtr)2, 500, 100, 400, 300);
+        api.AddWindow((IntPtr)1, 100, 100, 400, 300);
+        api.AddWindow((IntPtr)2, 500, 100, 400, 300);
+
+        list.Refresh();
+
+        Assert.Single(list.Windows);
+        Assert.Equal((IntPtr)1, list.Windows[0].HWnd);
+    }
+
+    [Fact]
     public void Refresh_SkipsCollapsedCanvasWindows()
     {
         var (canvas, api, list) = Make();

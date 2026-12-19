@@ -324,6 +324,24 @@ public sealed class AntiOverlapServiceTests : IDisposable
     }
 
     [Fact]
+    public void SkipWindowPredicate_KeepsOwnedWindowsOutOfTheSolver()
+    {
+        // Step 13: tab-stack members share one rect by design — the skip
+        // predicate keeps them out of the candidate set entirely.
+        IntPtr root = AddWindow(0, 0, 100, 100);
+        IntPtr stacked = AddWindow(50, 0, 100, 100);
+        _canvas.SetWindow(root, 0, 0, 100, 100);
+        _canvas.SetWindow(stacked, 50, 0, 100, 100);
+
+        using var svc = new AntiOverlapService(_canvas, _wm, _config,
+            skipWindow: h => h == stacked);
+        svc.NotifyLanded(root);
+
+        Assert.Equal(50, _canvas.Windows[stacked].X);
+        Assert.Equal(0, _canvas.Windows[root].X);
+    }
+
+    [Fact]
     public void FixedWidgetNeighbour_IsNotPushed()
     {
         IntPtr root = AddWindow(0, 0, 100, 100);

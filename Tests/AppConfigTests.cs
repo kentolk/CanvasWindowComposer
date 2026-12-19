@@ -142,6 +142,7 @@ public class AppConfigTests
         Assert.Equal("#8AB4F8", config.FocusPulseColor);
         Assert.False(config.EnableAntiOverlap);
         Assert.Equal(5, config.AntiOverlapGapPx);
+        Assert.False(config.EnableTabStacks);
     }
 
     [Fact]
@@ -188,7 +189,8 @@ public class AppConfigTests
             "FocusPulseMaxAlpha=0.4",
             "FocusPulseColor=#FF0000",
             "EnableAntiOverlap=true",
-            "AntiOverlapGapPx=12"));
+            "AntiOverlapGapPx=12",
+            "EnableTabStacks=true"));
 
         Assert.True(config.DisableSearch);
         Assert.True(config.DisableAltPan);
@@ -230,6 +232,7 @@ public class AppConfigTests
         Assert.Equal("#FF0000", config.FocusPulseColor);
         Assert.True(config.EnableAntiOverlap);
         Assert.Equal(12, config.AntiOverlapGapPx);
+        Assert.True(config.EnableTabStacks);
     }
 
     [Fact]

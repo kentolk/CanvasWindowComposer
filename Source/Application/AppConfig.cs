@@ -225,6 +225,15 @@ internal interface IAppConfig
     bool EnableAntiOverlap { get; }
 
     /// <summary>
+    /// Tab stacks (step 13): while on, Ctrl-dropping one window onto another
+    /// groups them into a stack — a strip above the active tab switches
+    /// members (wheel / Ctrl+Alt+PageDown / detach button) and every member
+    /// shares one rect. Off by default. Persisted as EnableTabStacks= in
+    /// config.ini.
+    /// </summary>
+    bool EnableTabStacks { get; }
+
+    /// <summary>
     /// Anti-overlap (step 12): the clearance kept between the pushed window
     /// and its neighbour, in screen pixels; clamped to 0-50. Default 5.
     /// Persisted as AntiOverlapGapPx= in config.ini.
@@ -408,6 +417,7 @@ internal sealed class AppConfig : IAppConfig, IDisposable
     public string FocusPulseColor { get; private set; } = "#8AB4F8";
     public bool EnableAntiOverlap { get; private set; }
     public int AntiOverlapGapPx { get; private set; } = 5;
+    public bool EnableTabStacks { get; private set; }
     public bool EnableIpc { get; private set; } = true;
     public string WindowPlacement { get; private set; } = "default";
     public bool DisableFitHotkey { get; private set; }
@@ -492,6 +502,7 @@ internal sealed class AppConfig : IAppConfig, IDisposable
         EnableAntiOverlap = GetBool(values, "EnableAntiOverlap", defaultValue: false);
         AntiOverlapGapPx = GetInt(values, "AntiOverlapGapPx",
             defaultValue: 5, min: 0, max: 50);
+        EnableTabStacks = GetBool(values, "EnableTabStacks", defaultValue: false);
         EnableIpc = GetBool(values, "EnableIpc", defaultValue: true);
         WindowPlacement = ParseWindowPlacement(values);
         DisableFitHotkey = GetBool(values, "DisableFitHotkey", defaultValue: false);
@@ -845,6 +856,13 @@ internal sealed class AppConfig : IAppConfig, IDisposable
 ; Hot reload applies.
 ;EnableAntiOverlap=true
 ;AntiOverlapGapPx=5
+
+; Tab stacks (step 13): while on, Ctrl-dropping one window onto another
+; groups them into a stack. A strip above the active tab switches members
+; (wheel over it, Ctrl+Alt+PageDown, or the detach button) and every member
+; shares one rect — moving or resizing the active tab moves them all.
+; Off by default. Hot reload applies.
+;EnableTabStacks=true
 
 ; IPC server: while on, the app listens on the CanvasDesktop named pipe for
 ; one-line JSON commands from external tools (--msg CLI). On by default;

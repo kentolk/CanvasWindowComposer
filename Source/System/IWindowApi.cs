@@ -76,6 +76,19 @@ internal interface IWindowApi
     void SetWindowPosition(IntPtr hWnd, int x, int y, int w, int h, uint flags);
 
     /// <summary>
+    /// Raises the window to the top of the Z-order without moving, resizing
+    /// or activating it (step 13 tab stacks: the active tab goes on top).
+    /// </summary>
+    void BringWindowToFront(IntPtr hWnd);
+
+    /// <summary>
+    /// Places the window directly below <paramref name="anchor"/> in the
+    /// Z-order without activating either (step 13: inactive tabs are parked
+    /// behind the active one). A zero anchor parks at the very bottom.
+    /// </summary>
+    void ParkWindowBehind(IntPtr hWnd, IntPtr anchor);
+
+    /// <summary>
     /// Politely request that the window close by posting WM_CLOSE — the same
     /// message the window receives when its user clicks the X. Never terminates
     /// the process; a window that ignores WM_CLOSE (hung, elevated, UIPI-blocked,

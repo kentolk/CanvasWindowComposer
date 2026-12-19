@@ -20,6 +20,8 @@ internal sealed class FakeWindowApi : IWindowApi
     public readonly HashSet<IntPtr> ClippedWindows = new();
     public readonly List<BatchMoveItem> LastBatch = new();
     public readonly List<(IntPtr hWnd, int x, int y, int w, int h, uint flags)> SetPositionCalls = new();
+    public readonly List<IntPtr> FrontedWindows = new();
+    public readonly List<(IntPtr hWnd, IntPtr anchor)> ParkedWindows = new();
     public List<(int x, int y, int w, int h)> ScreenAreas = new() { (0, 0, 1920, 1080) };
 
     // Windows returned by EnumWindows, in order
@@ -136,6 +138,10 @@ internal sealed class FakeWindowApi : IWindowApi
         if (CloseWindowThrows is not null) throw CloseWindowThrows;
         ClosedWindows.Add(hWnd);
     }
+
+    public void BringWindowToFront(IntPtr hWnd) => FrontedWindows.Add(hWnd);
+
+    public void ParkWindowBehind(IntPtr hWnd, IntPtr anchor) => ParkedWindows.Add((hWnd, anchor));
 
     public void ClipWindow(IntPtr hWnd) => ClippedWindows.Add(hWnd);
 

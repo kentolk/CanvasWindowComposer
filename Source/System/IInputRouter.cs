@@ -66,6 +66,9 @@ internal interface IInputRouter
     /// <summary>Ctrl+Alt+O: hold-to-peek on the search overlay's selected window (step 16).</summary>
     event Action? PeekHotkey;
 
+    /// <summary>Ctrl+Alt+PageDown: cycle the tab of the focused window's stack (step 13).</summary>
+    event Action? TabCycleHotkey;
+
     /// <summary>Shift+Ctrl+Alt+Arrow: nudge the front-most tracked window.</summary>
     event Action<NavDirection>? NudgeRequested;
 

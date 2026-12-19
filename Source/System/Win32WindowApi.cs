@@ -257,6 +257,24 @@ internal sealed class Win32WindowApi : IWindowApi
         PInvoke.SetWindowPos((HWND)hWnd, HWND.Null, x, y, w, h, (SET_WINDOW_POS_FLAGS)flags);
     }
 
+    // Z-order-only mutations (step 13 tab stacks). HWND_TOP is 0 and
+    // HWND_BOTTOM is 1 as insert-after values; SWP_NOACTIVATE keeps focus
+    // wherever the user left it.
+    private const SET_WINDOW_POS_FLAGS ZOrderOnlyFlags =
+        SET_WINDOW_POS_FLAGS.SWP_NOMOVE | SET_WINDOW_POS_FLAGS.SWP_NOSIZE |
+        SET_WINDOW_POS_FLAGS.SWP_NOACTIVATE | SET_WINDOW_POS_FLAGS.SWP_NOSENDCHANGING;
+
+    public void BringWindowToFront(IntPtr hWnd)
+    {
+        PInvoke.SetWindowPos((HWND)hWnd, (HWND)new IntPtr(0), 0, 0, 0, 0, ZOrderOnlyFlags);
+    }
+
+    public void ParkWindowBehind(IntPtr hWnd, IntPtr anchor)
+    {
+        var insertAfter = anchor == IntPtr.Zero ? (HWND)new IntPtr(1) : (HWND)anchor;
+        PInvoke.SetWindowPos((HWND)hWnd, insertAfter, 0, 0, 0, 0, ZOrderOnlyFlags);
+    }
+
     public void CloseWindow(IntPtr hWnd)
     {
         // PostMessage (not SendMessage): a hung or busy target must not stall our

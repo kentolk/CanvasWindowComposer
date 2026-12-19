@@ -21,6 +21,7 @@ internal sealed class WindowGestureCoordinator : IDisposable
     private readonly IWindowApi _win32;
     private readonly IScreens _screens;
     private readonly Func<bool> _isShiftPressed;
+    private readonly Func<bool> _isCtrlPressed;
     private readonly ClusterGroupStore? _groups;
     private readonly WindowGestureController _controller = new();
 
@@ -42,7 +43,8 @@ internal sealed class WindowGestureCoordinator : IDisposable
         IWindowApi win32,
         IScreens screens,
         Func<bool>? isShiftPressed = null,
-        ClusterGroupStore? groups = null)
+        ClusterGroupStore? groups = null,
+        Func<bool>? isCtrlPressed = null)
     {
         _canvas = canvas;
         _wm = wm;
@@ -53,6 +55,7 @@ internal sealed class WindowGestureCoordinator : IDisposable
         _screens = screens;
         _groups = groups;
         _isShiftPressed = isShiftPressed ?? (() => (PInvoke.GetAsyncKeyState(0x10) & 0x8000) != 0);
+        _isCtrlPressed = isCtrlPressed ?? (() => (PInvoke.GetAsyncKeyState(0x11) & 0x8000) != 0);
 
         input.AltLeftDownFilter = OnAltLeftDown;
         input.AltRightDownFilter = OnAltRightDown;
@@ -92,6 +95,14 @@ internal sealed class WindowGestureCoordinator : IDisposable
     /// UI thread.
     /// </summary>
     public event Action<IntPtr>? GestureCompleted;
+
+    /// <summary>
+    /// Raised when a single-window Alt+LMB drag ends while Ctrl is held:
+    /// (dragged, onto) where "onto" is the topmost window under the release
+    /// cursor, excluding the dragged one. The step-13 tab stacks listen here
+    /// and turn the drop into a stack membership change. UI thread.
+    /// </summary>
+    public event Action<IntPtr, IntPtr>? StackDropRequested;
 
     private bool OnAltLeftDown(int x, int y) => TryBegin(resize: false, x, y);
     private bool OnAltRightDown(int x, int y) => TryBegin(resize: true, x, y);
@@ -385,6 +396,8 @@ internal sealed class WindowGestureCoordinator : IDisposable
         if (!_controller.IsActive) return;
         IntPtr target = _target;
         bool wasResizing = _resizing;
+        // Captured before FinishGesture clears the cluster set.
+        bool singleWindowDrag = _clusterHwnds.Count <= 1;
         var final = _controller.End();
 
         if (_clusterHwnds.Count > 1)
@@ -415,6 +428,33 @@ internal sealed class WindowGestureCoordinator : IDisposable
 
         FinishGesture();
         GestureCompleted?.Invoke(target);
+        if (singleWindowDrag && !wasResizing && _isCtrlPressed())
+            TryRaiseStackDrop(target);
+    }
+
+    /// <summary>
+    /// Ctrl-drop resolution (step 13): the topmost non-minimized canvas window
+    /// under the release cursor, excluding <paramref name="excluded"/>. Zero
+    /// when nothing else is under the cursor — the service then no-ops.
+    /// </summary>
+    private void TryRaiseStackDrop(IntPtr excluded)
+    {
+        if (excluded == IntPtr.Zero) return;
+        var (wx, wy) = _canvas.ScreenToWorld(_lastCursorX, _lastCursorY);
+        IntPtr onto = IntPtr.Zero;
+        long bestZ = long.MinValue;
+        foreach (var (hWnd, world) in _canvas.Windows)
+        {
+            if (hWnd == excluded) continue;
+            if (world.State == WindowState.Minimized) continue;
+            if (wx < world.X || wx > world.X + world.W) continue;
+            if (wy < world.Y || wy > world.Y + world.H) continue;
+            if (world.ZOrder <= bestZ) continue;
+            bestZ = world.ZOrder;
+            onto = hWnd;
+        }
+        if (onto == IntPtr.Zero) return;
+        StackDropRequested?.Invoke(excluded, onto);
     }
 
     private void CancelGesture()

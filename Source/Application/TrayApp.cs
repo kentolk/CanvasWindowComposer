@@ -49,6 +49,8 @@ internal sealed class TrayApp : ApplicationContext
     private readonly ClusterGroupStore _clusterGroups;
     private readonly FocusPulseService _focusPulse;
     private readonly AntiOverlapService _antiOverlap;
+    private readonly TabStackService _tabStack;
+    private readonly TabStripOverlay _tabStrip;
     private readonly IpcServer? _ipc;
     private readonly DesktopWallpaperHost? _wallpaper;
     private bool _enabled = true;
@@ -84,15 +86,29 @@ internal sealed class TrayApp : ApplicationContext
         _wm = new WindowManager(_canvas, winApi, _config, _input, _clock, _vds, useAsyncProjection: true,
             rules: rulesStore, metadata: windowMetadata, positions: positionsStore,
             sessionRestore: _suspend.ConsumeMatch);
+        // Tab stacks (step 13): Ctrl-dropped windows share one rect. Built
+        // before anti-overlap because stacked members share their rect by
+        // design and the solver must never push them apart.
+        _tabStrip = new TabStripOverlay();
+        _tabStack = new TabStackService(_canvas, _wm, winApi, _input, _config,
+            strip: _tabStrip, activate: hWnd => PInvoke.SetForegroundWindow((HWND)hWnd));
         // Anti-overlap (step 12): pushed neighbours aside after a window lands;
         // built next to the window manager it commits through.
-        _antiOverlap = new AntiOverlapService(_canvas, _wm, _config, windowMetadata);
+        _antiOverlap = new AntiOverlapService(_canvas, _wm, _config, windowMetadata,
+            skipWindow: _tabStack.IsStackedWindow);
         // Audio highlight (step 17): the session monitor and the highlight
         // service exist before the overview and the minimap because both of
         // those consume the service; EcoQoS consumes the raw monitor.
         _audioMonitor = new AudioSessionMonitor();
         _audio = new AudioHighlightService(_canvas, winApi, _audioMonitor, _config, _clock);
-        _overview = new OverviewManager(_canvas, _wm, winApi, _input, _config, _screens, windowMetadata, _suspend, positionsStore, _audio);
+        // Inactive tab-stack members stay out of the overview: only the visible
+        // tab is selectable there (the parked ones keep rendering underneath).
+        _overview = new OverviewManager(_canvas, _wm, winApi, _input, _config, _screens, windowMetadata, _suspend, positionsStore, _audio,
+            hiddenStackMember: hWnd =>
+            {
+                var stack = _tabStack.Store.StackOf(hWnd);
+                return stack is not null && stack.Active != hWnd;
+            });
         _overview.Warmup();
         _foreground = new ForegroundCoordinator(
             _canvas, _overview, _input, _clock, _screens, _config, winApi.GetForegroundWindow);
@@ -109,6 +125,11 @@ internal sealed class TrayApp : ApplicationContext
         // it through the WindowManager.WindowRegistered subscription.
         _gestures.GestureCompleted += _antiOverlap.NotifyLanded;
         _navigator.FitApplied += _antiOverlap.NotifyLanded;
+        // Tab stacks sync the shared rect at the same landing points; the
+        // Ctrl-drop event turns a drag-onto-a-window into a stack change.
+        _gestures.GestureCompleted += _tabStack.OnWindowLanded;
+        _navigator.FitApplied += _tabStack.OnWindowLanded;
+        _gestures.StackDropRequested += _tabStack.OnStackDropRequested;
         _workspaces = new WorkspaceManager(_canvas, _wm, _input, _screens, _config,
             positions: positionsStore, moveDraggedWindow: _gestures.MoveDraggedWindowWithCamera,
             groups: _clusterGroups);
@@ -579,6 +600,8 @@ internal sealed class TrayApp : ApplicationContext
         // Portals close their DWM thumbnails before the navigator they fly
         // through is disposed.
         _portal.Dispose();
+        _tabStack.Dispose();
+        _tabStrip.Dispose();
         _antiOverlap.Dispose();
         _gestures.Dispose();
         _foreground.Dispose();

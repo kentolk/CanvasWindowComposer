@@ -32,6 +32,9 @@ internal sealed class MessageWindow : NativeWindow, IDisposable
     // Ctrl+Alt+O hold-to-peek on the window selected in the search overlay
     // (step 16). Id 62: the roadmap range continues after the portal.
     private const int HOTKEY_PEEK = 62;
+    // Ctrl+Alt+PageDown cycles the tab of the focused window's tab stack
+    // (step 13). Id 63: the roadmap range continues after the peek.
+    private const int HOTKEY_TAB_CYCLE = 63;
 
     // Working spaces, three families of five (slots 1-5), ids contiguous:
     // Shift+Alt+1-5 teleport the camera, Ctrl+Alt+1-5 moves the focused
@@ -76,6 +79,7 @@ internal sealed class MessageWindow : NativeWindow, IDisposable
     private const uint VK_UP = 0x26;
     private const uint VK_RIGHT = 0x27;
     private const uint VK_DOWN = 0x28;
+    private const uint VK_NEXT = 0x22;
     private const uint VK_G = 0x47;
     private const uint VK_A = 0x41;
     private const uint VK_W = 0x57;
@@ -123,6 +127,9 @@ internal sealed class MessageWindow : NativeWindow, IDisposable
 
     private Action? _onPeekHotkey;
     private bool _peekRegistered;
+
+    private Action? _onTabCycleHotkey;
+    private bool _tabCycleRegistered;
 
     private Action<NavDirection>? _onNudge;
     private bool _nudgeRegistered;
@@ -238,6 +245,20 @@ internal sealed class MessageWindow : NativeWindow, IDisposable
         const HOT_KEY_MODIFIERS modifiers =
             HOT_KEY_MODIFIERS.MOD_CONTROL | HOT_KEY_MODIFIERS.MOD_ALT | HOT_KEY_MODIFIERS.MOD_NOREPEAT;
         _peekRegistered = ApplyHotkey(_peekRegistered, onPeekHotkey != null, HOTKEY_PEEK, modifiers, VK_O);
+    }
+
+    /// <summary>
+    /// Point the Ctrl+Alt+PageDown tab-cycle hotkey at the given callback. A
+    /// null callback releases it. Registered only while EnableTabStacks is on
+    /// so the binding does not squat on Ctrl+Alt+PageDown when the feature is
+    /// disabled.
+    /// </summary>
+    public void RegisterTabCycleHandler(Action? onTabCycleHotkey)
+    {
+        _onTabCycleHotkey = onTabCycleHotkey;
+        const HOT_KEY_MODIFIERS modifiers =
+            HOT_KEY_MODIFIERS.MOD_CONTROL | HOT_KEY_MODIFIERS.MOD_ALT | HOT_KEY_MODIFIERS.MOD_NOREPEAT;
+        _tabCycleRegistered = ApplyHotkey(_tabCycleRegistered, onTabCycleHotkey != null, HOTKEY_TAB_CYCLE, modifiers, VK_NEXT);
     }
 
     /// <summary>
@@ -527,6 +548,9 @@ internal sealed class MessageWindow : NativeWindow, IDisposable
                 case HOTKEY_PEEK:
                     _onPeekHotkey?.Invoke();
                     return;
+                case HOTKEY_TAB_CYCLE:
+                    _onTabCycleHotkey?.Invoke();
+                    return;
                 case HOTKEY_NUDGE_LEFT:
                     _onNudge?.Invoke(NavDirection.Left);
                     return;
@@ -598,6 +622,8 @@ internal sealed class MessageWindow : NativeWindow, IDisposable
             PInvoke.UnregisterHotKey((HWND)Handle, HOTKEY_PORTAL);
         if (_peekRegistered)
             PInvoke.UnregisterHotKey((HWND)Handle, HOTKEY_PEEK);
+        if (_tabCycleRegistered)
+            PInvoke.UnregisterHotKey((HWND)Handle, HOTKEY_TAB_CYCLE);
         if (_nudgeRegistered)
             RegisterNudgeHandlers(null);
         RegisterBookmarkHandlers(null, null, null);

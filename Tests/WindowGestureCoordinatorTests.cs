@@ -19,6 +19,7 @@ public class WindowGestureCoordinatorTests : IDisposable
     private readonly WindowManager _wm;
     private readonly WindowGestureCoordinator _coordinator;
     private bool _shiftPressed;
+    private bool _ctrlPressed;
 
     public WindowGestureCoordinatorTests()
     {
@@ -28,7 +29,7 @@ public class WindowGestureCoordinatorTests : IDisposable
             rules: _rules, metadata: _metadata);
         _coordinator = new WindowGestureCoordinator(
             _canvas, _wm, _input, _metadata, _rules, _api, _screens, () => _shiftPressed,
-            groups: _groups);
+            groups: _groups, isCtrlPressed: () => _ctrlPressed);
     }
 
     public void Dispose()
@@ -527,6 +528,63 @@ public class WindowGestureCoordinatorTests : IDisposable
         _input.RaiseWindowGestureMoved(300, 260);
         _input.RaiseEscPressed();
         Assert.Equal(1, count);
+    }
+
+    // ==================== Ctrl-drop stack requests (step 13) ====================
+
+    [Fact]
+    public void StackDropRequested_FiresOnCtrlDropOntoAnotherWindow()
+    {
+        IntPtr dragged = AddTrackedWindow(0, 0, 200, 200);
+        IntPtr onto = (IntPtr)43;
+        _api.AddWindow(onto, 120, 120, 200, 200, 1, ThickFrame);
+        _wm.RegisterWindow(onto);
+        _api.HitTest = (_, _) => dragged;
+        _ctrlPressed = true;
+
+        IntPtr dropDragged = IntPtr.Zero, dropOnto = IntPtr.Zero;
+        _coordinator.StackDropRequested += (a, b) => { dropDragged = a; dropOnto = b; };
+
+        // Grab inside the dragged window and release over the overlap with the
+        // other window: the topmost non-dragged window under the cursor is the
+        // drop target.
+        Assert.True(_input.AltLeftDownFilter!(100, 100));
+        _input.RaiseWindowGestureMoved(200, 200);
+        _input.RaiseWindowGestureEnded();
+
+        Assert.Equal(dragged, dropDragged);
+        Assert.Equal(onto, dropOnto);
+    }
+
+    [Fact]
+    public void StackDropRequested_DoesNotFire_WithoutCtrl_OrOnResize_OrOnEmptyCanvas()
+    {
+        IntPtr dragged = AddTrackedWindow(0, 0, 200, 200);
+        _api.AddWindow((IntPtr)43, 120, 120, 200, 200, 1, ThickFrame);
+        _wm.RegisterWindow((IntPtr)43);
+        _api.HitTest = (_, _) => dragged;
+
+        int count = 0;
+        _coordinator.StackDropRequested += (_, _) => count++;
+
+        // No Ctrl: an ordinary drag never turns into a stack drop.
+        Assert.True(_input.AltLeftDownFilter!(100, 100));
+        _input.RaiseWindowGestureMoved(200, 200);
+        _input.RaiseWindowGestureEnded();
+        Assert.Equal(0, count);
+
+        // Ctrl held but a resize gesture: resizing is not a drop.
+        _ctrlPressed = true;
+        Assert.True(_input.AltRightDownFilter!(150, 150));
+        _input.RaiseWindowGestureMoved(160, 150);
+        _input.RaiseWindowGestureEnded();
+        Assert.Equal(0, count);
+
+        // Ctrl + drag onto empty canvas: nothing to stack onto.
+        Assert.True(_input.AltLeftDownFilter!(50, 50));
+        _input.RaiseWindowGestureMoved(900, 900);
+        _input.RaiseWindowGestureEnded();
+        Assert.Equal(0, count);
     }
 
     [Fact]
