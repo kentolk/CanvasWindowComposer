@@ -116,6 +116,31 @@ internal sealed class FakeInputRouter : IInputRouter
         WindowGestureEnded?.Invoke();
     }
 
+    public event Action<int, int>? MinimapLeftPressed;
+    public event Action<int, int>? MinimapSettingsRequested;
+    public event Action<int, int>? MinimapDragMoved;
+    public event Action? MinimapDragEnded;
+
+    public void RaiseMinimapLeftPressed(int x, int y)
+    {
+        MinimapLeftPressed?.Invoke(x, y);
+    }
+
+    public void RaiseMinimapSettingsRequested(int x, int y)
+    {
+        MinimapSettingsRequested?.Invoke(x, y);
+    }
+
+    public void RaiseMinimapDragMoved(int x, int y)
+    {
+        MinimapDragMoved?.Invoke(x, y);
+    }
+
+    public void RaiseMinimapDragEnded()
+    {
+        MinimapDragEnded?.Invoke();
+    }
+
     public void EnableMiddleButtonBlock()
     {
         EnableMiddleButtonBlockCalls++;
