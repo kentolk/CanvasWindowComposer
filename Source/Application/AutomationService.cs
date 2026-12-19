@@ -34,6 +34,7 @@ internal sealed class AutomationService : IDisposable
     private readonly SuspendService _suspend;
     private readonly EcoQosService _eco;
     private readonly EdgePanService _edgePan;
+    private readonly FocusPulseService? _focusPulse;
     private readonly IProcessLauncher _launcher;
     private readonly AudioHighlightService? _audio;
     private readonly AutomationRulesStore _store;
@@ -68,7 +69,8 @@ internal sealed class AutomationService : IDisposable
         IClock? clock = null,
         Func<long>? idleMsReader = null,
         Action<string?>? command = null,
-        Action<string>? log = null)
+        Action<string>? log = null,
+        FocusPulseService? focusPulse = null)
     {
         _canvas = canvas;
         _api = api;
@@ -82,6 +84,7 @@ internal sealed class AutomationService : IDisposable
         _suspend = suspend;
         _eco = eco;
         _edgePan = edgePan;
+        _focusPulse = focusPulse;
         _launcher = launcher;
         _audio = audio;
         _store = rules ?? new AutomationRulesStore();
@@ -213,7 +216,9 @@ internal sealed class AutomationService : IDisposable
         _fullscreen = nowFullscreen;
     }
 
-    private static bool CoversAnyMonitor(int x, int y, int w, int h,
+    // Internal so FocusPulseService can reuse the exact fullscreen
+    // geometry instead of growing a second copy.
+    internal static bool CoversAnyMonitor(int x, int y, int w, int h,
         IReadOnlyList<ScreenRect> monitors)
     {
         foreach (ScreenRect m in monitors)
@@ -416,9 +421,10 @@ internal sealed class AutomationService : IDisposable
     {
         if (_effectsPaused) return;
         _effectsPaused = true;
-        // FocusPulse does not exist yet (step 19); the hook is here so its
-        // pause slots in without touching the engine or the rules file.
+        // The step-19 pulse slots in beside the edge pan: both hooks live
+        // here so the engine and the rules file stay untouched.
         _edgePan.SetPaused(true);
+        _focusPulse?.SetPaused(true);
     }
 
     private void ResumeEffects()
@@ -432,6 +438,7 @@ internal sealed class AutomationService : IDisposable
         {
             _effectsPaused = false;
             _edgePan.SetPaused(false);
+            _focusPulse?.SetPaused(false);
         }
     }
 

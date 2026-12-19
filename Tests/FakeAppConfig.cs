@@ -28,6 +28,10 @@ internal sealed class FakeAppConfig : IAppConfig
     public int AudioPollIntervalMs { get; set; } = 250;
     public double AudioPeakThreshold { get; set; } = 0.02;
     public int AutoSuspendIdleMinutes { get; set; }
+    public bool EnableFocusPulse { get; set; }
+    public int FocusPulseDurationMs { get; set; } = 500;
+    public double FocusPulseMaxAlpha { get; set; } = 0.25;
+    public string FocusPulseColor { get; set; } = "#8AB4F8";
     public bool EnableIpc { get; set; } = true;
     public string WindowPlacement { get; set; } = "default";
     public bool DisableFitHotkey { get; set; }

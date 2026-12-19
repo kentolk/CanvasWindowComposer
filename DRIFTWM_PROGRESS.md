@@ -349,7 +349,7 @@ Branch: `feat/driftwm-parity` | Base commit: `ed41128` | Started: 2026-12-17
 
 #### Phase 11 — Ручные группы и расширенное передвижение кластеров (Шаг 11)
 
-- [x] **11** — Ручные группы и групповой перенос кластеров (`feat(clusters): add manual cluster groups and group transport`) — COMMIT: this commit
+- [x] **11** — Ручные группы и групповой перенос кластеров (`feat(clusters): add manual cluster groups and group transport`) — COMMIT: c92d085
   - Опора на готовую базу Фазы 4 (`SnapCluster.cs`, `WindowGestureCoordinator.cs`, `GridRenderer`): BFS-поиск соседей (`5px ± 4px`), `Shift+Alt+LMB`/`Shift+Alt+RMB`, фильтр `C` в Overview, `Ctrl+Shift+Arrow` и линии-гайды уже работают.
   - Новый чистый `Source\Core\ClusterGroupStore.cs`: ручное объединение/разъединение окон в закреплённую группу (даже при зазоре больше `5px`) с атомарным сохранением рядом с `window_positions.json`.
   - Групповой перенос всего кластера в Working Space (`Ctrl+Alt+1..5`) и к закладке (`Alt+1..9` с модификатором) с сохранением взаимных смещений.
@@ -476,12 +476,17 @@ Branch: `feat/driftwm-parity` | Base commit: `ed41128` | Started: 2026-12-17
 
 #### Phase 19 — Мягкая вспышка фокуса / Soft Focus Pulse (Шаг 19)
 
-- [ ] **19** — Очень плавная opt-in подсветка при смене фокуса (`feat(polish): add soft non-intrusive focus pulse overlay`)
+- [x] **19** — Очень плавная opt-in подсветка при смене фокуса (`feat(polish): add soft non-intrusive focus pulse overlay`) — COMMIT: this commit
   - Флаги в `IAppConfig`: `EnableFocusPulse=false`, `FocusPulseDurationMs=500` (плавный вход `160ms` + мягкий спад `340ms`), `FocusPulseMaxAlpha=0.25`, `FocusPulseColor=#8AB4F8`.
   - Новый чистый `Source\Core\FocusPulseAnimator.cs`: кривая ease-in-out/sine без резких скачков, cooldown на один HWND (`~600ms`) против стробоскопа при быстром `Alt+Tab` и `FocusFollowsMouse` (шаг `9.1`).
   - Пропускать: повторный фокус того же окна, `Minimized`, полноэкранные игры/видео и `PinnedToScreen`.
   - Рендер: отдельный лёгкий click-through `Form` с полой рамкой `2px` (`WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE`), не меняющий стили чужого окна; полная отписка и закрытие в `Dispose()`.
   - Тесты: `Tests\FocusPulseAnimatorTests.cs` (монотонность входа/выхода, ограничение `MaxAlpha`, cooldown, игнор того же окна / полного экрана / миниатюр).
+  - Реализация (2026-12-19): чистый `Source\Core\FocusPulseAnimator.cs` — кривая `(1 − cos(π·phase)) / 2` на обеих фазах (вход 160ms, спад остаток; пик ровно `MaxAlpha` на границе фаз), per-HWND cooldown 600ms против стробоскопа Alt+Tab/FocusFollowsMouse (повторный фокус того же окна внутри cooldown — отказ), конструктор клампит параметры (длительность ≥2ms, вход ≤ duration−1, alpha ≤1).
+  - `Source\Overlays\FocusPulse\FocusPulseOverlay.cs`: click-through форма `WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE`, полая рамка 2px без сглаживания, чёрный colorkey (`LWA_COLORKEY`) — внутренность прозрачна, затухание рамки — в alpha её цвета; стили чужого окна не трогаются.
+  - `Source\Application\FocusPulseService.cs`: подписка на `input.WindowFocused`; пропуск — untracked/`Minimized`/`PinnedToScreen`/fullscreen (переиспользован `AutomationService.CoversAnyMonitor`, переведён в internal static вместо второй копии геометрии); кадр 16ms следует за окном через `WorldToScreen`; pause-хук `SetPaused` — тот же, что у `EdgePanService`: `AutomationService.PauseEffects/ResumeEffects` (шаг 23) теперь зовёт и его (ноль-хук из шага 23 закрыт); hot reload `config.Changed` обрывает летящий пульс.
+  - Конфиг: `EnableFocusPulse=false`, `FocusPulseDurationMs=500` (кламп 200..5000), `FocusPulseMaxAlpha=0.25` (кламп 0.05..1.0), `FocusPulseColor=#8AB4F8` (парсер #RRGGBB, мусор → дефолт) — во всех реализациях `IAppConfig` + шаблон. TrayApp: сервис строится до `AutomationService` (пауза должна доставать), disposing первым после `_automation`.
+  - Тесты: +30 в `Tests\FocusPulseAnimatorTests.cs` (аниматор: cooldown одного окна, мгновенный пульс соседнего, монотонность входа к пику 0.25 и спада к нулю, завершение ровно на duration, откат часов, Cancel, клампы конструктора; сервис на фейках: флаг off, рамка по screen-rect, вход/спад/скрытие по завершении, повторный фокус без рестарта, новый триггер, Minimized/Pinned/fullscreen/untracked, pause/resume, Dispose, config-change; парсер цвета 4+5 кейсов) + 1 кламп-тест в `AppConfigTests` + 2 assertion'а в pause-тесте `AutomationServiceTests`. Build 0/0; **1237 passed**, 0 failed/skipped.
 
 #### Phase 20 — Тихий экорежим / EcoQoS (Шаг 20)
 

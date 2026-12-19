@@ -187,6 +187,35 @@ internal interface IAppConfig
     /// </summary>
     int AutoSuspendIdleMinutes { get; }
 
+    /// <summary>
+    /// Soft focus pulse (step 19): when on, a gentle 2px frame fades in and
+    /// out around every newly focused tracked window (minimized, pinned and
+    /// fullscreen windows are skipped). Default false; persisted as
+    /// EnableFocusPulse= in config.ini. Hot reload applies.
+    /// </summary>
+    bool EnableFocusPulse { get; }
+
+    /// <summary>
+    /// Focus pulse (step 19): total pulse length in milliseconds — a 160ms
+    /// sine ease-in rise plus the remaining fall. Clamped to 200..5000;
+    /// default 500. Persisted as FocusPulseDurationMs= in config.ini.
+    /// </summary>
+    int FocusPulseDurationMs { get; }
+
+    /// <summary>
+    /// Focus pulse (step 19): the frame's peak opacity, clamped to
+    /// 0.05..1.0; default 0.25. Persisted as FocusPulseMaxAlpha= in
+    /// config.ini.
+    /// </summary>
+    double FocusPulseMaxAlpha { get; }
+
+    /// <summary>
+    /// Focus pulse (step 19): the frame color as #RRGGBB (any case);
+    /// unparseable values fall back to #8AB4F8. Persisted as
+    /// FocusPulseColor= in config.ini.
+    /// </summary>
+    string FocusPulseColor { get; }
+
     void SetEnableEcoQos(bool value);
 
     /// <summary>
@@ -358,6 +387,10 @@ internal sealed class AppConfig : IAppConfig, IDisposable
     public int AudioPollIntervalMs { get; private set; } = 250;
     public double AudioPeakThreshold { get; private set; } = 0.02;
     public int AutoSuspendIdleMinutes { get; private set; } = 0;
+    public bool EnableFocusPulse { get; private set; }
+    public int FocusPulseDurationMs { get; private set; } = 500;
+    public double FocusPulseMaxAlpha { get; private set; } = 0.25;
+    public string FocusPulseColor { get; private set; } = "#8AB4F8";
     public bool EnableIpc { get; private set; } = true;
     public string WindowPlacement { get; private set; } = "default";
     public bool DisableFitHotkey { get; private set; }
@@ -433,6 +466,12 @@ internal sealed class AppConfig : IAppConfig, IDisposable
         AudioPeakThreshold = Math.Clamp(GetDouble(values, "AudioPeakThreshold", defaultValue: 0.02), 0.0, 1.0);
         AutoSuspendIdleMinutes = GetInt(values, "AutoSuspendIdleMinutes",
             defaultValue: 0, min: 0, max: 10080);
+        EnableFocusPulse = GetBool(values, "EnableFocusPulse", defaultValue: false);
+        FocusPulseDurationMs = GetInt(values, "FocusPulseDurationMs",
+            defaultValue: 500, min: 200, max: 5000);
+        FocusPulseMaxAlpha = Math.Clamp(GetDouble(values, "FocusPulseMaxAlpha", defaultValue: 0.25), 0.05, 1.0);
+        FocusPulseColor = values.TryGetValue("FocusPulseColor", out string? pulseColor)
+            ? pulseColor.Trim() : "#8AB4F8";
         EnableIpc = GetBool(values, "EnableIpc", defaultValue: true);
         WindowPlacement = ParseWindowPlacement(values);
         DisableFitHotkey = GetBool(values, "DisableFitHotkey", defaultValue: false);
@@ -768,6 +807,16 @@ internal sealed class AppConfig : IAppConfig, IDisposable
 ; back through its ghost card or the fuzzy launcher. 0 disables (default).
 ; Hot reload applies — no restart needed.
 ;AutoSuspendIdleMinutes=30
+
+; Soft focus pulse (step 19): while on, a gentle 2px frame fades in/out around
+; every newly focused window (minimized/pinned/fullscreen skipped). Off by
+; default. Duration is the whole pulse (160ms rise + the rest fall, clamped
+; 200-5000); MaxAlpha the frame's peak opacity (0.05-1.0); Color is #RRGGBB
+; (anything unparseable falls back to #8AB4F8). Hot reload applies.
+;EnableFocusPulse=true
+;FocusPulseDurationMs=500
+;FocusPulseMaxAlpha=0.25
+;FocusPulseColor=#8AB4F8
 
 ; IPC server: while on, the app listens on the CanvasDesktop named pipe for
 ; one-line JSON commands from external tools (--msg CLI). On by default;

@@ -81,8 +81,8 @@ internal sealed class EdgePanService : IDisposable
     /// <summary>
     /// Pauses or resumes the AUTOMATIC edge pan (step 23 "pause-effects" /
     /// "resume-effects" actions). User gestures keep working either way —
-    /// only the cursor-pan timer waits. FocusPulse gets the same hook when
-    /// step 19 lands; until then this gates the edge pan alone.
+    /// only the cursor-pan timer waits. FocusPulseService.SetPaused is the
+    /// parallel hook for the step-19 pulse (wired by AutomationService).
     /// </summary>
     public void SetPaused(bool paused)
     {

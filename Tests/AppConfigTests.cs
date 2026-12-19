@@ -136,6 +136,10 @@ public class AppConfigTests
         Assert.Equal(250, config.AudioPollIntervalMs);
         Assert.Equal(0.02, config.AudioPeakThreshold);
         Assert.Equal(0, config.AutoSuspendIdleMinutes);
+        Assert.False(config.EnableFocusPulse);
+        Assert.Equal(500, config.FocusPulseDurationMs);
+        Assert.Equal(0.25, config.FocusPulseMaxAlpha);
+        Assert.Equal("#8AB4F8", config.FocusPulseColor);
     }
 
     [Fact]
@@ -176,7 +180,11 @@ public class AppConfigTests
             "EnableAudioHighlight=true",
             "AudioPollIntervalMs=500",
             "AudioPeakThreshold=0.1",
-            "AutoSuspendIdleMinutes=20"));
+            "AutoSuspendIdleMinutes=20",
+            "EnableFocusPulse=true",
+            "FocusPulseDurationMs=800",
+            "FocusPulseMaxAlpha=0.4",
+            "FocusPulseColor=#FF0000"));
 
         Assert.True(config.DisableSearch);
         Assert.True(config.DisableAltPan);
@@ -212,6 +220,24 @@ public class AppConfigTests
         Assert.Equal(500, config.AudioPollIntervalMs);
         Assert.Equal(0.1, config.AudioPeakThreshold);
         Assert.Equal(20, config.AutoSuspendIdleMinutes);
+        Assert.True(config.EnableFocusPulse);
+        Assert.Equal(800, config.FocusPulseDurationMs);
+        Assert.Equal(0.4, config.FocusPulseMaxAlpha);
+        Assert.Equal("#FF0000", config.FocusPulseColor);
+    }
+
+    [Fact]
+    public void ApplyValues_FocusPulse_ClampsToDocumentedRanges()
+    {
+        var low = new AppConfig();
+        low.ApplyValues(Parse("FocusPulseDurationMs=10", "FocusPulseMaxAlpha=0.001"));
+        Assert.Equal(200, low.FocusPulseDurationMs);
+        Assert.Equal(0.05, low.FocusPulseMaxAlpha);
+
+        var high = new AppConfig();
+        high.ApplyValues(Parse("FocusPulseDurationMs=99999", "FocusPulseMaxAlpha=4"));
+        Assert.Equal(5000, high.FocusPulseDurationMs);
+        Assert.Equal(1.0, high.FocusPulseMaxAlpha);
     }
 
     [Fact]

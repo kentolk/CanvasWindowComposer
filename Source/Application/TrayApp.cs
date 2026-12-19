@@ -47,6 +47,7 @@ internal sealed class TrayApp : ApplicationContext
     private readonly AudioHighlightService _audio;
     private readonly TrackedWindowMetadata _windowMetadata;
     private readonly ClusterGroupStore _clusterGroups;
+    private readonly FocusPulseService _focusPulse;
     private readonly IpcServer? _ipc;
     private readonly DesktopWallpaperHost? _wallpaper;
     private bool _enabled = true;
@@ -117,12 +118,16 @@ internal sealed class TrayApp : ApplicationContext
         // eco.toggle can reach it; the timer only runs while the flag is on.
         _eco = new EcoQosService(_canvas, winApi, _screens, _config,
             new Win32ProcessThrottleApi(), _clock, windowMetadata, rulesStore, _audioMonitor);
+        // Focus pulse (step 19): a soft frame around newly focused windows;
+        // built before the automation service so pause-effects/resume-effects
+        // reach it.
+        _focusPulse = new FocusPulseService(_canvas, winApi, _screens, _config, _input, _clock);
         // Automation (step 23): rules fire engine actions on the live services;
         // built before the IPC dispatcher so 'rules.reload' reaches it too.
         _automation = new AutomationService(_canvas, winApi, _wm, _input, _screens, _config,
             _workspaces, _sceneService, _suspend, _eco, _edgePan, new ProcessLauncher(),
             virtualDesktops: _vds, audio: _audio, clock: _clock,
-            command: RunLauncherCommand, log: Log);
+            command: RunLauncherCommand, log: Log, focusPulse: _focusPulse);
         // Topology profiles (step 24): a monitor change snapshots the camera
         // and layout of the old topology and restores the saved one — or
         // pulls windows back into view — on the new topology.
@@ -550,6 +555,7 @@ internal sealed class TrayApp : ApplicationContext
         // into the services disposed below, and Dispose hands back a dim
         // override still held by a game-mode episode.
         _automation.Dispose();
+        _focusPulse.Dispose();
         _topology.Dispose();
         _autoSuspend.Dispose();
         _companion.Dispose();

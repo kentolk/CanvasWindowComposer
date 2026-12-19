@@ -410,6 +410,7 @@ public sealed class AutomationServiceTests : IDisposable
     private readonly SceneStore _scenes;
     private readonly SceneService _sceneService;
     private readonly EcoQosService _eco;
+    private readonly FocusPulseService _focusPulse;
     private readonly AutomationRulesStore _rulesStore;
     private readonly AutomationService _service;
     private readonly List<string?> _commands = new();
@@ -440,17 +441,19 @@ public sealed class AutomationServiceTests : IDisposable
         _sceneService = new SceneService(_scenes, _canvas, _api, _workspaces, _suspend,
             _launcher, _wm);
         _eco = new EcoQosService(_canvas, _api, _screens, _config, _throttleApi, _clock);
+        _focusPulse = new FocusPulseService(_canvas, _api, _screens, _config, _input, _clock);
         _rulesStore = new AutomationRulesStore(_tempDir);
         _service = new AutomationService(_canvas, _api, _wm, _input, _screens, _config,
             _workspaces, _sceneService, _suspend, _eco, _edgePan, _launcher,
             virtualDesktops: _vds, clock: _clock, idleMsReader: () => _idleMs,
             command: id => _commands.Add(id), log: msg => _logs.Add(msg),
-            rules: _rulesStore);
+            rules: _rulesStore, focusPulse: _focusPulse);
     }
 
     public void Dispose()
     {
         _service.Dispose();
+        _focusPulse.Dispose();
         _eco.Dispose();
         _edgePan.Dispose();
         _coordinator.Dispose();
@@ -628,9 +631,11 @@ public sealed class AutomationServiceTests : IDisposable
 
         _input.RaiseWindowFocused(hWnd);
         Assert.True(_edgePan.IsPaused);
+        Assert.True(_focusPulse.IsPaused);
 
         _input.RaiseWindowDestroyed(hWnd);
         Assert.False(_edgePan.IsPaused);
+        Assert.False(_focusPulse.IsPaused);
     }
 
     [Fact]
