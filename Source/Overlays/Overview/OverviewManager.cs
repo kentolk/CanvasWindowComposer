@@ -1616,14 +1616,13 @@ internal sealed class OverviewManager : IDisposable, IOverviewController
     private void OnHoldDiveThreshold()
     {
         // The fly-out: from the desktop, open the overview while the key is
-        // still held; then ease the camera toward the point under the cursor
-        // as visible anticipation of the dive.
+        // still held and let the entry zoom-out play. The old anticipation
+        // zoom re-targeted that same run to zoom 1.0 at the cursor — from
+        // the desktop's own zoom that is no movement at all, so a hold showed
+        // no zoom-out while a tap did ("перепутано", user report). The dive
+        // flight happens on release (CommitDive).
         if (CurrentMode != OverviewMode.Zooming)
             TransitionTo(OverviewMode.Zooming);
-
-        var pos = Control.MousePosition;
-        var (wx, wy) = _camera.WorldFromVirtual(pos.X, pos.Y);
-        StartDiveZoom(1.0, wx, wy);
     }
 
     private void OnHoldDiveTap()
