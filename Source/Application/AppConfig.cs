@@ -85,6 +85,14 @@ internal interface IAppConfig
     bool EnableCursorPan { get; }
 
     /// <summary>
+    /// Named-pipe IPC server: when on, the app listens for one-line JSON
+    /// commands from external tools (the --msg CLI). Read at startup only —
+    /// flipping it in config.ini needs an app restart. Default true;
+    /// persisted as EnableIpc= in config.ini.
+    /// </summary>
+    bool EnableIpc { get; }
+
+    /// <summary>
     /// Window placement mode for newly opened windows: 'default' or 'auto'.
     /// Read from config.ini (WindowPlacement=); anything unrecognised falls
     /// back to 'default'.
@@ -149,6 +157,7 @@ internal sealed class AppConfig : IAppConfig, IDisposable
     public bool AutoGridNewWindows { get; private set; } = true;
     public bool FollowFocusedWindows { get; private set; }
     public bool EnableCursorPan { get; private set; }
+    public bool EnableIpc { get; private set; } = true;
     public string WindowPlacement { get; private set; } = "default";
     public bool DisableFitHotkey { get; private set; }
     public bool DisableFillFreeSpace { get; private set; }
@@ -196,6 +205,7 @@ internal sealed class AppConfig : IAppConfig, IDisposable
         AutoGridNewWindows = GetBool(values, "AutoGridNewWindows", defaultValue: true);
         FollowFocusedWindows = GetBool(values, "FollowFocusedWindows", defaultValue: false);
         EnableCursorPan = GetBool(values, "EnableCursorPan", defaultValue: false);
+        EnableIpc = GetBool(values, "EnableIpc", defaultValue: true);
         WindowPlacement = ParseWindowPlacement(values);
         DisableFitHotkey = GetBool(values, "DisableFitHotkey", defaultValue: false);
         DisableFillFreeSpace = GetBool(values, "DisableFillFreeSpace", defaultValue: false);
@@ -420,6 +430,11 @@ internal sealed class AppConfig : IAppConfig, IDisposable
 ; continuously (~120 Hz). Off by default; toggle with Ctrl+Alt+E. While off,
 ; dragging a window past a screen edge still scrolls the canvas.
 ;EnableCursorPan=false
+
+; IPC server: while on, the app listens on the CanvasDesktop named pipe for
+; one-line JSON commands from external tools (--msg CLI). On by default;
+; changing it needs an app restart.
+;EnableIpc=true
 
 ; Window placement mode for newly opened windows: 'default' or 'auto'.
 ;WindowPlacement=default

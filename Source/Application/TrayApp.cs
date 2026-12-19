@@ -32,6 +32,7 @@ internal sealed class TrayApp : ApplicationContext
     private readonly WorkspaceManager _workspaces;
     private readonly WindowGestureCoordinator _gestures;
     private readonly EdgePanService _edgePan;
+    private readonly IpcServer? _ipc;
     private bool _enabled = true;
 
     public TrayApp(IClock? clock = null, IScreens? screens = null)
@@ -67,6 +68,9 @@ internal sealed class TrayApp : ApplicationContext
             positions: positionsStore, moveDraggedWindow: _gestures.MoveDraggedWindowWithCamera);
         _edgePan = new EdgePanService(_canvas, _wm, _screens, _config, _input, _gestures, _clock);
         _input.ToggleCursorPanHotkey += OnToggleCursorPan;
+        // Startup-gated (EnableIpc): flipping the flag needs an app restart.
+        if (_config.EnableIpc)
+            _ipc = new IpcServer(new IpcDispatcher(_canvas, _workspaces, positionsStore));
 
         // Constructed last so they can self-subscribe to canvas/input/desktops events.
         _minimap = new MinimapOverlay(_canvas, _input, _desktops, winApi, _screens, _workspaces);
@@ -237,6 +241,7 @@ internal sealed class TrayApp : ApplicationContext
     {
         _bgTimer.Stop();
         _bgTimer.Dispose();
+        _ipc?.Dispose();
         _input.ToggleCursorPanHotkey -= OnToggleCursorPan;
         _edgePan.Dispose();
         _gestures.Dispose();

@@ -161,6 +161,9 @@ public class IpcProtocolTests
         Assert.Equal("bad_request", IpcProtocol.BadRequest);
         Assert.Equal("unknown_command", IpcProtocol.UnknownCommand);
         Assert.Equal("not_implemented", IpcProtocol.NotImplemented);
+        Assert.Equal("not_found", IpcProtocol.NotFound);
+        Assert.Equal("ui_unavailable", IpcProtocol.UiUnavailable);
+        Assert.Equal("internal_error", IpcProtocol.InternalError);
     }
 
     // ==================== SerializeResponse ====================

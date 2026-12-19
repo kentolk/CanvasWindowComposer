@@ -28,6 +28,13 @@ internal static class IpcProtocol
     public const string NotImplemented = "not_implemented";
     public const string BadRequest = "bad_request";
     public const string UnknownCommand = "unknown_command";
+    public const string NotFound = "not_found";
+
+    /// <summary>The UI thread did not answer within the dispatcher's timeout (busy, hung, or gone).</summary>
+    public const string UiUnavailable = "ui_unavailable";
+
+    /// <summary>A command handler threw despite its own validation.</summary>
+    public const string InternalError = "internal_error";
 
     private const string SerializationFailed = "serialization_failed";
 
