@@ -143,7 +143,7 @@ public class AppConfigTests
         Assert.Equal(500, config.FocusPulseDurationMs);
         Assert.Equal(0.25, config.FocusPulseMaxAlpha);
         Assert.Equal("#8AB4F8", config.FocusPulseColor);
-        Assert.False(config.EnableAntiOverlap);
+        Assert.True(config.EnableAntiOverlap);
         Assert.Equal(5, config.AntiOverlapGapPx);
         Assert.False(config.EnableTabStacks);
         Assert.True(config.EnableWindowShade);

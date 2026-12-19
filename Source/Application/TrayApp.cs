@@ -126,7 +126,7 @@ internal sealed class TrayApp : ApplicationContext
         // window, so they are constructed right after it.
         _portal = new PortalManager(_canvas, _wm, winApi, _screens, _input, _navigator);
         _gestures = new WindowGestureCoordinator(_canvas, _wm, _input, windowMetadata, rulesStore, winApi, _screens,
-            groups: _clusterGroups);
+            groups: _clusterGroups, pushOverlapLive: _antiOverlap.NotifyLanded);
         // Anti-overlap listens where windows land: gesture release (Alt+LMB
         // drag / Alt+RMB resize) and the Alt+M fit; window discovery reaches
         // it through the WindowManager.WindowRegistered subscription.
