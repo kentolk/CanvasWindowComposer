@@ -125,6 +125,13 @@ internal sealed class OverviewManager : IDisposable, IOverviewController
     // Pan/drag state (virtual-screen coords)
     private bool _panning;
     private int _panStartVx, _panStartVy;
+    // A window press stays a pending click for DragArmDelayMs before it may
+    // become a drag: a quick click selects the window and closes the
+    // overview, a hold-then-move drags it.
+    private const int DragArmDelayMs = 100;
+    private bool _dragPending;
+    private long _dragPendingTick;
+    private IntPtr _pendingHwnd;
     private bool _draggingWindow;
     private int _dragIndex = -1;
     private int _dragStartVx, _dragStartVy;
@@ -136,9 +143,7 @@ internal sealed class OverviewManager : IDisposable, IOverviewController
     private bool _draggingCluster;
 
     // Smooth cursor-anchored zoom (step 8.3): the wheel retargets the anchor
-    // animation, the timer applies the frames. A stationary left-click on a
-    // window while the camera zoom is below ZoomClickThreshold drives the
-    // same animation toward 1.0 centred on that window.
+    // animation, the timer applies the frames.
     private readonly ZoomAnimationAnchor _zoomAnchor;
     // Accumulated target of a wheel-zoom burst. Consecutive notches stack on
     // this instead of restarting from the mid-flight zoom, so a fast spin
@@ -529,6 +534,8 @@ internal sealed class OverviewManager : IDisposable, IOverviewController
         CancelResize();
         _draggingWindow = false;
         _dragIndex = -1;
+        _dragPending = false;
+        _pendingHwnd = IntPtr.Zero;
         _draggingCluster = false;
         _dragClusterHwnds.Clear();
         _panning = false;
@@ -902,8 +909,12 @@ internal sealed class OverviewManager : IDisposable, IOverviewController
             if (hit >= 0)
             {
                 BringWindowToFront(hit);
-                _draggingWindow = true;
-                _dragIndex = 0;
+                // The press does not drag yet: DragArmDelayMs later (or on the
+                // first move past the delay) it arms; released before that it
+                // is a click and selects the window.
+                _dragPending = true;
+                _dragPendingTick = Environment.TickCount64;
+                _pendingHwnd = _windows.Windows[0].HWnd;
                 _dragClusterHwnds.Clear();
                 _draggingCluster = (Control.ModifierKeys & Keys.Shift) != 0;
                 if (_draggingCluster)
@@ -1036,6 +1047,20 @@ internal sealed class OverviewManager : IDisposable, IOverviewController
                 PublishClusterVisuals(_resizeClusterRects.Keys);
             _thumbnails.Reconcile();
         }
+        else if (_dragPending)
+        {
+            // Arm the drag after the hold delay. Motion inside the delay is
+            // ignored; resetting the drag origin to the current position makes
+            // the window start following without a jump.
+            if (Environment.TickCount64 - _dragPendingTick >= DragArmDelayMs)
+            {
+                _dragPending = false;
+                _draggingWindow = true;
+                _dragIndex = 0;
+                _dragStartVx = vx;
+                _dragStartVy = vy;
+            }
+        }
         else if (_draggingWindow && _dragIndex >= 0 && _dragIndex < _windows.Count)
         {
             double dx = (vx - _dragStartVx) / _camera.Zoom;
@@ -1078,7 +1103,19 @@ internal sealed class OverviewManager : IDisposable, IOverviewController
         if (_resizing)
             CommitResize();
 
-        if (_draggingWindow)
+        if (_dragPending)
+        {
+            // Released inside the drag delay: the press was a click, not a
+            // drag — select the window and hand the desktop back.
+            IntPtr clicked = _pendingHwnd;
+            _dragPending = false;
+            _pendingHwnd = IntPtr.Zero;
+            _draggingCluster = false;
+            _dragClusterHwnds.Clear();
+            RefreshClusterVisuals();
+            SelectWindow(_windows.IndexOfHwnd(clicked));
+        }
+        else if (_draggingWindow)
         {
             int vx = e.X + pass.OriginX;
             int vy = e.Y + pass.OriginY;
@@ -1095,36 +1132,30 @@ internal sealed class OverviewManager : IDisposable, IOverviewController
             RefreshClusterVisuals();
 
             if (stationaryClick)
-                TryClickZoomToWindow(clickedIndex, pass);
+                SelectWindow(clickedIndex);
         }
         _panning = false;
     }
 
     /// <summary>
-    /// Step 8.3 click-through threshold: a stationary left-click on a window
-    /// while the camera is zoomed below ZoomClickThreshold zooms the overview
-    /// to 1.0 centred on that window (the drag the mouse-down armed still
-    /// applies — the click only adds the zoom). At or above the threshold the
-    /// click stays drag-only.
+    /// Click-selection: activate the window and close the overview. A
+    /// hold-dive still in flight is cancelled first, so releasing Alt+Q
+    /// cannot dive again into the window that was just selected.
     /// </summary>
-    private void TryClickZoomToWindow(int index, OverviewOverlay pass)
+    private void SelectWindow(int index)
     {
         if (index < 0 || index >= _windows.Count) return;
-        if (_camera.Zoom >= _appConfig.ZoomClickThreshold) return;
-        if (_zoomAnchor.IsAnimating) return;
+        IntPtr hWnd = _windows.Windows[index].HWnd;
 
-        WorldRect world = _windows.Windows[index].World;
-        // Anchor the window centre under the pass centre so the run ends at
-        // zoom 1.0 with the window centred on the monitor.
-        _zoomWheelTarget = null;
-        _zoomAnchor.Start(_camera.Zoom, 1.0,
-            world.X + world.W / 2.0, world.Y + world.H / 2.0,
-            // Virtual-screen coords like every other anchor call site —
-            // pass-local Width/2 lands on the wrong monitor when OriginX != 0.
-            pass.OriginX + pass.Width / 2, pass.OriginY + pass.Height / 2,
-            OverviewCamera.ZoomMin, OverviewCamera.ZoomMax);
-        _zoomAnimTimer.Start();
+        if (_holdDive.IsActive)
+            _holdDive.Cancel();
+
+        PInvoke.SetForegroundWindow((HWND)hWnd);
+
+        if (CurrentMode != OverviewMode.Hidden)
+            TransitionTo(OverviewMode.Hidden);
     }
+
 
     /// <summary>
     /// Push the resized rect to the real window. ApplyLayout(only:) is the only
@@ -1252,6 +1283,12 @@ internal sealed class OverviewManager : IDisposable, IOverviewController
         _resizeClusterRects.Remove(hWnd);
         if (_resizing && _resizeTargetHwnd == hWnd)
             CancelResize();
+
+        if (_dragPending && _pendingHwnd == hWnd)
+        {
+            _dragPending = false;
+            _pendingHwnd = IntPtr.Zero;
+        }
 
         bool dragTargetDied = _draggingWindow && _dragIndex >= 0 && _dragIndex < _windows.Count
                               && _windows.Windows[_dragIndex].HWnd == hWnd;
