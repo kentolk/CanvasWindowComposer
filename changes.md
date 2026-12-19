@@ -154,8 +154,18 @@
 - `Tests\PseudoFullscreenTests.cs` (18 тестов) удалён вместе с функцией; базовая линия 621 → 603 passed, 0 failed/skipped.
 - Решение зафиксировано по вопросу пользователя 2026-12-19: удаление намеренное и сохранено (не откат).
 
+## Фаза 6 — IPC (Named Pipe) & CLI
+
+### 6.1 — Чистый JSON line protocol и валидация
+
+- Новый pure `IpcProtocol` в `Source\Core\IpcProtocol.cs` (System.Text.Json, NDJSON): records `IpcRequest(Command, Args)` и `IpcResponse(Ok, Data, Error)`. Никакого пайпа и UI — общий wire-слой для сервера (6.2) и CLI-клиента (6.3).
+- 20 команд спецификации вынесены в `IpcProtocol.Commands` и валидируются через `IsKnownCommand`: `ping`, `state`, `focus`, `move`, `resize`, `fit`, `fill`, `fullscreen`, `nudge`, `pan`, `zoom`, `camera.set`, `bookmark.get`/`set`/`jump`/`move`, `rules.reload`, `suspend`, `restore`, `screenshot`. `suspend`/`restore` уже валидны на уровне протокола; диспетчер 6.2 ответит `not_implemented` до реализации 7.2 (константа `IpcProtocol.NotImplemented`).
+- `TryParse`/`ParseRequest` не бросают исключений: битая или не-объектная строка, отсутствующий/нестроковый `command`, не-объектный `args` → `bad_request`; команда вне списка → `unknown_command`. Имена свойств сопоставляются регистронезависимо (DTO с `PropertyNameCaseInsensitive` — та же конвенция, что у `WindowPositionStore`/`WindowRulesStore`), а значения команд — точно (строчные буквы). `Args` — клонированный `JsonElement`, остаётся читаемым после возврата из метода.
+- `SerializeResponse` выдаёт одну строку без завершающего перевода строки (фрейминг — забота вызывающего), `data`/`error` пропускаются при null; некорректный payload (например, неинициализированный `JsonElement`) деградирует в `{"ok":false,"error":"serialization_failed"}` вместо исключения в потоке пайпа.
+- **Тесты:** +33 в `Tests\IpcProtocolTests.cs` (валидные/битые строки, валидация команд, таксономия ошибок, сериализация, гарантия «никогда не бросает», round-trip через wire). Итого **644 passed**, 0 failed/skipped.
+
 ## Итоговая проверка и коммиты
 
-- xUnit: **551 до фаз 3–4 → 596 после фаз и аудита → 609 после 5.1 → 614 после первых регрессионных исправлений → 615 после отключения unsolicited focus-pan → 619 после первого исправления resize/snap → 621 после исправления верхнего gap → 603 после удаления pseudo-fullscreen → 611 после 5.2**; финально 0 failed, 0 skipped.
+- xUnit: **551 до фаз 3–4 → 596 после фаз и аудита → 609 после 5.1 → 614 после первых регрессионных исправлений → 615 после отключения unsolicited focus-pan → 619 после первого исправления resize/snap → 621 после исправления верхнего gap → 603 после удаления pseudo-fullscreen → 611 после 5.2 → 644 после 6.1**; финально 0 failed, 0 skipped.
 - `dotnet build --nologo -v q`: финальная проверка успешна, 0 предупреждений и 0 ошибок.
-- Коммиты по этапам: `8eeb458` (3.1), `a32d91b` (3.2), `0435a29` (3.3), `f533772` (4.1), `125ecfc` (4.2), `eafc2d6` (4.3), `c73cde5` (аудит), `9d21c43` (5.1 EdgePanController), `e91964b` (повторный Shift+Alt+MMB, первичная защита Win+Space, WASD), `d44dcfc` (отключение unsolicited camera movement при focus), `2684774` (ограничение resize и верхний gap), `a93c062` (docs: решение об удалении PFS + хэши 3.1–5.1), `b2158db` (удаление pseudo-fullscreen), этот коммит (5.2).
+- Коммиты по этапам: `8eeb458` (3.1), `a32d91b` (3.2), `0435a29` (3.3), `f533772` (4.1), `125ecfc` (4.2), `eafc2d6` (4.3), `c73cde5` (аудит), `9d21c43` (5.1 EdgePanController), `e91964b` (повторный Shift+Alt+MMB, первичная защита Win+Space, WASD), `d44dcfc` (отключение unsolicited camera movement при focus), `2684774` (ограничение resize и верхний gap), `a93c062` (docs: решение об удалении PFS + хэши 3.1–5.1), `b2158db` (удаление pseudo-fullscreen), `0337cc1` (5.2 edge pan wiring), этот коммит (6.1).
