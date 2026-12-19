@@ -237,6 +237,12 @@ internal sealed class TrayApp : ApplicationContext
         };
         var interactiveMinimapItem = new ToolStripMenuItem(
             "Interactive Minimap", null, OnToggleInteractiveMinimap);
+        var ecoQosItem = new ToolStripMenuItem(
+            "EcoQoS (throttle off-screen windows)", null, (_, _) => OnToggleEcoQos());
+        // The flag also flips through IPC/launcher, so re-sync the checkmark
+        // every time the menu opens instead of trusting the last click.
+        ecoQosItem.DropDown.Opening += (_, _) =>
+            ecoQosItem.Checked = _config.EnableEcoQos;
         var scenesItem = new ToolStripMenuItem("Scenes");
         scenesItem.DropDownItems.Add(new ToolStripMenuItem("Save Current Scene", null, OnSaveScene));
         scenesItem.DropDownItems.Add(new ToolStripSeparator());
@@ -263,6 +269,7 @@ internal sealed class TrayApp : ApplicationContext
         menu.Items.Add(autoGridItem);
         menu.Items.Add(followFocusItem);
         menu.Items.Add(interactiveMinimapItem);
+        menu.Items.Add(ecoQosItem);
         menu.Items.Add(scenesItem);
         menu.Items.Add(clustersItem);
         menu.Items.Add(shadeItem);
@@ -492,13 +499,14 @@ internal sealed class TrayApp : ApplicationContext
     }
 
     /// <summary>
-    /// Launcher command: flip the EcoQoS flag (persisted through the config,
-    /// hot reload re-applies the service) — the same path IPC eco.toggle
-    /// takes through EcoQosService.ToggleEnabled.
+    /// Flip the EcoQoS flag (persisted through the config, hot reload re-applies
+    /// the service) — the tray item, the launcher command and IPC eco.toggle
+    /// all funnel here through EcoQosService.ToggleEnabled.
     /// </summary>
     private void OnToggleEcoQos()
     {
         bool next = _eco.ToggleEnabled();
+        Log($"EcoQoS: {(next ? "enabled" : "disabled")} (user toggle)");
         ShowHud(next ? "EcoQoS: enabled" : "EcoQoS: disabled");
     }
 

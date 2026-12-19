@@ -220,6 +220,7 @@ internal sealed class EcoQosService : IDisposable
                 TrayApp.Log($"EcoQoS: throttle denied for pid {pid}; skipping");
             return;
         }
+        TrayApp.Log($"EcoQoS: throttled pid {pid}");
 
         if (_config.EcoQosLowerPriority)
         {
@@ -234,6 +235,8 @@ internal sealed class EcoQosService : IDisposable
 
     private void ApplyRestore(uint pid)
     {
+        if (_policy.IsThrottled(pid))
+            TrayApp.Log($"EcoQoS: restored pid {pid}");
         _throttle.TrySetEcoQos(pid, false);
         _denialLogged.Remove(pid);
         if (_savedPriority.TryGetValue(pid, out uint original))
