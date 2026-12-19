@@ -127,8 +127,9 @@ internal sealed class OverviewManager : IDisposable, IOverviewController
     private int _panStartVx, _panStartVy;
     // A window press stays a pending click for DragArmDelayMs before it may
     // become a drag: a quick click selects the window and closes the
-    // overview, a hold-then-move drags it.
-    private const int DragArmDelayMs = 100;
+    // overview, a hold-then-move drags it. Kept short (user request: the
+    // delay between press and drag must feel almost instant).
+    private const int DragArmDelayMs = 50;
     private bool _dragPending;
     private long _dragPendingTick;
     private IntPtr _pendingHwnd;
