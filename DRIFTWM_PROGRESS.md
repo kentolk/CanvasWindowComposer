@@ -349,13 +349,18 @@ Branch: `feat/driftwm-parity` | Base commit: `ed41128` | Started: 2026-12-17
 
 #### Phase 11 — Ручные группы и расширенное передвижение кластеров (Шаг 11)
 
-- [ ] **11** — Ручные группы и групповой перенос кластеров (`feat(clusters): add manual cluster groups and group transport`)
+- [x] **11** — Ручные группы и групповой перенос кластеров (`feat(clusters): add manual cluster groups and group transport`) — COMMIT: this commit
   - Опора на готовую базу Фазы 4 (`SnapCluster.cs`, `WindowGestureCoordinator.cs`, `GridRenderer`): BFS-поиск соседей (`5px ± 4px`), `Shift+Alt+LMB`/`Shift+Alt+RMB`, фильтр `C` в Overview, `Ctrl+Shift+Arrow` и линии-гайды уже работают.
   - Новый чистый `Source\Core\ClusterGroupStore.cs`: ручное объединение/разъединение окон в закреплённую группу (даже при зазоре больше `5px`) с атомарным сохранением рядом с `window_positions.json`.
   - Групповой перенос всего кластера в Working Space (`Ctrl+Alt+1..5`) и к закладке (`Alt+1..9` с модификатором) с сохранением взаимных смещений.
   - Опция перетаскивания созданной группы без удержания `Shift` (с откатом к одиночному окну при зажатом `Shift`).
   - Исключать `PinnedToScreen`, `Minimized`, `Widget.Fixed`; сохранять корректный drag-along в `EdgePanService` для всей группы.
   - Тесты: `Tests\ClusterGroupStoreTests.cs` (создание/удаление, мёртвые HWND, перенос группой, отрицательные координаты, JSON round-trip).
+  - Реализация (2026-12-19): чистый `Source\Core\ClusterGroupStore.cs` — `ClusterGroup` (Id + Members), инвариант «hwnd входит максимум в одну группу»: `CreateGroup` (≥2 различимых ненулевых; union-слияние со всеми существующими группами с общим hwnd-членом; Id = max+1), `RemoveMember` (распад при <2), `DisbandGroupOf`, `PruneDead`, `GroupOf`, статический `TranslateGroup` (чистое смещение всех rect'ов — ядро группового переноса, отрицательные координаты — обычная арифметика). Персист в `cluster_groups.json` рядом с `window_positions.json`: атомарный Save (паттерн SceneStore: temp + Move), Load не падает на битом JSON (хранит последние валидные), дубликаты hwnd и коллизии Id чинятся при загрузке. Мутации — только in-memory, Save на вызывающей стороне.
+  - `WindowGestureCoordinator`: новый опциональный параметр `groups`; в `TryBegin` при ОТПУЩЕННОМ Shift группа ручная — `TryAddManualGroup` фильтрует членов (canvas-tracked, не pinned, не Fixed, Normal-state) и при ≥2 eligible наполняет `_clusterHwnds`; при зажатом Shift — прежний BFS-путь (откат к одиночному окну, если соседей нет). Drag-along камеры и EdgePan для группы работают бесплатно: `MoveDraggedWindowWithCamera`/`ApplyClusterMove`/`ApplyClusterTranslation` уже итерируют `_clusterHwnds`; `ApplyClusterTranslation` переведён на чистый `TranslateGroup`.
+  - `WorkspaceManager.MoveWindowToWorkspace`: групповой перенос в рабочую зону — bbox left/top членов, точка приземления (существующий spread-расчёт) = левый-верх группы, все члены сдвигаются одним дельта-вектором с сохранением взаимных смещений, единая обёртка `SuspendReconcile` + `ApplyLayout(only:)` на члена. Перенос к закладке (`Alt+1..9`) — существующий drag-along путь.
+  - TrayApp: `_clusterGroups` строится и грузится до `_gestures`/`_workspaces`, передаётся обоим; поле `_windowMetadata` (handlers'ам нужен фильтр Fixed); меню «Clusters» → «Group Windows Around Focus» (PruneDead → BFS `SnapCluster.FindCluster` вокруг foreground → CreateGroup + Save; <2 — лог) и «Ungroup Focused Window» (RemoveMember + Save).
+  - Тесты: +15 чистых `ClusterGroupStoreTests` (создание/отказ <2, union-слияние, инвариант одной группы на hwnd, RemoveMember/DisbandGroupOf, PruneDead мёртвых и null-предиката, TranslateGroup с отрицательными координатами и сохранением смещений, round-trip JSON, битый JSON, восстановление инварианта из файла, SetGroups) + 5 интеграционных в `WindowGestureCoordinatorTests` (группа без Shift тянет далёкие окна, Shift — откат к BFS/одиночному, untracked/pinned/Fixed-члены пропускаются) + 4 в `WorkspaceManagerTests` (перенос группы в зону с сохранением смещений, pinned-член на месте, распад <2 — одиночный путь, чужое окно группу не тянет). Build 0/0; **1206 passed**, 0 failed/skipped.
 
 #### Phase 12 — Опциональное антиперекрытие окон (Шаг 12)
 
@@ -565,7 +570,7 @@ Branch: `feat/driftwm-parity` | Base commit: `ed41128` | Started: 2026-12-17
 
 #### Phase 26 — Умная автоматизация: окна-компаньоны и авто-усыпление (Шаг 26)
 
-- [x] **26** — Компаньонские связки окон и авто-усыпление простаивающих (`feat(automation): add companion window links and idle auto-suspend`) — COMMIT: this commit
+- [x] **26** — Компаньонские связки окон и авто-усыпление простаивающих (`feat(automation): add companion window links and idle auto-suspend`) — COMMIT: 697f72e
   - Окна-компаньоны: опциональные правила связок (например, открытие основного окна подтягивает/запускает окно референсов в соседний слот с зазором `5px`, не сдвигая основное) с переиспользованием `WindowPlacementSolver` и `WindowRules.cs`.
   - Авто-усыпление простаивающих окон: флаг `AutoSuspendIdleMinutes=0` (`0` = выключено); раз в минуту проверять окна, которые одновременно не в фокусе, полностью вне всех мониторов, без звука, не `PinnedToScreen`, не `Widget.Fixed` и не в исключениях `window_rules.json`.
   - Использовать существующий `SuspendService.SuspendWindow` (вежливый `WM_CLOSE` + PNG + `session.json`), чтобы окно всегда восстанавливалось через ghost-карту или `Fuzzy Launcher`.

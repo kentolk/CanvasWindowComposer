@@ -15,6 +15,7 @@ public class WindowGestureCoordinatorTests : IDisposable
     private readonly FakeScreens _screens = new();
     private readonly TrackedWindowMetadata _metadata = new();
     private readonly WindowRulesStore _rules;
+    private readonly ClusterGroupStore _groups = new();
     private readonly WindowManager _wm;
     private readonly WindowGestureCoordinator _coordinator;
     private bool _shiftPressed;
@@ -26,7 +27,8 @@ public class WindowGestureCoordinatorTests : IDisposable
             clock: null, vds: null, useAsyncProjection: false,
             rules: _rules, metadata: _metadata);
         _coordinator = new WindowGestureCoordinator(
-            _canvas, _wm, _input, _metadata, _rules, _api, _screens, () => _shiftPressed);
+            _canvas, _wm, _input, _metadata, _rules, _api, _screens, () => _shiftPressed,
+            groups: _groups);
     }
 
     public void Dispose()
@@ -270,6 +272,108 @@ public class WindowGestureCoordinatorTests : IDisposable
         Assert.Equal(400, _api.Windows[hWnd].W);
 
         _input.RaiseWindowGestureEnded();
+    }
+
+    // ==================== Manual cluster groups (step 11) ====================
+
+    [Fact]
+    public void ManualGroupDrag_WithoutShift_MovesFarApartMembersTogether()
+    {
+        IntPtr root = AddTrackedWindow(100, 100, 200, 100);
+        IntPtr member = (IntPtr)43;
+        _api.AddWindow(member, 5000, 5000, 200, 100, 1, ThickFrame);
+        _wm.RegisterWindow(member);
+        Assert.NotNull(_groups.CreateGroup(new[] { root, member }));
+        _api.HitTest = (_, _) => root;
+
+        Assert.True(_input.AltLeftDownFilter!(150, 150));
+        _input.RaiseWindowGestureMoved(160, 150);
+        _input.RaiseWindowGestureEnded();
+
+        Assert.Equal(110, _api.Windows[root].X);
+        // The far-apart member travels by the same delta — the manual group
+        // ignores the 5px BFS distance rule.
+        Assert.Equal(5010, _api.Windows[member].X);
+        Assert.Equal(5000, _api.Windows[member].Y);
+        Assert.False(_wm.SuspendReconcile);
+    }
+
+    [Fact]
+    public void ManualGroup_WithShiftHeld_FallsBackToBfsSingleWindow()
+    {
+        IntPtr root = AddTrackedWindow(100, 100, 200, 100);
+        IntPtr member = (IntPtr)43;
+        _api.AddWindow(member, 5000, 5000, 200, 100, 1, ThickFrame);
+        _wm.RegisterWindow(member);
+        _groups.CreateGroup(new[] { root, member });
+        _api.HitTest = (_, _) => root;
+        _shiftPressed = true;
+
+        Assert.True(_input.AltLeftDownFilter!(150, 150));
+        _input.RaiseWindowGestureMoved(160, 150);
+        _input.RaiseWindowGestureEnded();
+
+        Assert.Equal(110, _api.Windows[root].X);
+        // With Shift the classic BFS path rules: the far-apart member is not
+        // a BFS neighbour, so the drag stays single-window.
+        Assert.Equal(5000, _api.Windows[member].X);
+    }
+
+    [Fact]
+    public void ManualGroup_UntrackedMember_LeavesTheDragSingleWindow()
+    {
+        IntPtr root = AddTrackedWindow(100, 100, 200, 100);
+        IntPtr ghost = (IntPtr)77; // grouped, but never tracked on the canvas
+        _groups.CreateGroup(new[] { root, ghost });
+        _api.HitTest = (_, _) => root;
+
+        Assert.True(_input.AltLeftDownFilter!(150, 150));
+        _input.RaiseWindowGestureMoved(160, 150);
+        _input.RaiseWindowGestureEnded();
+
+        Assert.Equal(110, _api.Windows[root].X);
+    }
+
+    [Fact]
+    public void ManualGroup_SkipsPinnedMembers()
+    {
+        IntPtr root = AddTrackedWindow(100, 100, 200, 100);
+        IntPtr pinned = (IntPtr)43;
+        _api.AddWindow(pinned, 5000, 5000, 200, 100, 1, ThickFrame);
+        _wm.RegisterWindow(pinned);
+        _canvas.SetPinnedToScreen(pinned, true);
+        IntPtr free = (IntPtr)44;
+        _api.AddWindow(free, 6000, 5000, 200, 100, 1, ThickFrame);
+        _wm.RegisterWindow(free);
+        _groups.CreateGroup(new[] { root, pinned, free });
+        _api.HitTest = (_, _) => root;
+
+        Assert.True(_input.AltLeftDownFilter!(150, 150));
+        _input.RaiseWindowGestureMoved(160, 150);
+        _input.RaiseWindowGestureEnded();
+
+        Assert.Equal(110, _api.Windows[root].X);
+        Assert.Equal(5000, _api.Windows[pinned].X); // pinned stays put
+        Assert.Equal(6010, _api.Windows[free].X);   // the eligible member travels
+    }
+
+    [Fact]
+    public void ManualGroup_SkipsFixedWidgetMembers()
+    {
+        IntPtr root = AddTrackedWindow(100, 100, 200, 100);
+        IntPtr widget = (IntPtr)43;
+        _api.AddWindow(widget, 5000, 5000, 200, 100, 1, ThickFrame);
+        _wm.RegisterWindow(widget);
+        _metadata.Set(widget, WidgetMode.Fixed);
+        _groups.CreateGroup(new[] { root, widget });
+        _api.HitTest = (_, _) => root;
+
+        Assert.True(_input.AltLeftDownFilter!(150, 150));
+        _input.RaiseWindowGestureMoved(160, 150);
+        _input.RaiseWindowGestureEnded();
+
+        Assert.Equal(110, _api.Windows[root].X);
+        Assert.Equal(5000, _api.Windows[widget].X);
     }
 
     // ==================== Alt+RMB resize ====================

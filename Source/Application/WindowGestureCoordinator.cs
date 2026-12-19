@@ -21,6 +21,7 @@ internal sealed class WindowGestureCoordinator : IDisposable
     private readonly IWindowApi _win32;
     private readonly IScreens _screens;
     private readonly Func<bool> _isShiftPressed;
+    private readonly ClusterGroupStore? _groups;
     private readonly WindowGestureController _controller = new();
 
     private IntPtr _target;
@@ -40,7 +41,8 @@ internal sealed class WindowGestureCoordinator : IDisposable
         WindowRulesStore? rules,
         IWindowApi win32,
         IScreens screens,
-        Func<bool>? isShiftPressed = null)
+        Func<bool>? isShiftPressed = null,
+        ClusterGroupStore? groups = null)
     {
         _canvas = canvas;
         _wm = wm;
@@ -49,6 +51,7 @@ internal sealed class WindowGestureCoordinator : IDisposable
         _rules = rules;
         _win32 = win32;
         _screens = screens;
+        _groups = groups;
         _isShiftPressed = isShiftPressed ?? (() => (PInvoke.GetAsyncKeyState(0x10) & 0x8000) != 0);
 
         input.AltLeftDownFilter = OnAltLeftDown;
@@ -121,6 +124,12 @@ internal sealed class WindowGestureCoordinator : IDisposable
         {
             foreach (IntPtr member in SnapCluster.FindCluster(_gestureWindows, hWnd))
                 _clusterHwnds.Add(member);
+        }
+        else if (!TryAddManualGroup(hWnd))
+        {
+            // The manual group did not offer a second eligible member — drag
+            // the window on its own.
+            _clusterHwnds.Clear();
         }
         if (_clusterHwnds.Count == 0)
             _clusterHwnds.Add(hWnd);
@@ -207,6 +216,33 @@ internal sealed class WindowGestureCoordinator : IDisposable
         CommitRealWindow(_target, _resizing || sizeChanged);
     }
 
+    /// <summary>
+    /// Manual groups (step 11): a grouped window drags as a group even without
+    /// Shift. Members must still be canvas-tracked, non-pinned, non-Fixed and
+    /// in Normal state; a group that offers fewer than two eligible members
+    /// (including the grabbed root) falls back to the single-window drag and
+    /// leaves <see cref="_clusterHwnds"/> empty for the caller to clean up.
+    /// </summary>
+    private bool TryAddManualGroup(IntPtr hWnd)
+    {
+        if (_groups is null) return false;
+        var group = _groups.GroupOf(hWnd);
+        if (group is null) return false;
+
+        _clusterHwnds.Add(hWnd);
+        foreach (IntPtr member in group.Members)
+        {
+            if (_clusterHwnds.Contains(member)) continue;
+            if (!_canvas.HasWindow(member)) continue;
+            if (_canvas.IsPinnedToScreen(member)) continue;
+            if ((_metadata?.GetWidgetMode(member) ?? WidgetMode.None) == WidgetMode.Fixed) continue;
+            var window = _gestureWindows.FirstOrDefault(w => w.HWnd == member);
+            if (window.HWnd == IntPtr.Zero || window.State != WindowState.Normal) continue;
+            _clusterHwnds.Add(member);
+        }
+        return _clusterHwnds.Count >= 2;
+    }
+
     private IReadOnlyList<ClusterWindow> ExternalNeighbours()
     {
         return _gestureWindows.Where(window =>
@@ -283,10 +319,10 @@ internal sealed class WindowGestureCoordinator : IDisposable
 
     private void ApplyClusterTranslation(int dx, int dy)
     {
-        foreach (var (hWnd, rect) in _clusterOriginalRects)
+        foreach (var (hWnd, rect) in ClusterGroupStore.TranslateGroup(_clusterOriginalRects, dx, dy))
         {
             if (!_canvas.HasWindow(hWnd)) continue;
-            _canvas.SetWindowFromScreen(hWnd, rect.X + dx, rect.Y + dy, rect.W, rect.H);
+            _canvas.SetWindowFromScreen(hWnd, rect.X, rect.Y, rect.W, rect.H);
             CommitRealWindow(hWnd);
         }
         _lastApplied = new WindowRect(_original.X + dx, _original.Y + dy, _original.W, _original.H);

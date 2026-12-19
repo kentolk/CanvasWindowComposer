@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 
 namespace CanvasDesktop;
 
@@ -21,6 +22,7 @@ internal sealed class WorkspaceManager : IDisposable
     private readonly Func<IntPtr> _getForeground;
     private readonly WindowPositionStore _positions;
     private readonly Action<CameraPoint, CameraPoint>? _moveDraggedWindow;
+    private readonly ClusterGroupStore? _groups;
 
     // Hold-to-peek (step 16). The gesture owns two timers: a slow poll that
     // watches the physical key state (WM_HOTKEY reports presses only) and a
@@ -51,7 +53,8 @@ internal sealed class WorkspaceManager : IDisposable
         IAppConfig config,
         Func<IntPtr>? getForeground = null,
         WindowPositionStore? positions = null,
-        Action<CameraPoint, CameraPoint>? moveDraggedWindow = null)
+        Action<CameraPoint, CameraPoint>? moveDraggedWindow = null,
+        ClusterGroupStore? groups = null)
     {
         _canvas = canvas;
         _wm = wm;
@@ -62,6 +65,7 @@ internal sealed class WorkspaceManager : IDisposable
         _positions = positions ?? new WindowPositionStore();
         _positions.Load();
         _moveDraggedWindow = moveDraggedWindow;
+        _groups = groups;
 
         _input.WorkspaceTeleport += OnTeleport;
         _input.WorkspaceMoveWindow += OnMoveWindow;
@@ -409,7 +413,8 @@ internal sealed class WorkspaceManager : IDisposable
     /// <paramref name="slot"/>. The step-23 automation "move-workspace"
     /// action funnels through here; the workspace hotkeys use
     /// <see cref="MoveFocusedWindow"/>. Pinned windows and unknown handles
-    /// are refused.
+    /// are refused. A manually grouped window (step 11) drags its whole
+    /// group along, preserving the mutual offsets.
     /// </summary>
     public bool MoveWindowToWorkspace(IntPtr hWnd, int slot)
     {
@@ -427,6 +432,55 @@ internal sealed class WorkspaceManager : IDisposable
             if (other == hWnd) continue;
             if (!IntersectsZone(r, zone)) continue;
             x = Math.Max(x, r.X + r.W + WindowPlacementSolver.DefaultGapPx);
+        }
+
+        // A manually grouped window drags its whole group into the zone
+        // (step 11): the group's top-left lands on the computed spot, every
+        // member keeps its mutual offset. Eligible members are canvas-tracked,
+        // Normal-state and non-pinned — WorkspaceManager has no metadata, so
+        // Fixed widgets are not filtered here.
+        var group = _groups?.GroupOf(hWnd);
+        if (group is not null && group.Members.Count >= 2)
+        {
+            var members = new List<IntPtr>();
+            double left = double.MaxValue, top = double.MaxValue;
+            foreach (IntPtr member in group.Members)
+            {
+                if (member == hWnd)
+                {
+                    members.Add(member);
+                    left = Math.Min(left, world.X);
+                    top = Math.Min(top, world.Y);
+                    continue;
+                }
+                if (!_canvas.Windows.TryGetValue(member, out var rect)) continue;
+                if (rect.State != WindowState.Normal || rect.PinnedToScreen) continue;
+                members.Add(member);
+                left = Math.Min(left, rect.X);
+                top = Math.Min(top, rect.Y);
+            }
+
+            if (members.Count >= 2)
+            {
+                double dx = x - left;
+                double dy = zone.Y - top;
+                _wm.SuspendReconcile = true;
+                try
+                {
+                    foreach (IntPtr member in members)
+                    {
+                        var r = _canvas.Windows[member];
+                        _canvas.SetWindow(member, r.X + dx, r.Y + dy, r.W, r.H);
+                    }
+                }
+                finally
+                {
+                    foreach (IntPtr member in members)
+                        _wm.ApplyLayout(only: member);
+                    _wm.SuspendReconcile = false;
+                }
+                return true;
+            }
         }
 
         _wm.SuspendReconcile = true;

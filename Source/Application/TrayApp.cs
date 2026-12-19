@@ -45,6 +45,8 @@ internal sealed class TrayApp : ApplicationContext
     private readonly AutoSuspendService _autoSuspend;
     private readonly AudioSessionMonitor _audioMonitor;
     private readonly AudioHighlightService _audio;
+    private readonly TrackedWindowMetadata _windowMetadata;
+    private readonly ClusterGroupStore _clusterGroups;
     private readonly IpcServer? _ipc;
     private readonly DesktopWallpaperHost? _wallpaper;
     private bool _enabled = true;
@@ -71,7 +73,10 @@ internal sealed class TrayApp : ApplicationContext
         sessionStore.Load();
         _scenes = new SceneStore();
         _scenes.Load();
-        var windowMetadata = new TrackedWindowMetadata();
+        _clusterGroups = new ClusterGroupStore();
+        _clusterGroups.Load();
+        _windowMetadata = new TrackedWindowMetadata();
+        var windowMetadata = _windowMetadata;
         _suspend = new SuspendService(_canvas, winApi, windowMetadata, rulesStore, sessionStore,
             new WindowSnapshotCapture(), new ProcessLauncher(), _config);
         _wm = new WindowManager(_canvas, winApi, _config, _input, _clock, _vds, useAsyncProjection: true,
@@ -92,9 +97,11 @@ internal sealed class TrayApp : ApplicationContext
         // Portals fly the camera through the navigator and die with their source
         // window, so they are constructed right after it.
         _portal = new PortalManager(_canvas, _wm, winApi, _screens, _input, _navigator);
-        _gestures = new WindowGestureCoordinator(_canvas, _wm, _input, windowMetadata, rulesStore, winApi, _screens);
+        _gestures = new WindowGestureCoordinator(_canvas, _wm, _input, windowMetadata, rulesStore, winApi, _screens,
+            groups: _clusterGroups);
         _workspaces = new WorkspaceManager(_canvas, _wm, _input, _screens, _config,
-            positions: positionsStore, moveDraggedWindow: _gestures.MoveDraggedWindowWithCamera);
+            positions: positionsStore, moveDraggedWindow: _gestures.MoveDraggedWindowWithCamera,
+            groups: _clusterGroups);
         _edgePan = new EdgePanService(_canvas, _wm, _screens, _config, _input, _gestures, _clock);
         // Scene switching (step 22): capture/replay the live canvas; the tray
         // menu, the launcher and the IPC dispatcher all share this instance.
@@ -195,6 +202,9 @@ internal sealed class TrayApp : ApplicationContext
         // Scene rows are rebuilt every time the menu opens, so a deletion
         // through IPC never leaves a stale entry behind.
         scenesItem.DropDown.Opening += (_, _) => RebuildSceneItems(scenesItem);
+        var clustersItem = new ToolStripMenuItem("Clusters");
+        clustersItem.DropDownItems.Add(new ToolStripMenuItem("Group Windows Around Focus", null, OnGroupCluster));
+        clustersItem.DropDownItems.Add(new ToolStripMenuItem("Ungroup Focused Window", null, OnUngroupFocused));
         var refreshItem = new ToolStripMenuItem("Refresh", null, OnRefresh);
         var openConfigItem = new ToolStripMenuItem("Open Config Directory", null,
             (_, _) => OpenConfigDirectory());
@@ -210,6 +220,7 @@ internal sealed class TrayApp : ApplicationContext
         menu.Items.Add(followFocusItem);
         menu.Items.Add(interactiveMinimapItem);
         menu.Items.Add(scenesItem);
+        menu.Items.Add(clustersItem);
         menu.Items.Add(refreshItem);
         menu.Items.Add(openConfigItem);
         menu.Items.Add(new ToolStripSeparator());
@@ -411,6 +422,41 @@ internal sealed class TrayApp : ApplicationContext
     private void OnToggleEcoQos()
     {
         _eco.ToggleEnabled();
+    }
+
+    // ==================== manual cluster groups (step 11) ====================
+
+    /// <summary>
+    /// Groups the windows sitting around the focused one (BFS neighbourhood,
+    /// Pinned/Fixed/Minimized filtered out) into a manual group — members keep
+    /// dragging, moving and transporting together even when they drift apart.
+    /// </summary>
+    private void OnGroupCluster(object? sender, EventArgs e)
+    {
+        IntPtr focus = PInvoke.GetForegroundWindow();
+        if (focus == IntPtr.Zero) return;
+
+        if (_clusterGroups.PruneDead(_canvas.HasWindow))
+            _clusterGroups.Save();
+
+        var windows = SnapCluster.FromCanvas(_canvas, _windowMetadata);
+        var group = _clusterGroups.CreateGroup(SnapCluster.FindCluster(windows, focus));
+        if (group is null)
+        {
+            Log("clusters: the focused window has no groupable neighbours");
+            return;
+        }
+        _clusterGroups.Save();
+        Log($"clusters: group {group.Id} holds {group.Members.Count} windows");
+    }
+
+    private void OnUngroupFocused(object? sender, EventArgs e)
+    {
+        IntPtr focus = PInvoke.GetForegroundWindow();
+        if (focus == IntPtr.Zero) return;
+        if (!_clusterGroups.RemoveMember(focus)) return;
+        _clusterGroups.Save();
+        Log("clusters: focused window removed from its group");
     }
 
     // ==================== workspace scenes (step 22) ====================

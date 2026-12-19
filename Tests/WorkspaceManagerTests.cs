@@ -20,11 +20,11 @@ public class WorkspaceManagerTests
         public IntPtr Foreground = IntPtr.Zero;
         public int ZonesChangedCount;
 
-        public Harness(WindowPositionStore? positions = null)
+        public Harness(WindowPositionStore? positions = null, ClusterGroupStore? groups = null)
         {
             Wm = new WindowManager(Canvas, Api, Config, Input, new FakeClock());
             Workspaces = new WorkspaceManager(
-                Canvas, Wm, Input, Screens, Config, () => Foreground, positions);
+                Canvas, Wm, Input, Screens, Config, () => Foreground, positions, groups: groups);
             Workspaces.ZonesChanged += () => ZonesChangedCount++;
         }
 
@@ -321,6 +321,99 @@ public class WorkspaceManagerTests
         // Only the in-zone window pushes the placement right.
         Assert.Equal(zx + 800 + 5, w.X);
         Assert.Equal(zy, w.Y);
+    }
+
+    // ============ Manual cluster groups (step 11) ============
+
+    [Fact]
+    public void MoveFocusedWindow_GroupedWindow_MovesTheWholeGroupPreservingOffsets()
+    {
+        var groups = new ClusterGroupStore();
+        groups.CreateGroup(new[] { (IntPtr)7, (IntPtr)8 });
+        using var h = new Harness(groups: groups);
+        h.Canvas.SetWindow((IntPtr)7, 5000, 5000, 800, 600);
+        h.Canvas.SetWindow((IntPtr)8, 6000, 4000, 400, 300);
+        h.Foreground = (IntPtr)7;
+
+        h.Input.RaiseWorkspaceMoveWindow(2);
+
+        var (zx, zy) = WorkingSpaces.DefaultPosition(2);
+        var a = h.Canvas.Windows[(IntPtr)7];
+        var b = h.Canvas.Windows[(IntPtr)8];
+        // The group's top-left lands on the computed spot ...
+        Assert.Equal(zx, a.X);
+        Assert.Equal(zy + 1000, a.Y);
+        Assert.Equal(zx + 1000, b.X);
+        Assert.Equal(zy, b.Y);
+        // ... and every member keeps its size.
+        Assert.Equal(800, a.W);
+        Assert.Equal(600, a.H);
+        Assert.Equal(400, b.W);
+        Assert.Equal(300, b.H);
+    }
+
+    [Fact]
+    public void MoveFocusedWindow_GroupWithPinnedMember_MovesOnlyTheEligibleOnes()
+    {
+        var groups = new ClusterGroupStore();
+        groups.CreateGroup(new[] { (IntPtr)7, (IntPtr)8, (IntPtr)9 });
+        using var h = new Harness(groups: groups);
+        h.Canvas.SetWindow((IntPtr)7, 5000, 5000, 800, 600);
+        h.Canvas.SetWindow((IntPtr)8, 6000, 5000, 400, 300);
+        h.Canvas.SetWindow((IntPtr)9, 7000, 5000, 400, 300);
+        h.Canvas.SetPinnedToScreen((IntPtr)9, true);
+        h.Foreground = (IntPtr)7;
+
+        h.Input.RaiseWorkspaceMoveWindow(2);
+
+        var (zx, zy) = WorkingSpaces.DefaultPosition(2);
+        Assert.Equal(zx, h.Canvas.Windows[(IntPtr)7].X);
+        Assert.Equal(zy, h.Canvas.Windows[(IntPtr)7].Y);
+        Assert.Equal(zx + 1000, h.Canvas.Windows[(IntPtr)8].X);
+        Assert.Equal(zy, h.Canvas.Windows[(IntPtr)8].Y);
+        // The pinned member stays exactly where it was.
+        Assert.Equal(7000, h.Canvas.Windows[(IntPtr)9].X);
+        Assert.Equal(5000, h.Canvas.Windows[(IntPtr)9].Y);
+    }
+
+    [Fact]
+    public void MoveFocusedWindow_GroupBelowTwoEligible_FallsBackToTheSingleWindowPath()
+    {
+        var groups = new ClusterGroupStore();
+        groups.CreateGroup(new[] { (IntPtr)7, (IntPtr)8 });
+        using var h = new Harness(groups: groups);
+        h.Canvas.SetWindow((IntPtr)7, 5000, 5000, 800, 600);
+        h.Canvas.SetWindow((IntPtr)8, 6000, 5000, 400, 300);
+        h.Canvas.SetPinnedToScreen((IntPtr)8, true);
+        h.Foreground = (IntPtr)7;
+
+        h.Input.RaiseWorkspaceMoveWindow(2);
+
+        var (zx, zy) = WorkingSpaces.DefaultPosition(2);
+        Assert.Equal(zx, h.Canvas.Windows[(IntPtr)7].X);
+        Assert.Equal(zy, h.Canvas.Windows[(IntPtr)7].Y);
+        Assert.Equal(6000, h.Canvas.Windows[(IntPtr)8].X); // pinned member untouched
+    }
+
+    [Fact]
+    public void MoveFocusedWindow_UngroupedWindow_LeavesGroupsAlone()
+    {
+        var groups = new ClusterGroupStore();
+        groups.CreateGroup(new[] { (IntPtr)7, (IntPtr)8 });
+        using var h = new Harness(groups: groups);
+        h.Canvas.SetWindow((IntPtr)7, 5000, 5000, 800, 600);
+        h.Canvas.SetWindow((IntPtr)8, 6000, 5000, 400, 300);
+        h.Canvas.SetWindow((IntPtr)10, 5000, 6000, 200, 200);
+        h.Foreground = (IntPtr)10;
+
+        h.Input.RaiseWorkspaceMoveWindow(2);
+
+        var (zx, zy) = WorkingSpaces.DefaultPosition(2);
+        Assert.Equal(zx, h.Canvas.Windows[(IntPtr)10].X);
+        Assert.Equal(zy, h.Canvas.Windows[(IntPtr)10].Y);
+        // The group members did not follow an unrelated window.
+        Assert.Equal(5000, h.Canvas.Windows[(IntPtr)7].X);
+        Assert.Equal(6000, h.Canvas.Windows[(IntPtr)8].X);
     }
 
     // ============ Config parsing ============
