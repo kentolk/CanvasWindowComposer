@@ -521,7 +521,7 @@ Branch: `feat/driftwm-parity` | Base commit: `ed41128` | Started: 2026-12-17
 
 #### Phase 23 — Умная автоматизация: триггеры и Игровой/Фокус-режим (Шаг 23)
 
-- [x] **23** — Движок правил «Событие → Действие» и автопауза в играх (`feat(automation): add event-driven automation engine and game mode`) — COMMIT: this commit
+- [x] **23** — Движок правил «Событие → Действие» и автопауза в играх (`feat(automation): add event-driven automation engine and game mode`) — COMMIT: d97a3ee
   - Файл `%APPDATA%\CanvasWindowComposer\automation_rules.json` с горячей перезагрузкой по `FileSystemWatcher` и IPC `rules.reload`.
   - Новый чистый `Source\Core\AutomationEngine.cs` (без Win32):
     - триггеры: `WindowRegistered`, `WindowFocused`, `WindowDestroyed`, смена виртуального рабочего стола, `FullscreenDetected`, старт/стоп звука, простой пользователя (`N` минут);
@@ -536,11 +536,14 @@ Branch: `feat/driftwm-parity` | Base commit: `ed41128` | Started: 2026-12-17
 
 #### Phase 24 — Умная автоматизация: автопрофили топологии мониторов (Шаг 24)
 
-- [ ] **24** — Автопрофили камеры и раскладок под набор мониторов (`feat(automation): add display topology layout profiles`)
+- [x] **24** — Автопрофили камеры и раскладок под набор мониторов (`feat(automation): add display topology layout profiles`) — COMMIT: this commit
   - Новый чистый `Source\Core\DisplayTopologyProfile.cs`: детерминированный ключ топологии из отсортированного списка `IScreens.AllBounds` + DPI; отдельные снимки камеры и `window_positions` на каждую топологию.
   - Новый `Source\Application\TopologyProfileService.cs`: обработка `WM_DISPLAYCHANGE` с задержкой стабилизации `1000–1500ms` (защита от мигания при пробуждении монитора).
   - При отключении монитора сохранять профиль и мягко подтягивать окна в видимую область; при возврате — восстанавливать прежнюю раскладку и камеру.
   - Тесты: `Tests\DisplayTopologyProfileTests.cs` (стабильность ключа при разном порядке экранов, отрицательные координаты, смена DPI, переключение `1 ↔ 2` монитора).
+  - Реализация (2026-12-19): чистый `DisplayTopologyProfile.BuildKey` — мониторы "x,y,w,h" (инвариантная культура, отрицательные координаты), сортировка ЧИСЛОВая по геометрии (лексикографическая дала бы неверный порядок на "10" vs "9"), склейка ';' + "|dpi:N"; `TopologySnapshot` (камера X/Y/Zoom + список `TopologyWindow(Process, Title, Rect)`) + in-memory `TopologyProfileStore` (Save/TryGet/Remove; кросс-рестарт персистентность остаётся задачей `window_positions.json` — профили переснимаются при каждой смене).
+  - `TopologyProfileService`: источник событий — `SystemEvents.DisplaySettingsChanged` (менеджедж-эквивалент `WM_DISPLAYCHANGE`; тот же источник, что уже использует `OverviewManager` — свой WndProc-хук не понадобился) + Forms-таймер стабилизации 1200ms (середина диапазона спеки; каждое событие ПЕРЕЗАПУСКАЕТ таймер — поток событий при пробуждении монитора не дёргает переключение). При смене ключа: снимок СТАРОЙ топологии (камера + все unpinned окна, world-прямоугольники), затем для НОВОЙ — либо восстановление сохранённого профиля (matching два tier-а: точный process+title → fallback process-only, окно потребляется один раз, посадка через `SuspendReconcile`+`ApplyLayout(only:)`, камера через `JumpToView`), либо мягкий pull: окна ЦЕЛИКОМ вне virtual screen клампятся в него (частично видимые и `PinnedToScreen` не трогаются). DPI — GDI (`Graphics.FromHwnd(IntPtr.Zero).DpiX`): `GetDpiForSystem` Win10-only, а проект без `TargetPlatformMinVersion` уронился бы в CA1416 даже через method group (урок шага 20).
+  - TrayApp: сервис строится после `AutomationService`, disposing в `OnExit` рядом с ним. Тесты: +6 чистых `DisplayTopologyProfileTests` (стабильность порядка, числовая сортировка, отрицательные координаты, геометрия/DPI, round-trip store, профиль переживает 1↔2) + 5 сервисных `TopologyProfileServiceTests` (no-op при той же топологии, pull при отключении монитора, частично-видимое и pinned на месте, восстановление камеры+раскладки при возврате, process-fallback при смене заголовка). Build 0/0; **1147 passed**, 0 failed/skipped.
 
 #### Phase 25 — Умная автоматизация: завершение IPC API (Шаг 25)
 

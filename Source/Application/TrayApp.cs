@@ -40,6 +40,7 @@ internal sealed class TrayApp : ApplicationContext
     private readonly SceneService _sceneService;
     private readonly EcoQosService _eco;
     private readonly AutomationService _automation;
+    private readonly TopologyProfileService _topology;
     private readonly AudioSessionMonitor _audioMonitor;
     private readonly AudioHighlightService _audio;
     private readonly IpcServer? _ipc;
@@ -113,6 +114,11 @@ internal sealed class TrayApp : ApplicationContext
             _workspaces, _sceneService, _suspend, _eco, _edgePan, new ProcessLauncher(),
             virtualDesktops: _vds, audio: _audio, clock: _clock,
             command: RunLauncherCommand, log: Log);
+        // Topology profiles (step 24): a monitor change snapshots the camera
+        // and layout of the old topology and restores the saved one — or
+        // pulls windows back into view — on the new topology.
+        _topology = new TopologyProfileService(_canvas, winApi, _wm, _workspaces, _screens,
+            log: Log);
         _input.ToggleCursorPanHotkey += OnToggleCursorPan;
         _input.PortalHotkey += OnPortalHotkey;
         _input.PeekHotkey += OnPeekHotkey;
@@ -487,6 +493,7 @@ internal sealed class TrayApp : ApplicationContext
         // into the services disposed below, and Dispose hands back a dim
         // override still held by a game-mode episode.
         _automation.Dispose();
+        _topology.Dispose();
         _input.ToggleCursorPanHotkey -= OnToggleCursorPan;
         _input.PortalHotkey -= OnPortalHotkey;
         _input.PeekHotkey -= OnPeekHotkey;
