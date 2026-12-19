@@ -115,6 +115,8 @@ public class AppConfigTests
         Assert.False(config.EnableCursorPan);
         Assert.True(config.EnableFuzzyLauncher);
         Assert.False(config.EnableHoldAndDive);
+        Assert.False(config.EnableHoldToPeek);
+        Assert.Equal(PeekController.DefaultHoldDelayMs, config.PeekHoldDelayMs);
         Assert.True(config.EnableIpc);
         Assert.Equal("off", config.RestoreWindowsMode);
         Assert.False(config.SuspendOnClose);
@@ -146,6 +148,8 @@ public class AppConfigTests
             "EnableCursorPan=true",
             "EnableFuzzyLauncher=false",
             "EnableHoldAndDive=true",
+            "EnableHoldToPeek=true",
+            "PeekHoldDelayMs=400",
             "EnableIpc=false",
             "RestoreWindowsMode=relaunch",
             "SuspendOnClose=true",
@@ -171,6 +175,8 @@ public class AppConfigTests
         Assert.True(config.EnableCursorPan);
         Assert.False(config.EnableFuzzyLauncher);
         Assert.True(config.EnableHoldAndDive);
+        Assert.True(config.EnableHoldToPeek);
+        Assert.Equal(400, config.PeekHoldDelayMs);
         Assert.False(config.EnableIpc);
         Assert.Equal("relaunch", config.RestoreWindowsMode);
         Assert.True(config.SuspendOnClose);

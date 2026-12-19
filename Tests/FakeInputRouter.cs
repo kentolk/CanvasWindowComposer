@@ -21,6 +21,7 @@ internal sealed class FakeInputRouter : IInputRouter
     public event Action<NavDirection>? NudgeRequested;
     public event Action? LauncherHotkey;
     public event Action? PortalHotkey;
+    public event Action? PeekHotkey;
 
     public event Action<int>? WorkspaceTeleport;
     public event Action<int>? WorkspaceMoveWindow;
@@ -217,6 +218,11 @@ internal sealed class FakeInputRouter : IInputRouter
     public void RaisePortalHotkey()
     {
         PortalHotkey?.Invoke();
+    }
+
+    public void RaisePeekHotkey()
+    {
+        PeekHotkey?.Invoke();
     }
 
     public void RaiseWorkspaceTeleport(int slot)

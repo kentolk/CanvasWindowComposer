@@ -314,6 +314,21 @@ internal sealed class SearchOverlay : Form
         _altReleaseWatch.Stop();
     }
 
+    /// <summary>
+    /// Handle of the highlighted search result, or Zero when the overlay is
+    /// closed, in launcher mode, or nothing is highlighted. Read by the
+    /// hold-to-peek hotkey (step 16) — the peek never closes the search.
+    /// </summary>
+    public IntPtr SelectedWindowHWnd
+    {
+        get
+        {
+            if (!Visible || LauncherMode) return IntPtr.Zero;
+            int idx = _resultsList.SelectedIndex;
+            return idx >= 0 && idx < _results.Count ? _results[idx].HWnd : IntPtr.Zero;
+        }
+    }
+
 
     public void Toggle()
     {

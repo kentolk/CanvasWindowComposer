@@ -292,6 +292,7 @@ Branch: `feat/driftwm-parity` | Base commit: `ed41128` | Started: 2026-12-17
 - xUnit tests (post-step-14, 2026-12-19): 901 passed, 0 failed, 0 skipped (+25 LauncherIndexTests; AppConfigTests EnableFuzzyLauncher default/override assertions extended in place). One pre-existing flake observed during the run (`WindowManagerTests.Commit_AfterCancellingAnInFlightAsyncBatch_StillMovesTheRealWindows`, async-worker timing, unrelated to step 14) passed on isolated and full re-runs.
 - xUnit tests (post-step-18, 2026-12-19): 934 passed, 0 failed, 0 skipped (+32 PortalLayoutTests, +1 IpcServerTests portal-commands-without-manager).
 - xUnit tests (post-step-15, 2026-12-19): 953 passed, 0 failed, 0 skipped (+15 HoldDiveControllerTests, +4 OverviewInputsTests; AppConfigTests EnableHoldAndDive default/override assertions extended in place).
+- xUnit tests (post-step-16, 2026-12-19): 965 passed, 0 failed, 0 skipped (+12 PeekControllerTests; AppConfigTests EnableHoldToPeek/PeekHoldDelayMs default/override assertions extended in place).
 - Build: `dotnet build --nologo -v q` succeeded, 0 warnings, 0 errors.
 
 ## Whole-codebase audit
@@ -327,6 +328,7 @@ Branch: `feat/driftwm-parity` | Base commit: `ed41128` | Started: 2026-12-17
 - [ ] Step 14: `Alt+S` открывает расширенный оверлей: пустой запрос — прежние недавние окна; ввод фильтрует окна + приложения меню «Пуск» + ghost-окна + закладки + Working Spaces + якоря + команды; `@not` сужает до окон, `:work` — до мест, `>exit` показывает команду Exit и хвостовую запись `Run: exit` (Enter по ней запускает строку через ShellExecute). Оконные строки — чекбокс pin + иконка процесса, не-оконные — цветной бейдж типа; Enter по ghost-окну возвращает приложение, по воркспейсу/закладке/якорю — двигает камеру, по командам — выполняет их (Exit выходит через штатный путь трея). `Ctrl+Alt+L` открывает тот же оверлей; `EnableFuzzyLauncher=false` в config.ini снимает регистрацию Ctrl+Alt+L на hot reload и возвращает `Alt+S` к legacy-поиску только по окнам. Кириллические запросы совпадают с русскими заголовками окон.
 - [ ] Step 15: с `EnableHoldAndDive=true` в config.ini — короткое нажатие Alt+Q по-прежнему переключает overview; удержание дольше 180ms: с рабочего стола открывается overview с плавным приближением к точке под курсором, из открытого overview камера плавно ныряет к цели; отпустив над живым окном — плавный zoom к его центру (1.0), над ghost-картой — приложение возвращается, над пином закладки — камера ныряет с zoom закладки, над зоной Working Space — в её центр, над пустым местом — центрирование при 1.0. Esc / отпускание Alt / Alt+Tab во время удержания возвращают исходную камеру (camX, camY, zoom) и режим. Удержание дольше 5 секунд само отменяет жест (залипшая клавиша). При `EnableHoldAndDive=false` Alt+Q работает как прежде.
 - [ ] Step 18: `Ctrl+Alt+P` над окном открывает живой PiP-портал в правом нижнем углу основного монитора (5px зазор); содержимое — живое (переместите/наберите текст в источнике). Перетаскивание за центр, ресайз за край, при отпускании у угла монитора — прилипание (5px); двойной клик — плавный перелёт камеры к реальному окну; СКМ или «×» — закрыть только портал (окно-источник живо). Закройте окно-источник — портал исчезает сам. Лаунчер (`Alt+S` → «Add Portal») и `CanvasDesktop.exe --msg portal.add "{\"pid\":<pid>}"` / `portal.remove` работают; `portal.remove` без pid закрывает все порталы; повторный add по тому же окну — ok без дубликата. Портал не перехватывает фокус (TOOLWINDOW+NOACTIVATE) и не виден в Alt+Tab/панели задач.
+- [ ] Step 16: с `EnableHoldToPeek=true` в config.ini — короткое нажатие Alt+1..9 по-прежнему просто прыгает к закладке; удержание дольше `PeekHoldDelayMs` (220ms) плавно подлетает к позиции закладки, и после отпускания камера плавно возвращается назад. `Ctrl+Alt+O` при открытом поиске на подсвеченной строке окна — тот же preview-полёт к окну без закрытия поиска и без перехвата фокуса (в launcher-режиме и при закрытом поиске — ничего). Колесо/пан/клик во время peek превращают его в постоянное положение камеры; Esc во время удержания/peek возвращает исходную камеру. Выход из приложения во время peek — камера возвращается, окна не «улетают». При `EnableHoldToPeek=false` Alt+1..9 работают как прежде, Ctrl+Alt+O свободен.
 - [ ] Step 9.3: the minimap shows monitor outlines (every screen, including negative coordinates), amber bookmark dots at bookmark world positions, the cyan Home crosshair, dim dashed rects for suspended windows (suspend one via `--msg suspend` so `session.json` has an entry), and a bright amber highlight on windows during a Shift+Alt+LMB cluster drag. Tray "Interactive Minimap": toggling it on stops the fade-out and shows the map immediately; LMB drag on a window moves it live on screen (a pinned window does not move); MMB on a window closes it; toggling off restores click-through (clicks reach the desktop again) and the map fades out after its hold as before. The map stays anchored bottom-right of the primary working area.
 - [ ] Overview mode: pan/zoom/inertia, grid renders via D3D11 (no flicker on DPI change).
 - [ ] Minimap overlay renders and updates on window move/resize.
@@ -396,7 +398,7 @@ Branch: `feat/driftwm-parity` | Base commit: `ed41128` | Started: 2026-12-17
 
 #### Phase 15 — «Зажать и нырнуть» / Hold-and-Dive (Шаг 15)
 
-- [x] **15** — Навигация «Зажать и нырнуть» (`feat(nav): add hold-and-dive overview navigation`) — COMMIT: this commit
+- [x] **15** — Навигация «Зажать и нырнуть» (`feat(nav): add hold-and-dive overview navigation`) — COMMIT: 285eb60
   - Флаг и настройки в `IAppConfig`: `EnableHoldAndDive=false`, настройка клавиши/кнопки активации (например, боковая кнопка мыши или удержание `Alt+Q` дольше `180ms` с сохранением короткого тапа как обычного переключателя обзора).
   - Новый чистый `Source\Core\HoldDiveController.cs`: конечный автомат `Idle → WaitingHold → Diving → Committing / Cancelled`, порог удержания `180ms`, игнорирование автоповтора клавиш Windows (`KeyDown` repeat).
   - Выбор цели под курсором при отпускании: живое окно → ghost-карта (`Restore`) → закладка / Working Space → пустая точка (центрирование на `zoom = 1.0`).
@@ -412,12 +414,18 @@ Branch: `feat/driftwm-parity` | Base commit: `ed41128` | Started: 2026-12-17
 
 #### Phase 16 — Hold-to-Peek (Шаг 16)
 
-- [ ] **16** — Временный взгляд Hold-to-Peek с автовозвратом (`feat(nav): add hold-to-peek camera preview with auto-return`)
+- [x] **16** — Временный взгляд Hold-to-Peek с автовозвратом (`feat(nav): add hold-to-peek camera preview with auto-return`) — COMMIT: this commit
   - Флаги в `IAppConfig`: `EnableHoldToPeek=false`, `PeekHoldDelayMs=220`.
   - Новый чистый `Source\Core\PeekController.cs`: сохраняет исходную камеру `(X, Y, Zoom)` и активный HWND; не меняет `ForegroundWindow`, не пишет в `PreviousBeforeHome` и не трогает историю MRU.
   - Сценарии: удержание закладки `Alt+1..9` дольше порога → плавный просмотр до отпускания (короткое нажатие — обычный прыжок); отдельная клавиша/кнопка в `SearchOverlay` на выбранном окне без закрытия поиска и перехвата фокуса.
   - Возможность превратить peek в постоянный переход при вмешательстве пользователя (колесо/панорамирование/клик) (`CommitPeek`); гарантированный возврат камеры на `Esc` и `Dispose()`.
   - Тесты: `Tests\PeekControllerTests.cs` (сохранение/возврат камеры, вложенные нажатия, отмена, `CommitPeek`, короткое нажатие vs удержание).
+  - Реализация (2026-12-19): чистый `PeekController` — фазы `Idle → Holding → Peeking / Returning`, снапшот камеры + foreground-HWND при press, порог `HoldDelayMs` (default 220, не-положительные значения игнорируются), событие порога срабатывает один раз, `Release()` возвращает true для короткого тапа.
+  - Конфиг: `EnableHoldToPeek=false` + `PeekHoldDelayMs=220` (кламп 50..2000) — все реализации + шаблон + assertions.
+  - `WorkspaceManager.OnBookmarkJump` при включённой фиче начинает жест Alt+1..9: 30ms poll `GetAsyncKeyState` (цифровая клавиша + физический Esc — у WM_HOTKEY нет key-up, паттерн как у hold-and-dive/MRU). Короткий тап → `JumpToBookmark`; удержание дольше порога → preview-полёт к закладке (`CameraAnimator` + `SuspendReconcile` + async/transient репроекция по кадрам; zoom цели снапится на входе — аниматор ведёт только x/y); отпускание → автополёт назад к снапшоту с восстановлением исходного zoom. Вложенные нажатия активного жеста игнорируются целиком.
+  - Peek окна из поиска: новый хоткей `Ctrl+Alt+O` (id 62, `RegisterPeekHandler`, config-gated как лаунчер через `ApplyHotkeyConfig`) → `TrayApp.OnPeekHotkey` → `WorkspaceManager.TryBeginWindowPeek(hWnd)`; `SearchOverlay.SelectedWindowHWnd` (Zero в launcher-режиме/при закрытом оверлее/без highlighted-строки). Поиск не закрывается, фокус не перехватывается (RegisterHotKey не трогает foreground); короткий тап — no-op; pinned/untracked окна пропускаются.
+  - Вмешательство (`InputAvailable`/`ButtonDown`/`DragStarted`) при активном жесте → `CommitPeek`: preview становится постоянным положением (ничего не восстанавливается). `Esc` (событие `EscPressed` + физический poll) и `Dispose()` → `RestorePeekCamera` с idle-guard (иначе Dispose вне жеста снапал бы камеру в устаревший снапшот). `TrayApp.OnExit`: `_workspaces.Dispose()` перенесён перед `_wm.Dispose()` — возврат застал живой WindowManager.
+  - Тесты: +12 `Tests\PeekControllerTests.cs` + assertions `EnableHoldToPeek`/`PeekHoldDelayMs` default/override в `AppConfigTests`. Build 0 warnings/0 errors; **965 passed**, 0 failed/skipped.
 
 #### Phase 17 — Подсветка окна-источника звука (Шаг 17)
 
@@ -431,7 +439,7 @@ Branch: `feat/driftwm-parity` | Base commit: `ed41128` | Started: 2026-12-17
 
 #### Phase 18 — Живой мини-портал / DWM Live PiP Mirror (Шаг 18)
 
-- [x] **18** — Живой мини-портал окна на DWM thumbnails (`feat(portal): add live DWM PiP window portals`) — COMMIT: this commit
+- [x] **18** — Живой мини-портал окна на DWM thumbnails (`feat(portal): add live DWM PiP window portals`) — COMMIT: 734b4bc
   - Переиспользовать уже подключённые в `NativeMethods.txt` вызовы `DwmRegisterThumbnail`, `DwmUpdateThumbnailProperties`, `DwmUnregisterThumbnail` (нативный FPS без копирования пикселей).
   - Новый чистый `Source\Core\PortalLayout.cs`: модель `PortalSpec` (целевой HWND, экранный прямоугольник, опциональный кроп `RectSource`, прозрачность, флаг click-through), масштабирование с сохранением пропорций (aspect fit) и прилипание к углам монитора (`5px`).
   - Новое окно `Source\Overlays\Portal\PortalOverlayForm.cs`: borderless `TopMost`, `WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE`, переключаемый `WS_EX_TRANSPARENT`. В интерактивном режиме: перетаскивание, ресайз за край, двойной клик → плавный перелёт камеры к реальному окну, кнопка/СКМ → закрыть только портал.

@@ -87,6 +87,7 @@ internal sealed class TrayApp : ApplicationContext
             windowMetadata, rulesStore);
         _input.ToggleCursorPanHotkey += OnToggleCursorPan;
         _input.PortalHotkey += OnPortalHotkey;
+        _input.PeekHotkey += OnPeekHotkey;
         // Startup-gated (EnableIpc): flipping the flag needs an app restart.
         if (_config.EnableIpc)
             _ipc = new IpcServer(new IpcDispatcher(_canvas, _workspaces, positionsStore, _suspend, _portal));
@@ -283,6 +284,17 @@ internal sealed class TrayApp : ApplicationContext
     }
 
     /// <summary>
+    /// Ctrl+Alt+O hold-to-peek (step 16): preview the window selected in the
+    /// search overlay without closing it or stealing focus. A zero handle
+    /// (overlay closed, launcher mode, nothing highlighted) makes the peek a
+    /// no-op.
+    /// </summary>
+    private void OnPeekHotkey()
+    {
+        _workspaces.TryBeginWindowPeek(_search.SelectedWindowHWnd);
+    }
+
+    /// <summary>
     /// Activate a non-window launcher item (step 14). Window rows are handled
     /// inside SearchOverlay; everything else routes to the service that
     /// already owns the feature.
@@ -359,6 +371,7 @@ internal sealed class TrayApp : ApplicationContext
         _ipc?.Dispose();
         _input.ToggleCursorPanHotkey -= OnToggleCursorPan;
         _input.PortalHotkey -= OnPortalHotkey;
+        _input.PeekHotkey -= OnPeekHotkey;
         _edgePan.Dispose();
         _focusFollow.Dispose();
         // Portals close their DWM thumbnails before the navigator they fly
@@ -367,6 +380,9 @@ internal sealed class TrayApp : ApplicationContext
         _gestures.Dispose();
         _foreground.Dispose();
         _input.Dispose();
+        // Workspaces dispose first: a peek still in flight restores its camera
+        // through WindowManager, which Reset/Dispose below would tear down.
+        _workspaces.Dispose();
         // SuspendOnClose: record (and politely close) the tracked windows
         // BEFORE Reset hands them back to the monitors.
         if (_config.SuspendOnClose)
@@ -375,7 +391,6 @@ internal sealed class TrayApp : ApplicationContext
         _wm.Reset();
         _wm.Dispose();
         _navigator.Dispose();
-        _workspaces.Dispose();
         _overview.Dispose();
         _desktops.Dispose();
         _search.Dispose();

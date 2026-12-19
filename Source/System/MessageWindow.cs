@@ -29,6 +29,9 @@ internal sealed class MessageWindow : NativeWindow, IDisposable
     // Ctrl+Alt+P opens a live DWM portal for the window under the cursor
     // (step 18). Id 61: the roadmap range continues after the launcher.
     private const int HOTKEY_PORTAL = 61;
+    // Ctrl+Alt+O hold-to-peek on the window selected in the search overlay
+    // (step 16). Id 62: the roadmap range continues after the portal.
+    private const int HOTKEY_PEEK = 62;
 
     // Working spaces, three families of five (slots 1-5), ids contiguous:
     // Shift+Alt+1-5 teleport the camera, Ctrl+Alt+1-5 moves the focused
@@ -67,6 +70,7 @@ internal sealed class MessageWindow : NativeWindow, IDisposable
     private const uint VK_E = 0x45;
     private const uint VK_L = 0x4C;
     private const uint VK_P = 0x50;
+    private const uint VK_O = 0x4F;
     private const uint VK_ESCAPE = 0x1B;
     private const uint VK_LEFT = 0x25;
     private const uint VK_UP = 0x26;
@@ -116,6 +120,9 @@ internal sealed class MessageWindow : NativeWindow, IDisposable
 
     private Action? _onPortalHotkey;
     private bool _portalRegistered;
+
+    private Action? _onPeekHotkey;
+    private bool _peekRegistered;
 
     private Action<NavDirection>? _onNudge;
     private bool _nudgeRegistered;
@@ -218,6 +225,19 @@ internal sealed class MessageWindow : NativeWindow, IDisposable
         const HOT_KEY_MODIFIERS modifiers =
             HOT_KEY_MODIFIERS.MOD_CONTROL | HOT_KEY_MODIFIERS.MOD_ALT | HOT_KEY_MODIFIERS.MOD_NOREPEAT;
         _portalRegistered = ApplyHotkey(_portalRegistered, onPortalHotkey != null, HOTKEY_PORTAL, modifiers, VK_P);
+    }
+
+    /// <summary>
+    /// Point the Ctrl+Alt+O hold-to-peek hotkey at the given callback. A null
+    /// callback releases it. Registered only while EnableHoldToPeek is on so
+    /// the binding does not squat on Ctrl+Alt+O when the feature is disabled.
+    /// </summary>
+    public void RegisterPeekHandler(Action? onPeekHotkey)
+    {
+        _onPeekHotkey = onPeekHotkey;
+        const HOT_KEY_MODIFIERS modifiers =
+            HOT_KEY_MODIFIERS.MOD_CONTROL | HOT_KEY_MODIFIERS.MOD_ALT | HOT_KEY_MODIFIERS.MOD_NOREPEAT;
+        _peekRegistered = ApplyHotkey(_peekRegistered, onPeekHotkey != null, HOTKEY_PEEK, modifiers, VK_O);
     }
 
     /// <summary>
@@ -504,6 +524,9 @@ internal sealed class MessageWindow : NativeWindow, IDisposable
                 case HOTKEY_PORTAL:
                     _onPortalHotkey?.Invoke();
                     return;
+                case HOTKEY_PEEK:
+                    _onPeekHotkey?.Invoke();
+                    return;
                 case HOTKEY_NUDGE_LEFT:
                     _onNudge?.Invoke(NavDirection.Left);
                     return;
@@ -573,6 +596,8 @@ internal sealed class MessageWindow : NativeWindow, IDisposable
             PInvoke.UnregisterHotKey((HWND)Handle, HOTKEY_LAUNCHER);
         if (_portalRegistered)
             PInvoke.UnregisterHotKey((HWND)Handle, HOTKEY_PORTAL);
+        if (_peekRegistered)
+            PInvoke.UnregisterHotKey((HWND)Handle, HOTKEY_PEEK);
         if (_nudgeRegistered)
             RegisterNudgeHandlers(null);
         RegisterBookmarkHandlers(null, null, null);

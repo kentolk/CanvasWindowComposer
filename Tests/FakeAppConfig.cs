@@ -18,6 +18,8 @@ internal sealed class FakeAppConfig : IAppConfig
     public bool EnableCursorPan { get; set; }
     public bool EnableFuzzyLauncher { get; set; } = true;
     public bool EnableHoldAndDive { get; set; }
+    public bool EnableHoldToPeek { get; set; }
+    public int PeekHoldDelayMs { get; set; } = PeekController.DefaultHoldDelayMs;
     public bool EnableIpc { get; set; } = true;
     public string WindowPlacement { get; set; } = "default";
     public bool DisableFitHotkey { get; set; }

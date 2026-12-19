@@ -64,6 +64,7 @@ internal sealed class Win32InputRouter : IInputRouter, IDisposable
     public event Action<NavDirection>? NudgeRequested;
     public event Action? LauncherHotkey;
     public event Action? PortalHotkey;
+    public event Action? PeekHotkey;
 
     public event Action<int>? WorkspaceTeleport;
     public event Action<int>? WorkspaceMoveWindow;
@@ -189,6 +190,10 @@ internal sealed class Win32InputRouter : IInputRouter, IDisposable
         // re-applies through OnConfigChanged.
         _msgWindow.RegisterLauncherHandler(
             _config.EnableFuzzyLauncher ? () => LauncherHotkey?.Invoke() : null);
+        // Peek hotkey is config-gated the same way: Ctrl+Alt+O stays free
+        // while EnableHoldToPeek is off.
+        _msgWindow.RegisterPeekHandler(
+            _config.EnableHoldToPeek ? () => PeekHotkey?.Invoke() : null);
     }
 
     /// <summary>

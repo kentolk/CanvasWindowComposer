@@ -105,6 +105,25 @@ internal interface IAppConfig
     bool EnableHoldAndDive { get; }
 
     /// <summary>
+    /// Hold-to-peek (step 16): when on, holding a bookmark key (Alt+1..9) past
+    /// PeekHoldDelayMs previews the bookmark with a smooth camera flight and
+    /// auto-returns on release; a short tap stays the plain jump. The same hold
+    /// on a window selected in the search overlay peeks at it without closing
+    /// the search. Wheel / pan / click during a peek makes it permanent. Esc
+    /// restores the pre-hold camera. Default false; persisted as
+    /// EnableHoldToPeek= in config.ini.
+    /// </summary>
+    bool EnableHoldToPeek { get; }
+
+    /// <summary>
+    /// How long a bookmark / search-overlay key must stay down before the
+    /// press becomes a peek (milliseconds, clamped to 50..2000). Only read
+    /// while EnableHoldToPeek is on. Default 220; persisted as
+    /// PeekHoldDelayMs= in config.ini.
+    /// </summary>
+    int PeekHoldDelayMs { get; }
+
+    /// <summary>
     /// Named-pipe IPC server: when on, the app listens for one-line JSON
     /// commands from external tools (the --msg CLI). Read at startup only —
     /// flipping it in config.ini needs an app restart. Default true;
@@ -256,6 +275,8 @@ internal sealed class AppConfig : IAppConfig, IDisposable
     public bool EnableCursorPan { get; private set; }
     public bool EnableFuzzyLauncher { get; private set; } = true;
     public bool EnableHoldAndDive { get; private set; }
+    public bool EnableHoldToPeek { get; private set; }
+    public int PeekHoldDelayMs { get; private set; } = PeekController.DefaultHoldDelayMs;
     public bool EnableIpc { get; private set; } = true;
     public string WindowPlacement { get; private set; } = "default";
     public bool DisableFitHotkey { get; private set; }
@@ -316,6 +337,9 @@ internal sealed class AppConfig : IAppConfig, IDisposable
         EnableCursorPan = GetBool(values, "EnableCursorPan", defaultValue: false);
         EnableFuzzyLauncher = GetBool(values, "EnableFuzzyLauncher", defaultValue: true);
         EnableHoldAndDive = GetBool(values, "EnableHoldAndDive", defaultValue: false);
+        EnableHoldToPeek = GetBool(values, "EnableHoldToPeek", defaultValue: false);
+        PeekHoldDelayMs = GetInt(values, "PeekHoldDelayMs",
+            defaultValue: PeekController.DefaultHoldDelayMs, min: 50, max: 2000);
         EnableIpc = GetBool(values, "EnableIpc", defaultValue: true);
         WindowPlacement = ParseWindowPlacement(values);
         DisableFitHotkey = GetBool(values, "DisableFitHotkey", defaultValue: false);
@@ -595,6 +619,14 @@ internal sealed class AppConfig : IAppConfig, IDisposable
 ; bookmark, working space, or empty spot); a short tap stays the plain
 ; overview toggle. Needs the Alt+Q hotkey (DisableZoomHotkey=false).
 ;EnableHoldAndDive=false
+
+; Hold-to-peek (step 16): while on, holding Alt+1..9 past PeekHoldDelayMs
+; previews the bookmark with a smooth camera flight and auto-returns on
+; release (a short tap stays the plain jump); the same hold peeks at the
+; selected window in the search overlay. Wheel/pan/click during a peek makes
+; it permanent; Esc restores the pre-hold camera.
+;EnableHoldToPeek=false
+;PeekHoldDelayMs=220
 
 ; IPC server: while on, the app listens on the CanvasDesktop named pipe for
 ; one-line JSON commands from external tools (--msg CLI). On by default;

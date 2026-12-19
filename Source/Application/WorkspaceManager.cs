@@ -22,6 +22,24 @@ internal sealed class WorkspaceManager : IDisposable
     private readonly WindowPositionStore _positions;
     private readonly Action<CameraPoint, CameraPoint>? _moveDraggedWindow;
 
+    // Hold-to-peek (step 16). The gesture owns two timers: a slow poll that
+    // watches the physical key state (WM_HOTKEY reports presses only) and a
+    // fast frame tick that drives the preview / auto-return flights while the
+    // reconcile is suspended.
+    private const int PeekPollIntervalMs = 30;
+    private const int PeekFrameIntervalMs = 16;
+    private const uint PeekVkEscape = 0x1B;
+    private const uint PeekVkKeyO = 0x4F;
+    private const uint PeekVkDigit1 = 0x31;
+
+    private readonly PeekController _peek = new();
+    private readonly CameraAnimator _peekAnimator;
+    private readonly System.Windows.Forms.Timer _peekPollTimer;
+    private readonly System.Windows.Forms.Timer _peekFrameTimer;
+    private double _peekTargetX, _peekTargetY, _peekTargetZoom;
+    private uint _peekPollVk;
+    private Action? _peekOnShortPress;
+
     /// <summary>Raised when a zone position changes, so the minimap redraws its borders.</summary>
     public event Action? ZonesChanged;
 
@@ -51,6 +69,20 @@ internal sealed class WorkspaceManager : IDisposable
         _input.BookmarkJump += OnBookmarkJump;
         _input.BookmarkSave += OnBookmarkSave;
         _input.HomeToggle += OnHomeToggle;
+
+        _peekAnimator = new CameraAnimator(_canvas);
+        _peekPollTimer = new System.Windows.Forms.Timer { Interval = PeekPollIntervalMs };
+        _peekPollTimer.Tick += OnPeekPollTick;
+        _peekFrameTimer = new System.Windows.Forms.Timer { Interval = PeekFrameIntervalMs };
+        _peekFrameTimer.Tick += OnPeekFrameTick;
+        _peek.HoldThresholdReached += OnPeekThresholdReached;
+        // Intervention (wheel / pan / click) turns a live peek into a permanent
+        // move; Esc restores the pre-hold camera. Both are guarded by the
+        // controller's phase, so the subscriptions cost nothing when idle.
+        _input.InputAvailable += OnPeekIntervention;
+        _input.ButtonDown += OnPeekIntervention;
+        _input.DragStarted += OnPeekIntervention;
+        _input.EscPressed += OnPeekEscPressed;
     }
 
     /// <summary>
@@ -74,7 +106,17 @@ internal sealed class WorkspaceManager : IDisposable
     private void OnTeleport(int slot) => Teleport(slot);
     private void OnMoveWindow(int slot) => MoveFocusedWindow(slot);
     private void OnReassign(int slot) => Reassign(slot);
-    private void OnBookmarkJump(int slot) => JumpToBookmark(slot);
+    private void OnBookmarkJump(int slot)
+    {
+        if (_config.EnableHoldToPeek)
+        {
+            // A press during a live gesture is a nested press — ignore it
+            // instead of jumping out from under the peek.
+            if (_peek.IsGestureActive) return;
+            if (TryBeginBookmarkPeek(slot)) return;
+        }
+        JumpToBookmark(slot);
+    }
     private void OnBookmarkSave(int slot) => SaveBookmark(slot);
     private void OnHomeToggle() => ToggleHome();
 
@@ -132,6 +174,175 @@ internal sealed class WorkspaceManager : IDisposable
         CameraPoint target = _positions.ToggleHome(_canvas.CamX, _canvas.CamY, _canvas.Zoom);
         ApplyCameraJump(target, moveDraggedWindow: true);
     }
+
+    #region HOLD-TO-PEEK (step 16)
+
+    /// <summary>
+    /// Hold bookmark <paramref name="slot"/> (Alt+1..9) to preview its camera
+    /// position and auto-return on release; a short tap falls through to the
+    /// plain jump. Returns false when the feature is off, the slot has no
+    /// bookmark, or another gesture is already live — every caller path then
+    /// does the legacy thing.
+    /// </summary>
+    private bool TryBeginBookmarkPeek(int slot)
+    {
+        if (slot < 1 || slot > 9) return false;
+        var target = _positions.GetBookmark(slot.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        if (target is null) return false;
+        return BeginPeekGesture(target.X, target.Y, target.Zoom,
+            PeekVkDigit1 + (uint)(slot - 1), () => JumpToBookmark(slot));
+    }
+
+    /// <summary>
+    /// Start a hold-to-peek gesture aimed at a tracked window (step 16's
+    /// search-overlay scenario): hold Ctrl+Alt+O to preview the window, release
+    /// to fly back, a short tap does nothing. Called by the TrayApp when the
+    /// global peek hotkey fires.
+    /// </summary>
+    public bool TryBeginWindowPeek(IntPtr hWnd)
+    {
+        if (!_config.EnableHoldToPeek) return false;
+        if (hWnd == IntPtr.Zero) return false;
+        if (_peek.IsGestureActive) return false;
+        if (!_canvas.Windows.TryGetValue(hWnd, out var world)) return false;
+        if (world.PinnedToScreen) return false;
+
+        (double x, double y) = CanvasNavigation.CameraToCenterOn(_canvas, _screens, world);
+        return BeginPeekGesture(x, y, _canvas.Zoom, PeekVkKeyO, onShortPress: null);
+    }
+
+    private bool BeginPeekGesture(double targetX, double targetY, double targetZoom,
+        uint pollVk, Action? onShortPress)
+    {
+        _peek.HoldDelayMs = _config.PeekHoldDelayMs;
+        if (!_peek.BeginHold(_canvas.CamX, _canvas.CamY, _canvas.Zoom, _getForeground()))
+            return false;
+
+        _peekTargetX = targetX;
+        _peekTargetY = targetY;
+        _peekTargetZoom = targetZoom;
+        _peekPollVk = pollVk;
+        _peekOnShortPress = onShortPress;
+        _peekPollTimer.Start();
+        return true;
+    }
+
+    private void OnPeekThresholdReached()
+    {
+        _wm.SuspendReconcile = true;
+        // The animator only eases x/y, so the target zoom snaps up front — a
+        // preview of a bookmark saved at a different zoom lands at its scale.
+        _canvas.SetView(_canvas.CamX, _canvas.CamY, _peekTargetZoom);
+        _peekAnimator.AnimateTo(_peekTargetX, _peekTargetY);
+        _peekFrameTimer.Start();
+    }
+
+    private void OnPeekPollTick(object? sender, EventArgs e)
+    {
+        if (!IsPeekKeyDown(_peekPollVk))
+        {
+            _peekPollTimer.Stop();
+            if (_peek.Release())
+                _peekOnShortPress?.Invoke();  // Short tap — the normal action.
+            else
+                StartPeekReturn();            // A peek was live — fly back.
+            return;
+        }
+
+        // WM_HOTKEY gives no key-up, so Esc is watched physically too (the
+        // EscPressed event only fires while the overview Esc hotkey lives).
+        if (IsPeekKeyDown(PeekVkEscape))
+        {
+            RestorePeekCamera();
+            return;
+        }
+
+        _peek.Tick();
+    }
+
+    private void OnPeekFrameTick(object? sender, EventArgs e)
+    {
+        if (_peekAnimator.Tick())
+        {
+            // Async + transient: hand the batch to the projection worker rather
+            // than blocking the UI thread mid-animation (navigator pattern).
+            _wm.Reproject(isAsync: true, isTransient: true);
+            return;
+        }
+
+        _peekFrameTimer.Stop();
+        // Arrival with the key released completes the auto-return; arrival
+        // while the key is still held simply parks the camera on the preview.
+        if (_peek.Phase == PeekPhase.Returning)
+            FinishPeekReturn();
+    }
+
+    private void StartPeekReturn()
+    {
+        _peekAnimator.AnimateTo(_peek.SavedCameraX, _peek.SavedCameraY);
+        _peekFrameTimer.Start();
+    }
+
+    private void FinishPeekReturn()
+    {
+        // Land on the saved view including its zoom — the preview may have
+        // snapped to the target's zoom on the way out.
+        _canvas.SetView(_peek.SavedCameraX, _peek.SavedCameraY, _peek.SavedCameraZoom);
+        _wm.ApplyLayout();
+        _canvas.Commit();
+        _wm.SuspendReconcile = false;
+        _peek.EndPeek();
+        _peekOnShortPress = null;
+    }
+
+    private void OnPeekIntervention()
+    {
+        if (!_peek.IsGestureActive) return;
+
+        // Wheel / pan / click during a peek: the preview becomes the
+        // permanent camera position — nothing is restored.
+        _peekPollTimer.Stop();
+        _peekFrameTimer.Stop();
+        _peekAnimator.Cancel();
+        if (_peek.Phase != PeekPhase.Holding)
+        {
+            _canvas.Commit();
+            _wm.SuspendReconcile = false;
+        }
+        _peek.CommitPeek();
+        _peekOnShortPress = null;
+    }
+
+    private void OnPeekEscPressed()
+    {
+        if (_peek.IsGestureActive)
+            RestorePeekCamera();
+    }
+
+    /// <summary>Guaranteed return to the pre-hold camera (Esc / Dispose).</summary>
+    private void RestorePeekCamera()
+    {
+        // Idle guard: without it, disposing outside a gesture would snap the
+        // camera to the previous gesture's stale snapshot.
+        if (!_peek.IsGestureActive) return;
+        _peekPollTimer.Stop();
+        _peekFrameTimer.Stop();
+        _peekAnimator.Cancel();
+        if (_peek.Phase != PeekPhase.Holding)
+        {
+            _canvas.SetView(_peek.SavedCameraX, _peek.SavedCameraY, _peek.SavedCameraZoom);
+            _wm.ApplyLayout();
+            _canvas.Commit();
+        }
+        _wm.SuspendReconcile = false;
+        _peek.CancelPeek();
+        _peekOnShortPress = null;
+    }
+
+    private static bool IsPeekKeyDown(uint vk) =>
+        (PInvoke.GetAsyncKeyState((int)vk) & 0x8000) != 0;
+
+    #endregion
 
     private void ApplyCameraJump(CameraPoint destination, bool moveDraggedWindow)
     {
@@ -209,5 +420,18 @@ internal sealed class WorkspaceManager : IDisposable
         _input.BookmarkJump -= OnBookmarkJump;
         _input.BookmarkSave -= OnBookmarkSave;
         _input.HomeToggle -= OnHomeToggle;
+        _input.InputAvailable -= OnPeekIntervention;
+        _input.ButtonDown -= OnPeekIntervention;
+        _input.DragStarted -= OnPeekIntervention;
+        _input.EscPressed -= OnPeekEscPressed;
+
+        // Guaranteed return: dispose must never leave the camera parked on a
+        // peek preview.
+        RestorePeekCamera();
+        _peek.HoldThresholdReached -= OnPeekThresholdReached;
+        _peekPollTimer.Stop();
+        _peekPollTimer.Dispose();
+        _peekFrameTimer.Stop();
+        _peekFrameTimer.Dispose();
     }
 }

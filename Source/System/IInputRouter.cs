@@ -63,6 +63,9 @@ internal interface IInputRouter
     /// <summary>Ctrl+Alt+P: live portal for the window under the cursor (step 18).</summary>
     event Action? PortalHotkey;
 
+    /// <summary>Ctrl+Alt+O: hold-to-peek on the search overlay's selected window (step 16).</summary>
+    event Action? PeekHotkey;
+
     /// <summary>Shift+Ctrl+Alt+Arrow: nudge the front-most tracked window.</summary>
     event Action<NavDirection>? NudgeRequested;
 
