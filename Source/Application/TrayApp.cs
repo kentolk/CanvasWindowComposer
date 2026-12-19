@@ -41,6 +41,8 @@ internal sealed class TrayApp : ApplicationContext
     private readonly EcoQosService _eco;
     private readonly AutomationService _automation;
     private readonly TopologyProfileService _topology;
+    private readonly CompanionLinkService _companion;
+    private readonly AutoSuspendService _autoSuspend;
     private readonly AudioSessionMonitor _audioMonitor;
     private readonly AudioHighlightService _audio;
     private readonly IpcServer? _ipc;
@@ -119,6 +121,15 @@ internal sealed class TrayApp : ApplicationContext
         // pulls windows back into view — on the new topology.
         _topology = new TopologyProfileService(_canvas, winApi, _wm, _workspaces, _screens,
             log: Log);
+        // Companion links (step 26): a rule's companionProcess/companionExe
+        // pulls (or launches) the reference window next to the main window.
+        _companion = new CompanionLinkService(_canvas, winApi, _wm, _input,
+            rulesStore, new ProcessLauncher(), windowMetadata, log: Log);
+        // Auto-suspend (step 26): once a minute, windows idle far off every
+        // monitor are politely suspended through SuspendService — the ghost
+        // card and the launcher bring them back.
+        _autoSuspend = new AutoSuspendService(_canvas, winApi, _screens, _config, _suspend,
+            _clock, windowMetadata, rulesStore, _audioMonitor, log: Log);
         _input.ToggleCursorPanHotkey += OnToggleCursorPan;
         _input.PortalHotkey += OnPortalHotkey;
         _input.PeekHotkey += OnPeekHotkey;
@@ -494,6 +505,8 @@ internal sealed class TrayApp : ApplicationContext
         // override still held by a game-mode episode.
         _automation.Dispose();
         _topology.Dispose();
+        _autoSuspend.Dispose();
+        _companion.Dispose();
         _input.ToggleCursorPanHotkey -= OnToggleCursorPan;
         _input.PortalHotkey -= OnPortalHotkey;
         _input.PeekHotkey -= OnPeekHotkey;

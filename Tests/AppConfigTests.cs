@@ -135,6 +135,7 @@ public class AppConfigTests
         Assert.False(config.EnableAudioHighlight);
         Assert.Equal(250, config.AudioPollIntervalMs);
         Assert.Equal(0.02, config.AudioPeakThreshold);
+        Assert.Equal(0, config.AutoSuspendIdleMinutes);
     }
 
     [Fact]
@@ -174,7 +175,8 @@ public class AppConfigTests
             "EcoQosExcludeProcesses=spotify, chrome",
             "EnableAudioHighlight=true",
             "AudioPollIntervalMs=500",
-            "AudioPeakThreshold=0.1"));
+            "AudioPeakThreshold=0.1",
+            "AutoSuspendIdleMinutes=20"));
 
         Assert.True(config.DisableSearch);
         Assert.True(config.DisableAltPan);
@@ -209,6 +211,19 @@ public class AppConfigTests
         Assert.True(config.EnableAudioHighlight);
         Assert.Equal(500, config.AudioPollIntervalMs);
         Assert.Equal(0.1, config.AudioPeakThreshold);
+        Assert.Equal(20, config.AutoSuspendIdleMinutes);
+    }
+
+    [Fact]
+    public void ApplyValues_AutoSuspendIdleMinutes_ClampsToDocumentedRange()
+    {
+        var high = new AppConfig();
+        high.ApplyValues(Parse("AutoSuspendIdleMinutes=99999"));
+        Assert.Equal(10080, high.AutoSuspendIdleMinutes);
+
+        var negative = new AppConfig();
+        negative.ApplyValues(Parse("AutoSuspendIdleMinutes=-5"));
+        Assert.Equal(0, negative.AutoSuspendIdleMinutes);
     }
 
     [Fact]

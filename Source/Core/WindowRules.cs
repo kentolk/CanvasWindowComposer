@@ -57,9 +57,23 @@ internal sealed class WindowRule
     /// <summary>
     /// True keeps the window's process out of the EcoQoS throttle (step 20):
     /// when ANY window of a process carries an excluding rule, the whole
-    /// process is protected while that window is tracked.
+    /// process is protected while that window is tracked. The step-26
+    /// auto-suspend sweep reuses this exclusion for its own protection.
     /// </summary>
     public bool? EcoQosExclude { get; set; }
+
+    /// <summary>
+    /// Companion link (step 26): process name (wildcards allowed) of the
+    /// reference window to pull next to this one when this window registers.
+    /// </summary>
+    public string? CompanionProcess { get; set; }
+
+    /// <summary>
+    /// Companion link (step 26): executable to launch when no companion
+    /// window is tracked yet; the window it opens lands next to this one.
+    /// Optional — pull-only when absent.
+    /// </summary>
+    public string? CompanionExe { get; set; }
 }
 
 /// <summary>
@@ -120,6 +134,8 @@ internal static class WindowRuleMatcher
             if (rule.BorderMode is not null) effective.BorderMode = rule.BorderMode;
             if (rule.Placement is not null) effective.Placement = rule.Placement;
             if (rule.EcoQosExclude.HasValue) effective.EcoQosExclude = rule.EcoQosExclude;
+            if (rule.CompanionProcess is not null) effective.CompanionProcess = rule.CompanionProcess;
+            if (rule.CompanionExe is not null) effective.CompanionExe = rule.CompanionExe;
 
             MergeCombos(ref mouseCombos, rule.PassMouseCombos);
             MergeCombos(ref keyCombos, rule.PassKeyCombos);

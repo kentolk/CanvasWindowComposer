@@ -27,6 +27,7 @@ internal sealed class FakeAppConfig : IAppConfig
     public bool EnableAudioHighlight { get; set; }
     public int AudioPollIntervalMs { get; set; } = 250;
     public double AudioPeakThreshold { get; set; } = 0.02;
+    public int AutoSuspendIdleMinutes { get; set; }
     public bool EnableIpc { get; set; } = true;
     public string WindowPlacement { get; set; } = "default";
     public bool DisableFitHotkey { get; set; }

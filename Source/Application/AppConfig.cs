@@ -177,6 +177,16 @@ internal interface IAppConfig
     /// </summary>
     double AudioPeakThreshold { get; }
 
+    /// <summary>
+    /// Auto-suspend (step 26): minutes a window must stay unfocused, fully
+    /// off every monitor, silent, unpinned, not a fixed widget and not
+    /// rule-excluded before it is politely suspended (WM_CLOSE + snapshot);
+    /// it comes back through its ghost card or the fuzzy launcher. The check
+    /// runs once a minute. 0 (the default) disables the sweep; clamped to
+    /// 0..10080 (a week). Persisted as AutoSuspendIdleMinutes= in config.ini.
+    /// </summary>
+    int AutoSuspendIdleMinutes { get; }
+
     void SetEnableEcoQos(bool value);
 
     /// <summary>
@@ -347,6 +357,7 @@ internal sealed class AppConfig : IAppConfig, IDisposable
     public bool EnableAudioHighlight { get; private set; }
     public int AudioPollIntervalMs { get; private set; } = 250;
     public double AudioPeakThreshold { get; private set; } = 0.02;
+    public int AutoSuspendIdleMinutes { get; private set; } = 0;
     public bool EnableIpc { get; private set; } = true;
     public string WindowPlacement { get; private set; } = "default";
     public bool DisableFitHotkey { get; private set; }
@@ -420,6 +431,8 @@ internal sealed class AppConfig : IAppConfig, IDisposable
         AudioPollIntervalMs = GetInt(values, "AudioPollIntervalMs",
             defaultValue: 250, min: 50, max: 2000);
         AudioPeakThreshold = Math.Clamp(GetDouble(values, "AudioPeakThreshold", defaultValue: 0.02), 0.0, 1.0);
+        AutoSuspendIdleMinutes = GetInt(values, "AutoSuspendIdleMinutes",
+            defaultValue: 0, min: 0, max: 10080);
         EnableIpc = GetBool(values, "EnableIpc", defaultValue: true);
         WindowPlacement = ParseWindowPlacement(values);
         DisableFitHotkey = GetBool(values, "DisableFitHotkey", defaultValue: false);
@@ -747,6 +760,14 @@ internal sealed class AppConfig : IAppConfig, IDisposable
 ;EnableAudioHighlight=false
 ;AudioPollIntervalMs=250
 ;AudioPeakThreshold=0.02
+
+; Auto-suspend (step 26): when > 0, once a minute every window that stays
+; unfocused, fully off all monitors, silent, unpinned, not a fixed widget
+; and not rule-excluded (ecoQosExclude in window_rules.json) for this many
+; minutes is politely suspended (WM_CLOSE + PNG snapshot) — it always comes
+; back through its ghost card or the fuzzy launcher. 0 disables (default).
+; Hot reload applies — no restart needed.
+;AutoSuspendIdleMinutes=30
 
 ; IPC server: while on, the app listens on the CanvasDesktop named pipe for
 ; one-line JSON commands from external tools (--msg CLI). On by default;

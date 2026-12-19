@@ -173,6 +173,31 @@ public class WindowRulesTests : IDisposable
     }
 
     [Fact]
+    public void ResolveEffective_CompanionFields_OverrideAndInheritLikeOtherFields()
+    {
+        var rules = new List<WindowRule>
+        {
+            new()
+            {
+                ProcessName = "*",
+                CompanionProcess = "refapp",
+                CompanionExe = @"C:\tools\ref.exe",
+            },
+            new()
+            {
+                ProcessName = "*",
+                CompanionProcess = "notes",         // overrides
+                // CompanionExe null -> inherit from the earlier rule
+            },
+        };
+
+        WindowRule? effective = WindowRuleMatcher.ResolveEffective(rules, "chrome", null, null);
+        Assert.NotNull(effective);
+        Assert.Equal("notes", effective!.CompanionProcess);
+        Assert.Equal(@"C:\tools\ref.exe", effective.CompanionExe);
+    }
+
+    [Fact]
     public void ResolveEffective_NonMatchingRules_DoNotContribute()
     {
         var rules = new List<WindowRule>
