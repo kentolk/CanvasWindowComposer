@@ -212,14 +212,19 @@ Branch: `feat/driftwm-parity` | Base commit: `ed41128` | Started: 2026-12-17
 
 #### Phase 10 — Release Verification & Docs
 
-- [x] **10.1** — Verify Release build and `smoke_test.ahk` compatibility (`chore(release): verify Release build and smoke_test compatibility`) — COMMIT: this commit
+- [x] **10.1** — Verify Release build and `smoke_test.ahk` compatibility (`chore(release): verify Release build and smoke_test compatibility`) — COMMIT: 6246876
   - Run `dotnet build -c Release --nologo -v q` and `dotnet test --nologo -v m`.
   - Verify `Tests\smoke_test.ahk` exe path and `Results:` format remain intact (do NOT break `smoke_test.ahk`).
   - Fix only genuine build/regression issues; record results below.
   - Results (2026-12-19): `dotnet build -c Release --nologo -v q` succeeded — 0 warnings, 0 errors; `dotnet test --nologo -v m` — **876 passed**, 0 failed/skipped (verification step, no test count change). `Tests\smoke_test.ahk` untouched: its exe path `bin\Debug\net8.0-windows\CanvasDesktop.exe` (line 18) resolves after the Debug build (Debug and Release exes both verified on disk), the `Results:` summary format (line 336) is unchanged, and the script's detection heuristics still match current window geometry (overview = fullscreen-sized, search = 200–600 × 30–400 px). No genuine build/regression issues found — nothing fixed. The live AHK run remains a manual step (requires elevation + AutoHotkey v2; the script itself flags two pan/hotkey assertions as flaky under synthetic input).
 
-- [ ] **10.2** — Feature reference docs (`docs: add driftwm feature reference, configs, and manual test checklist`)
+- [x] **10.2** — Feature reference docs (`docs: add driftwm feature reference, configs, and manual test checklist`) — COMMIT: this commit
   - Create `DRIFTWM_FEATURES.md` documenting ONLY features that actually exist and passed in this branch: `config.ini` keys, `window_rules.json` schema (with Photoshop/Blender example), `bookmarks.json`, `session.json`, hotkey table (including AD-HOC behavior), link to `docs\ipc.md`, honest Windows limitations (live `zoom != 1.0` requires DWM thumbnails, `±32767` coords, single window position across 2 monitors, admin/UIAccess for elevated windows, UWP/WinUI3/Electron minimal borders), and consolidated Manual Checks.
+  - Implementation: new `DRIFTWM_FEATURES.md` at repo root (Russian). Contents verified against the code, not the spec shorthand: every `config.ini` key/default/clamp re-read from `AppConfig.WriteDefault`/parsers; `window_rules.json` schema re-read from `WindowRule`/`WindowRuleMatcher`/`WindowPlacementSolver` (named `position` values, `WxH`/`W*H` sizes, numeric `output`) and combo naming re-read from `Win32InputRouter.KeyName`/`DescribeMouseCombo`; hotkey table re-read from `MessageWindow` registration code (IDs 1–59, retired 25, "new IDs from 60+"); gesture table includes `RawMouseInput.OnMiddleDown` facts (Alt+СКМ pan gated by `DisableAltPan`, desktop/taskbar drag always pans, Ctrl+Alt+СКМ centers the window under the cursor, Shift+Alt+СКМ StretchOrTeleport).
+  - Honest correction vs the spec: there is NO separate `bookmarks.json` — bookmarks/Home/anchors persist inside `window_positions.json` (`WindowPositionStore.PersistedData`); the doc states this explicitly. Fixed the stale `bookmarks.json` mention in `docs\ipc.md` (world-coordinates note) in the same commit.
+  - Honest Windows limitations documented as specced: live window content exists only via DWM thumbnails inside the overview (persistent PiP portal = roadmap step 18), `±32767` Win32 coordinate range, one position rect per window (no per-monitor positions), UIPI blocks input/`WM_CLOSE` to elevated windows without elevation/UIAccess, UWP/WinUI3/Electron custom chrome may ignore `borderMode: minimal` and clamp minimum sizes. Plus extra honest notes (greedy-draw clipping left behind on crash, `Reset()` skipping minimized windows, dormant window_rules live-reload).
+  - Consolidated Manual Checks: completed ✅ items and the pending checklist copied from the tracker's Manual Checks section; the stale Ctrl+Alt+F pseudo-fullscreen check is marked historical (feature REMOVED, ID 25 retired).
+  - Docs-only step: no code changes. Build 0 warnings/0 errors; tests unchanged — **876 passed**, 0 failed/skipped.
 
 ## Hotkeys Assigned (Update as Steps Complete)
 

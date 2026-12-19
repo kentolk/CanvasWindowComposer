@@ -69,7 +69,8 @@ matched case-insensitively; **command values are exact, lowercase**.
 ## Commands
 
 Bookmark `slot` is an integer from 1 to 9. Coordinates are canvas world
-coordinates, the same space as `bookmarks.json` / `window_positions.json`.
+coordinates, the same space as `window_positions.json` — bookmarks are stored
+in that same file; there is no separate `bookmarks.json`.
 
 | Command | Args | Status | Result |
 |---|---|---|---|
