@@ -40,6 +40,7 @@ internal static class WindowSnap
     /// dragged rect's perpendicular range overlaps the snap target's (within
     /// <paramref name="thresholdPx"/>), so edges do not grab across a gap.
     /// A Centre axis never snaps — AltSnap leaves centre resizes unsnapped.
+    /// A Pinned axis (edge grab) never snaps either: that side does not move.
     /// </summary>
     public static WindowRect SnapResize(
         WindowRect resized,
@@ -51,9 +52,9 @@ internal static class WindowSnap
         int thresholdPx = ThresholdPx)
     {
         var r = resized;
-        if (axisX != ResizeAxis.Center && r.W > Canvas.MinWindowWidth)
+        if (axisX != ResizeAxis.Center && axisX != ResizeAxis.Pinned && r.W > Canvas.MinWindowWidth)
             SnapResizeX(ref r, neighbours, screens, axisX == ResizeAxis.Min, axisX == ResizeAxis.Max, gapPx, thresholdPx);
-        if (axisY != ResizeAxis.Center && r.H > Canvas.MinWindowHeight)
+        if (axisY != ResizeAxis.Center && axisY != ResizeAxis.Pinned && r.H > Canvas.MinWindowHeight)
             SnapResizeY(ref r, neighbours, screens, axisY == ResizeAxis.Min, axisY == ResizeAxis.Max, gapPx, thresholdPx);
         return r;
     }

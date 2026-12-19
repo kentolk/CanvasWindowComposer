@@ -165,15 +165,39 @@ public class WindowGestureControllerTests
         Assert.Equal(new WindowRect(120, 120, 380, 280), c.Update(200, 180));
     }
 
+    // Retargeted for the pinned-perpendicular scheme: an edge grab (top band
+    // here, horizontal centre) moves ONLY the top edge — the X axis used to
+    // grow symmetrically, which read as "the whole rect resizes from an edge".
     [Fact]
-    public void BeginResize_GrabCentreXTopY_ResizesTopEdgeAndCentreX()
+    public void BeginResize_GrabCentreXTopY_ResizesTopEdgeOnly()
     {
         var c = new WindowGestureController();
-        // Horizontal centre band + top band: width grows from the centre,
-        // height shrinks from the top edge.
         c.BeginResize(HWnd, 300, 130, Rect, resizable: true, WidgetMode.None);
 
-        Assert.Equal(new WindowRect(50, 150, 500, 250), c.Update(350, 180));
+        Assert.Equal(new WindowRect(100, 150, 400, 250), c.Update(350, 180));
+    }
+
+    // Edge grab with a diagonal drag: the perpendicular axis must stay pinned
+    // instead of growing symmetrically around the centre.
+    [Fact]
+    public void Resize_GrabLeftEdge_DiagonalDrag_KeepsHeightPinned()
+    {
+        var c = new WindowGestureController();
+        // ox=0 -> Min-X edge band; oy=150/300 -> centred Y, now Pinned.
+        c.BeginResize(HWnd, 100, 250, Rect, resizable: true, WidgetMode.None);
+
+        Assert.Equal(new WindowRect(250, 100, 250, 300), c.Update(250, 400));
+    }
+
+    // A grab inside a corner region still resizes the two adjacent sides.
+    [Fact]
+    public void Resize_GrabCorner_DiagonalDrag_MovesBothAdjacentSides()
+    {
+        var c = new WindowGestureController();
+        // ox=0, oy=0 -> Min-X + Min-Y corner.
+        c.BeginResize(HWnd, 100, 100, Rect, resizable: true, WidgetMode.None);
+
+        Assert.Equal(new WindowRect(180, 160, 320, 240), c.Update(180, 160));
     }
 
     // ==================== Inactive / cancel ====================

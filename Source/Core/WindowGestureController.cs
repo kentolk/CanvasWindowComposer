@@ -4,10 +4,12 @@ namespace CanvasDesktop;
 
 /// <summary>
 /// Which axis of an Alt+RMB resize the grab point landed on: the minimum
-/// edge (left/top), the maximum edge (right/bottom), or the centre band
-/// (resize grows/shrinks symmetrically around the fixed centre).
+/// edge (left/top), the maximum edge (right/bottom), the centre band
+/// (resize grows/shrinks symmetrically around the fixed centre), or
+/// Pinned (the axis does not change at all — an edge grab resizes only its
+/// own side even while the cursor also moves along the other axis).
 /// </summary>
-internal enum ResizeAxis { Min, Center, Max }
+internal enum ResizeAxis { Min, Center, Max, Pinned }
 
 /// <summary>
 /// Pure gesture state machine for the global Alt+LMB window drag and
@@ -53,9 +55,10 @@ internal sealed class WindowGestureController
     /// <summary>
     /// Starts a resize gesture. Rejected for Fixed widgets and non-resizable
     /// windows. The grab point is hit-tested per axis into AltSnap's nine-box
-    /// layout: the corner regions (38% of the window's size per axis) resize
-    /// both axes, the side bands resize one, and the centre band resizes
-    /// symmetrically around the centre.
+    /// layout: a corner grab (both axes on an outer band) resizes the two
+    /// adjacent sides, an edge grab (one outer band, the other axis centred)
+    /// resizes only the grabbed side — the perpendicular axis is pinned — and
+    /// a centre-band grab resizes symmetrically around the centre.
     /// </summary>
     public bool BeginResize(IntPtr hWnd, int startScreenX, int startScreenY, WindowRect windowRect, bool resizable, WidgetMode widgetMode)
     {
@@ -64,6 +67,12 @@ internal sealed class WindowGestureController
         _mode = Mode.Resize;
         _axisX = AxisFor(startScreenX - windowRect.X, windowRect.W);
         _axisY = AxisFor(startScreenY - windowRect.Y, windowRect.H);
+        // An edge grab means exactly one side: the centred perpendicular axis
+        // must not grow symmetrically while the grabbed edge follows the cursor.
+        if (_axisX != ResizeAxis.Center && _axisY == ResizeAxis.Center)
+            _axisY = ResizeAxis.Pinned;
+        else if (_axisY != ResizeAxis.Center && _axisX == ResizeAxis.Center)
+            _axisX = ResizeAxis.Pinned;
         return true;
     }
 
@@ -121,6 +130,7 @@ internal sealed class WindowGestureController
     /// <summary>Origin of an axis after a delta resize.</summary>
     private static int Resize(int origin, int extent, int delta, ResizeAxis axis, int min)
     {
+        if (axis == ResizeAxis.Pinned) return origin;
         int size = ResizeSize(extent, delta, axis, min);
         return axis switch
         {
@@ -133,6 +143,7 @@ internal sealed class WindowGestureController
     /// <summary>New extent of an axis after a delta resize.</summary>
     private static int ResizeSize(int extent, int delta, ResizeAxis axis, int min)
     {
+        if (axis == ResizeAxis.Pinned) return extent;
         int size = axis switch
         {
             ResizeAxis.Min => extent - delta,
