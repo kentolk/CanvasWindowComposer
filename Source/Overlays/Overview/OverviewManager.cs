@@ -116,6 +116,9 @@ internal sealed class OverviewManager : IDisposable, IOverviewController
     private readonly AudioHighlightService? _audio;
     private readonly Timer _refreshTimer;
     private string? _ghostSignature;
+    // Keyboard focus on a ghost card (-1 = none): arrows cycle the live
+    // windows first, then the ghosts; Enter relaunches the focused one.
+    private int _ghostSel = -1;
     private const int GhostRefreshIntervalMs = 500;
 
     // Pan/drag state (virtual-screen coords)
@@ -757,30 +760,96 @@ internal sealed class OverviewManager : IDisposable, IOverviewController
             return;
         }
 
-        if (_windows.Count == 0) return;
+        if (_windows.Count == 0 && _ghosts.Count == 0) return;
 
         if (e.KeyCode == Keys.Right || e.KeyCode == Keys.Down)
         {
-            _windows.SelectNext();
-            NavigateToSelected();
+            AdvanceSelection(forward: true);
             e.Handled = true;
         }
         else if (e.KeyCode == Keys.Left || e.KeyCode == Keys.Up)
         {
-            _windows.SelectPrev();
-            NavigateToSelected();
+            AdvanceSelection(forward: false);
             e.Handled = true;
         }
-        else if (e.KeyCode == Keys.Enter && _windows.SelectedIndex >= 0)
+        else if (e.KeyCode == Keys.Enter)
         {
-            var entry = _windows.Windows[_windows.SelectedIndex];
-            GoToWindow(entry.HWnd, entry.World);
-            e.Handled = true;
+            if (_ghostSel >= 0)
+            {
+                // Keyboard parity with the click-to-relaunch path: Enter on a
+                // focused ghost card launches the suspended app.
+                ActivateGhost(_ghostSel);
+                e.Handled = true;
+            }
+            else if (_windows.SelectedIndex >= 0)
+            {
+                var entry = _windows.Windows[_windows.SelectedIndex];
+                GoToWindow(entry.HWnd, entry.World);
+                e.Handled = true;
+            }
         }
+    }
+
+    /// <summary>
+    /// Arrow-key selection cycles the live windows first, then the ghost
+    /// cards: stepping forward off the last navigable window enters the
+    /// ghost zone at its first card, backward off the first window lands on
+    /// the last card, and stepping off either end returns to the windows.
+    /// </summary>
+    private void AdvanceSelection(bool forward)
+    {
+        if (_ghostSel >= 0)
+        {
+            int next = _ghostSel + (forward ? 1 : -1);
+            if (next >= 0 && next < _ghosts.Count)
+            {
+                _ghostSel = next;
+            }
+            else if (forward)
+            {
+                _ghostSel = -1;
+                _windows.SelectNext();
+            }
+            else
+            {
+                _ghostSel = -1;
+                _windows.SelectPrev();
+            }
+            NavigateToSelected();
+            return;
+        }
+
+        if (_ghosts.Count > 0 && (_windows.Count == 0 ||
+                (forward ? _windows.IsLastNavigable() : _windows.IsFirstNavigable())))
+        {
+            _ghostSel = forward ? 0 : _ghosts.Count - 1;
+        }
+        else if (forward)
+        {
+            _windows.SelectNext();
+        }
+        else
+        {
+            _windows.SelectPrev();
+        }
+        NavigateToSelected();
     }
 
     private void NavigateToSelected()
     {
+        if (_ghostSel >= 0)
+        {
+            if (_ghostSel >= _ghosts.Count) return;
+            var ghost = _ghosts.Ghosts[_ghostSel];
+            // Center overview camera on the focused ghost card (do NOT change
+            // zoom) — the visible feedback that a ghost holds the selection.
+            _camera.CenterOnWorld(ghost.World.X, ghost.World.Y, ghost.World.W, ghost.World.H);
+            foreach (var p in _passes)
+                p.Grid?.UpdateCamera(_camera.X, _camera.Y, _camera.Zoom);
+            SyncMarkerProjection();
+            return;
+        }
+
         if (_windows.SelectedIndex < 0 || _windows.SelectedIndex >= _windows.Count) return;
         var world = _windows.Windows[_windows.SelectedIndex].World;
 
@@ -1310,6 +1379,8 @@ internal sealed class OverviewManager : IDisposable, IOverviewController
     private void PushGhostVisuals()
     {
         _ghosts.Refresh(_suspend!.Entries, ScreenRectToWorld);
+        // A relaunch or delete may have removed the focused card.
+        if (_ghostSel >= _ghosts.Count) _ghostSel = _ghosts.Count - 1;
 
         var visuals = new List<GhostVisual>(_ghosts.Count);
         foreach (OverviewGhostList.Ghost ghost in _ghosts.Ghosts)
@@ -1335,6 +1406,7 @@ internal sealed class OverviewManager : IDisposable, IOverviewController
     private void ClearGhostVisuals()
     {
         _ghosts.Clear();
+        _ghostSel = -1;
         _ghostSignature = null;
         GhostVisual[] empty = Array.Empty<GhostVisual>();
         foreach (var p in _passes)

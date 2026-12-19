@@ -501,4 +501,54 @@ public class OverviewWindowListTests
 
         Assert.Equal(-1, list.IndexOfHwnd((IntPtr)999));
     }
+
+    // ==================== IsLastNavigable / IsFirstNavigable (ghost handover) ====================
+
+    [Fact]
+    public void IsLastAndFirstNavigable_TrackSelectionPosition()
+    {
+        var (canvas, api, list) = Make();
+        canvas.SetWindow((IntPtr)1, 0, 0, 400, 300);
+        canvas.SetWindow((IntPtr)2, 0, 0, 400, 300);
+        canvas.SetWindow((IntPtr)3, 0, 0, 400, 300);
+        api.AddWindow((IntPtr)1, 0, 0, 400, 300);
+        api.AddWindow((IntPtr)2, 0, 0, 400, 300);
+        api.AddWindow((IntPtr)3, 0, 0, 400, 300);
+        list.Refresh();
+
+        // No selection: neither end is reachable yet.
+        Assert.False(list.IsLastNavigable());
+        Assert.False(list.IsFirstNavigable());
+
+        list.SelectNext(); // -> 0
+        Assert.False(list.IsLastNavigable());
+        Assert.True(list.IsFirstNavigable());
+
+        list.SelectNext(); // -> 1
+        Assert.False(list.IsLastNavigable());
+        Assert.False(list.IsFirstNavigable());
+
+        list.SelectNext(); // -> 2 (last)
+        Assert.True(list.IsLastNavigable());
+        Assert.False(list.IsFirstNavigable());
+
+        // Wrapping forward from the last entry keeps IsLastNavigable true.
+        list.SelectNext(); // -> 0
+        Assert.True(list.IsFirstNavigable());
+        Assert.False(list.IsLastNavigable());
+    }
+
+    [Fact]
+    public void IsLastNavigable_SingleWindow_IsTrue()
+    {
+        var (canvas, api, list) = Make();
+        canvas.SetWindow((IntPtr)1, 0, 0, 400, 300);
+        api.AddWindow((IntPtr)1, 0, 0, 400, 300);
+        list.Refresh();
+        list.SelectNext();
+
+        // The only entry is simultaneously the first and the last.
+        Assert.True(list.IsLastNavigable());
+        Assert.True(list.IsFirstNavigable());
+    }
 }

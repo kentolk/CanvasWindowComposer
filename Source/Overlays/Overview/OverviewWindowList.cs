@@ -185,6 +185,33 @@ internal sealed class OverviewWindowList
     }
 
     /// <summary>
+    /// True when the current selection is the last entry forward navigation
+    /// can reach, i.e. <see cref="SelectNext"/> would wrap back around. The
+    /// overview uses this to hand the selection over to the ghost cards.
+    /// </summary>
+    public bool IsLastNavigable()
+    {
+        if (_windows.Count == 0 || SelectedIndex < 0 || SelectedIndex >= _windows.Count)
+            return false;
+        for (int i = SelectedIndex + 1; i < _windows.Count; i++)
+            if (!IsNavigationExcluded(i)) return false;
+        return true;
+    }
+
+    /// <summary>
+    /// True when the current selection is the first entry backward navigation
+    /// can reach, i.e. <see cref="SelectPrev"/> would wrap back around.
+    /// </summary>
+    public bool IsFirstNavigable()
+    {
+        if (_windows.Count == 0 || SelectedIndex < 0 || SelectedIndex >= _windows.Count)
+            return false;
+        for (int i = SelectedIndex - 1; i >= 0; i--)
+            if (!IsNavigationExcluded(i)) return false;
+        return true;
+    }
+
+    /// <summary>
     /// True when the entry at <paramref name="index"/> is a Fixed widget or
     /// carries the ExcludeFromNavigation metadata: skipped by arrow-key
     /// navigation and immune to drag-resize.
