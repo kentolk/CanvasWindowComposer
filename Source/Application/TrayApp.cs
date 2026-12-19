@@ -48,6 +48,7 @@ internal sealed class TrayApp : ApplicationContext
     private readonly TrackedWindowMetadata _windowMetadata;
     private readonly ClusterGroupStore _clusterGroups;
     private readonly FocusPulseService _focusPulse;
+    private readonly AntiOverlapService _antiOverlap;
     private readonly IpcServer? _ipc;
     private readonly DesktopWallpaperHost? _wallpaper;
     private bool _enabled = true;
@@ -83,6 +84,9 @@ internal sealed class TrayApp : ApplicationContext
         _wm = new WindowManager(_canvas, winApi, _config, _input, _clock, _vds, useAsyncProjection: true,
             rules: rulesStore, metadata: windowMetadata, positions: positionsStore,
             sessionRestore: _suspend.ConsumeMatch);
+        // Anti-overlap (step 12): pushed neighbours aside after a window lands;
+        // built next to the window manager it commits through.
+        _antiOverlap = new AntiOverlapService(_canvas, _wm, _config, windowMetadata);
         // Audio highlight (step 17): the session monitor and the highlight
         // service exist before the overview and the minimap because both of
         // those consume the service; EcoQoS consumes the raw monitor.
@@ -100,6 +104,11 @@ internal sealed class TrayApp : ApplicationContext
         _portal = new PortalManager(_canvas, _wm, winApi, _screens, _input, _navigator);
         _gestures = new WindowGestureCoordinator(_canvas, _wm, _input, windowMetadata, rulesStore, winApi, _screens,
             groups: _clusterGroups);
+        // Anti-overlap listens where windows land: gesture release (Alt+LMB
+        // drag / Alt+RMB resize) and the Alt+M fit; window discovery reaches
+        // it through the WindowManager.WindowRegistered subscription.
+        _gestures.GestureCompleted += _antiOverlap.NotifyLanded;
+        _navigator.FitApplied += _antiOverlap.NotifyLanded;
         _workspaces = new WorkspaceManager(_canvas, _wm, _input, _screens, _config,
             positions: positionsStore, moveDraggedWindow: _gestures.MoveDraggedWindowWithCamera,
             groups: _clusterGroups);
@@ -570,6 +579,7 @@ internal sealed class TrayApp : ApplicationContext
         // Portals close their DWM thumbnails before the navigator they fly
         // through is disposed.
         _portal.Dispose();
+        _antiOverlap.Dispose();
         _gestures.Dispose();
         _foreground.Dispose();
         _input.Dispose();

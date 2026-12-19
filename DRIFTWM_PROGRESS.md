@@ -364,13 +364,17 @@ Branch: `feat/driftwm-parity` | Base commit: `ed41128` | Started: 2026-12-17
 
 #### Phase 12 — Опциональное антиперекрытие окон (Шаг 12)
 
-- [ ] **12** — Опциональное антиперекрытие после жестов (`feat(layout): add opt-in anti-overlap solver`)
+- [x] **12** — Опциональное антиперекрытие после жестов (`feat(layout): add opt-in anti-overlap solver`) — COMMIT: this commit
   - Флаги в `IAppConfig`: `EnableAntiOverlap=false`, `AntiOverlapGapPx=5` (обновить `AppConfig`, `FakeAppConfig`, `AppConfigTests`).
   - Новый чистый `Source\Core\AntiOverlapSolver.cs` (опора на `WindowPlacementSolver.cs`, `WindowSnap.cs`): расчёт минимального вектора выталкивания по X или Y с зазором `5px` после отпускания `Alt+LMB`, `Alt+RMB`, `Alt+M` или появления окна в `DiscoverNewWindows`.
   - По умолчанию — разовое мягкое выталкивание после завершения жеста (не во время движения, чтобы окна не разлетались хаотично).
   - Игнорировать `PinnedToScreen`, `Widget.Fixed`, `Minimized`; ограничить каскад максимум на 2–3 соседа.
   - Хранить один снимок `Dictionary<IntPtr, WorldRect>` до сдвига для отмены последнего расталкивания.
   - Тесты: `Tests\AntiOverlapSolverTests.cs` (отсутствие перекрытий, выбор кратчайшей оси, каскад, игнор `Pinned`/`Fixed`/`Minimized`, отрицательные координаты, пустой список).
+  - Реализация (2026-12-19): чистый `Source\Core\AntiOverlapSolver.cs` — `ComputePushes(windows, root, gap, maxCascade)`: само приземлившееся окно не двигается, его перекрытые соседи выталкиваются минимальным вектором по кратчайшей оси (tie → X) с зазором ровно `gap`, направление — прочь от центра препятствия; каскад по цепочке перекрытий с ограничением в 3 соседа (best effort, сверх капа окна остаются на месте); `PinnedToScreen`/`Minimized`/`Maximized`/нулевой размер — ни препятствия, ни кандидата (`Fixed` отфильтровывает вызывающая сторона — у солвера нет метаданных); отрицательные gap/cap клампятся; пустой список / нет перекрытий / неизвестный root → null.
+  - `Source\Application\AntiOverlapService.cs`: триггеры — новое событие `WindowGestureCoordinator.GestureCompleted` (нормальное завершение Alt+LMB/Alt+RMB; Esc-отмена не событие), новое событие `CanvasNavigator.FitApplied` (Alt+M и IPC 'fit') и подписка сервиса на `WindowManager.WindowRegistered` (новые окна `DiscoverNewWindows`). Зазор в screen px переводится в мировые единицы через `Zoom`; коммит — `SuspendReconcile` + `ReprojectWindow` (move only, размер не трогает). Один снимок `Dictionary<IntPtr, WorldRect>` до сдвига (только сдвинутые окна) + `UndoLastPush()`/`CanUndo` — отмена не затирает окна, которые пользователь сдвинул после расталкивания.
+  - Конфиг: `EnableAntiOverlap=false`, `AntiOverlapGapPx=5` (кламп 0..50) — во всех реализациях `IAppConfig` + шаблон. TrayApp: сервис строится сразу после `_wm`, события проводятся после построения `_gestures`, disposing — перед `_gestures.Dispose()`.
+  - Тесты: +12 чистых `AntiOverlapSolverTests` (точный зазор, направление прочь от центра, кратчайшая ось, tie→X, каскад с капом 3 и капом 1, игнор Pinned/Minimized/Maximized/zero-size, pinned-root, отрицательные координаты, пустой список, отсутствие перекрытий, неизвестный root, клампы) + 8 сервисных на фейках (флаг off, выталкивание по NotifyLanded, Pinned/Fixed-сосед, триггер WindowRegistered, UndoLastPush, отмена только последнего пуша и только сдвинутых окон, Dispose) + 1 `GestureCompleted_FiresWithTarget_OnNormalEnd_Only` в `WindowGestureCoordinatorTests` + кламп-тест и наборы assertion'ов в `AppConfigTests`. Build 0/0; **1259 passed**, 0 failed/skipped (единственный fail прогона — известный флакий `Commit_AfterCancellingAnInFlightAsyncBatch`, изолированно зелёный).
 
 #### Phase 13 — Стопки-вкладки (Шаг 13)
 
@@ -476,7 +480,7 @@ Branch: `feat/driftwm-parity` | Base commit: `ed41128` | Started: 2026-12-17
 
 #### Phase 19 — Мягкая вспышка фокуса / Soft Focus Pulse (Шаг 19)
 
-- [x] **19** — Очень плавная opt-in подсветка при смене фокуса (`feat(polish): add soft non-intrusive focus pulse overlay`) — COMMIT: this commit
+- [x] **19** — Очень плавная opt-in подсветка при смене фокуса (`feat(polish): add soft non-intrusive focus pulse overlay`) — COMMIT: 3e5139c
   - Флаги в `IAppConfig`: `EnableFocusPulse=false`, `FocusPulseDurationMs=500` (плавный вход `160ms` + мягкий спад `340ms`), `FocusPulseMaxAlpha=0.25`, `FocusPulseColor=#8AB4F8`.
   - Новый чистый `Source\Core\FocusPulseAnimator.cs`: кривая ease-in-out/sine без резких скачков, cooldown на один HWND (`~600ms`) против стробоскопа при быстром `Alt+Tab` и `FocusFollowsMouse` (шаг `9.1`).
   - Пропускать: повторный фокус того же окна, `Minimized`, полноэкранные игры/видео и `PinnedToScreen`.

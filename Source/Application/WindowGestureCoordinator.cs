@@ -86,6 +86,13 @@ internal sealed class WindowGestureCoordinator : IDisposable
     /// <summary>Raised when a gesture begins (true) or ends (false). UI thread.</summary>
     public event Action<bool>? GestureActivityChanged;
 
+    /// <summary>
+    /// Raised after a gesture ends normally (Esc-cancel excluded) with the
+    /// window it acted on — the step-12 anti-overlap push listens here.
+    /// UI thread.
+    /// </summary>
+    public event Action<IntPtr>? GestureCompleted;
+
     private bool OnAltLeftDown(int x, int y) => TryBegin(resize: false, x, y);
     private bool OnAltRightDown(int x, int y) => TryBegin(resize: true, x, y);
 
@@ -385,6 +392,7 @@ internal sealed class WindowGestureCoordinator : IDisposable
             if (!wasResizing)
                 ApplyClusterMove(final);
             FinishGesture();
+            GestureCompleted?.Invoke(target);
             return;
         }
 
@@ -406,6 +414,7 @@ internal sealed class WindowGestureCoordinator : IDisposable
         }
 
         FinishGesture();
+        GestureCompleted?.Invoke(target);
     }
 
     private void CancelGesture()

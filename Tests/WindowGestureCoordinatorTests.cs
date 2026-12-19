@@ -509,6 +509,27 @@ public class WindowGestureCoordinatorTests : IDisposable
     }
 
     [Fact]
+    public void GestureCompleted_FiresWithTarget_OnNormalEnd_Only()
+    {
+        IntPtr hWnd = AddTrackedWindow();
+        int count = 0;
+        IntPtr lastTarget = IntPtr.Zero;
+        _coordinator.GestureCompleted += h => { count++; lastTarget = h; };
+
+        Assert.True(_input.AltLeftDownFilter!(200, 200));
+        _input.RaiseWindowGestureMoved(250, 220);
+        _input.RaiseWindowGestureEnded();
+        Assert.Equal(1, count);
+        Assert.Equal(hWnd, lastTarget);
+
+        // A cancelled gesture (Esc) must not announce completion.
+        Assert.True(_input.AltLeftDownFilter!(200, 200));
+        _input.RaiseWindowGestureMoved(300, 260);
+        _input.RaiseEscPressed();
+        Assert.Equal(1, count);
+    }
+
+    [Fact]
     public void WindowRemoved_CancelsGesture()
     {
         IntPtr hWnd = AddTrackedWindow();

@@ -159,6 +159,13 @@ internal sealed class CanvasNavigator : IDisposable
     }
 
     /// <summary>
+    /// Raised after a fit (Alt+M hotkey or IPC 'fit') completed, with the
+    /// window it acted on — the step-12 anti-overlap push listens here.
+    /// UI thread.
+    /// </summary>
+    public event Action<IntPtr>? FitApplied;
+
+    /// <summary>
     /// Alt+M's fit toggle aimed at an explicit window — the same instance the
     /// hotkey uses, so the saved-rect toggle state is shared (step 25 IPC
     /// 'fit'). Untracked windows are left alone; pinned/minimized ones are
@@ -168,6 +175,7 @@ internal sealed class CanvasNavigator : IDisposable
     {
         if (!_canvas.HasWindow(hWnd)) return;
         ApplyLayoutAction(() => _layout.ToggleFit(_screens, hWnd));
+        FitApplied?.Invoke(hWnd);
     }
 
     /// <summary>

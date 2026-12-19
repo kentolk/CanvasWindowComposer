@@ -216,6 +216,21 @@ internal interface IAppConfig
     /// </summary>
     string FocusPulseColor { get; }
 
+    /// <summary>
+    /// Anti-overlap (step 12): while on, a window that lands on top of
+    /// others (drag/resize release, Alt+M fit or a newly discovered window)
+    /// softly pushes the overlapping neighbours aside along the shortest
+    /// axis. Off by default. Persisted as EnableAntiOverlap= in config.ini.
+    /// </summary>
+    bool EnableAntiOverlap { get; }
+
+    /// <summary>
+    /// Anti-overlap (step 12): the clearance kept between the pushed window
+    /// and its neighbour, in screen pixels; clamped to 0-50. Default 5.
+    /// Persisted as AntiOverlapGapPx= in config.ini.
+    /// </summary>
+    int AntiOverlapGapPx { get; }
+
     void SetEnableEcoQos(bool value);
 
     /// <summary>
@@ -391,6 +406,8 @@ internal sealed class AppConfig : IAppConfig, IDisposable
     public int FocusPulseDurationMs { get; private set; } = 500;
     public double FocusPulseMaxAlpha { get; private set; } = 0.25;
     public string FocusPulseColor { get; private set; } = "#8AB4F8";
+    public bool EnableAntiOverlap { get; private set; }
+    public int AntiOverlapGapPx { get; private set; } = 5;
     public bool EnableIpc { get; private set; } = true;
     public string WindowPlacement { get; private set; } = "default";
     public bool DisableFitHotkey { get; private set; }
@@ -472,6 +489,9 @@ internal sealed class AppConfig : IAppConfig, IDisposable
         FocusPulseMaxAlpha = Math.Clamp(GetDouble(values, "FocusPulseMaxAlpha", defaultValue: 0.25), 0.05, 1.0);
         FocusPulseColor = values.TryGetValue("FocusPulseColor", out string? pulseColor)
             ? pulseColor.Trim() : "#8AB4F8";
+        EnableAntiOverlap = GetBool(values, "EnableAntiOverlap", defaultValue: false);
+        AntiOverlapGapPx = GetInt(values, "AntiOverlapGapPx",
+            defaultValue: 5, min: 0, max: 50);
         EnableIpc = GetBool(values, "EnableIpc", defaultValue: true);
         WindowPlacement = ParseWindowPlacement(values);
         DisableFitHotkey = GetBool(values, "DisableFitHotkey", defaultValue: false);
@@ -817,6 +837,14 @@ internal sealed class AppConfig : IAppConfig, IDisposable
 ;FocusPulseDurationMs=500
 ;FocusPulseMaxAlpha=0.25
 ;FocusPulseColor=#8AB4F8
+
+; Anti-overlap (step 12): while on, a window that lands on top of others
+; (drag/resize release, Alt+M fit, or a newly discovered window) softly
+; pushes the overlapping neighbours aside along the shortest axis. Gap is
+; the clearance kept, in screen pixels (0-50, default 5). Off by default.
+; Hot reload applies.
+;EnableAntiOverlap=true
+;AntiOverlapGapPx=5
 
 ; IPC server: while on, the app listens on the CanvasDesktop named pipe for
 ; one-line JSON commands from external tools (--msg CLI). On by default;

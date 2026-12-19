@@ -32,6 +32,8 @@ internal sealed class FakeAppConfig : IAppConfig
     public int FocusPulseDurationMs { get; set; } = 500;
     public double FocusPulseMaxAlpha { get; set; } = 0.25;
     public string FocusPulseColor { get; set; } = "#8AB4F8";
+    public bool EnableAntiOverlap { get; set; }
+    public int AntiOverlapGapPx { get; set; } = 5;
     public bool EnableIpc { get; set; } = true;
     public string WindowPlacement { get; set; } = "default";
     public bool DisableFitHotkey { get; set; }

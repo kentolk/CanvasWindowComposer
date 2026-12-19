@@ -140,6 +140,8 @@ public class AppConfigTests
         Assert.Equal(500, config.FocusPulseDurationMs);
         Assert.Equal(0.25, config.FocusPulseMaxAlpha);
         Assert.Equal("#8AB4F8", config.FocusPulseColor);
+        Assert.False(config.EnableAntiOverlap);
+        Assert.Equal(5, config.AntiOverlapGapPx);
     }
 
     [Fact]
@@ -184,7 +186,9 @@ public class AppConfigTests
             "EnableFocusPulse=true",
             "FocusPulseDurationMs=800",
             "FocusPulseMaxAlpha=0.4",
-            "FocusPulseColor=#FF0000"));
+            "FocusPulseColor=#FF0000",
+            "EnableAntiOverlap=true",
+            "AntiOverlapGapPx=12"));
 
         Assert.True(config.DisableSearch);
         Assert.True(config.DisableAltPan);
@@ -224,6 +228,20 @@ public class AppConfigTests
         Assert.Equal(800, config.FocusPulseDurationMs);
         Assert.Equal(0.4, config.FocusPulseMaxAlpha);
         Assert.Equal("#FF0000", config.FocusPulseColor);
+        Assert.True(config.EnableAntiOverlap);
+        Assert.Equal(12, config.AntiOverlapGapPx);
+    }
+
+    [Fact]
+    public void ApplyValues_AntiOverlapGapPx_ClampsToDocumentedRange()
+    {
+        var high = new AppConfig();
+        high.ApplyValues(Parse("AntiOverlapGapPx=99999"));
+        Assert.Equal(50, high.AntiOverlapGapPx);
+
+        var negative = new AppConfig();
+        negative.ApplyValues(Parse("AntiOverlapGapPx=-5"));
+        Assert.Equal(0, negative.AntiOverlapGapPx);
     }
 
     [Fact]
