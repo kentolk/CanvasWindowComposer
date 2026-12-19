@@ -103,7 +103,6 @@ internal sealed class CanvasNavigator : IDisposable
         input.CenterRequested += OnCenterRequested;
         input.FitWindowHotkey += OnFitWindow;
         input.FillFreeSpaceRequested += OnFillFreeSpaceRequested;
-        input.PseudoFullscreenHotkey += OnPseudoFullscreen;
         input.NudgeRequested += OnNudge;
         input.MruSwitcherHotkey += OnMruSwitcherHotkey;
         input.SnapStopRequested += OnSnapStopRequested;
@@ -173,18 +172,6 @@ internal sealed class CanvasNavigator : IDisposable
         IntPtr target = _wm.WindowAt(screenX, screenY);
         if (target == IntPtr.Zero) return;
         ApplyLayoutAction(() => _layout.StretchOrTeleport(_screens, target));
-    }
-
-    /// <summary>
-    /// Ctrl+Alt+F: pseudo-fullscreen the front-most tracked window — it covers
-    /// the monitor's full bounds until the next camera change auto-exits it.
-    /// Same front-most signal as Alt+M: the canvas ZOrder stamp.
-    /// </summary>
-    private void OnPseudoFullscreen()
-    {
-        IntPtr target = WindowLayoutActions.FrontMostTracked(_canvas);
-        if (target == IntPtr.Zero) return;
-        ApplyLayoutAction(() => _layout.TogglePseudoFullscreen(_screens, target));
     }
 
     /// <summary>
@@ -495,7 +482,6 @@ internal sealed class CanvasNavigator : IDisposable
         _input.CenterRequested -= OnCenterRequested;
         _input.FitWindowHotkey -= OnFitWindow;
         _input.FillFreeSpaceRequested -= OnFillFreeSpaceRequested;
-        _input.PseudoFullscreenHotkey -= OnPseudoFullscreen;
         _input.NudgeRequested -= OnNudge;
         _input.MruSwitcherHotkey -= OnMruSwitcherHotkey;
         _input.SnapStopRequested -= OnSnapStopRequested;
