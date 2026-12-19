@@ -1564,11 +1564,16 @@ internal sealed class OverviewManager : IDisposable, IOverviewController
 
     private void OnHoldDivePoll(object? sender, EventArgs e)
     {
-        // Alt released: the combo no longer holds, so the gesture is dead —
-        // cancelling also covers the focus-loss case where Q stays pressed.
-        if ((PInvoke.GetAsyncKeyState(HoldDiveVkMenu) & HoldDiveKeyStateDownBit) == 0)
+        // Q-up decides tap-vs-dive, so it is checked first: when both keys go
+        // up within one poll tick (the natural release), the old Alt-first
+        // order cancelled a hold that had already crossed the threshold and
+        // the dive never committed. Alt-up while Q is still down is a broken
+        // combo — that cancels (it also covers focus loss with Q held).
+        bool altHeld = (PInvoke.GetAsyncKeyState(HoldDiveVkMenu) & HoldDiveKeyStateDownBit) != 0;
+        bool qHeld = (PInvoke.GetAsyncKeyState(HoldDiveVkQ) & HoldDiveKeyStateDownBit) != 0;
+        if (qHeld && !altHeld)
             _holdDive.Cancel();
-        else if ((PInvoke.GetAsyncKeyState(HoldDiveVkQ) & HoldDiveKeyStateDownBit) == 0)
+        else if (!qHeld)
             _holdDive.OnKeyUp();
         else
             _holdDive.Tick();
