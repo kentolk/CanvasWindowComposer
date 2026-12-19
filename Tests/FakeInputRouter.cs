@@ -19,6 +19,7 @@ internal sealed class FakeInputRouter : IInputRouter
     public event Action<int, int>? FillFreeSpaceRequested;
     public event Action? ToggleCursorPanHotkey;
     public event Action<NavDirection>? NudgeRequested;
+    public event Action? LauncherHotkey;
 
     public event Action<int>? WorkspaceTeleport;
     public event Action<int>? WorkspaceMoveWindow;
@@ -205,6 +206,11 @@ internal sealed class FakeInputRouter : IInputRouter
     public void RaiseNudgeRequested(NavDirection direction)
     {
         NudgeRequested?.Invoke(direction);
+    }
+
+    public void RaiseLauncherHotkey()
+    {
+        LauncherHotkey?.Invoke();
     }
 
     public void RaiseWorkspaceTeleport(int slot)

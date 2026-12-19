@@ -31,6 +31,7 @@ internal sealed class TrayApp : ApplicationContext
     private readonly CanvasNavigator _navigator;
     private readonly WorkspaceManager _workspaces;
     private readonly WindowGestureCoordinator _gestures;
+    private readonly LauncherService _launcher;
     private readonly EdgePanService _edgePan;
     private readonly FocusFollowMouseService _focusFollow;
     private readonly SuspendService _suspend;
@@ -75,6 +76,7 @@ internal sealed class TrayApp : ApplicationContext
         _workspaces = new WorkspaceManager(_canvas, _wm, _input, _screens, _config,
             positions: positionsStore, moveDraggedWindow: _gestures.MoveDraggedWindowWithCamera);
         _edgePan = new EdgePanService(_canvas, _wm, _screens, _config, _input, _gestures, _clock);
+        _launcher = new LauncherService(new WindowSearchService(_canvas, winApi), _suspend, positionsStore);
         _focusFollow = new FocusFollowMouseService(
             _canvas, winApi, _config, _clock,
             () => _overview.CurrentMode == OverviewMode.Hidden,
@@ -98,7 +100,7 @@ internal sealed class TrayApp : ApplicationContext
         // Constructed last so they can self-subscribe to canvas/input/desktops events.
         _minimap = new MinimapOverlay(_canvas, _input, _desktops, winApi, _screens, _workspaces,
             _wm, positionsStore, _suspend);
-        _search = new SearchOverlay(_canvas, _wm, winApi, _input, _screens);
+        _search = new SearchOverlay(_canvas, _wm, winApi, _input, _screens, _launcher, _config, ActivateLauncherItem);
 
         _bgTimer = new Timer { Interval = ReconcileTimerIntervalMs };
         _bgTimer.Tick += OnBgTick;
@@ -263,6 +265,64 @@ internal sealed class TrayApp : ApplicationContext
     {
         _config.SetEnableCursorPan(!_config.EnableCursorPan);
         _edgePan.ApplyConfig();
+    }
+
+    /// <summary>
+    /// Activate a non-window launcher item (step 14). Window rows are handled
+    /// inside SearchOverlay; everything else routes to the service that
+    /// already owns the feature.
+    /// </summary>
+    private void ActivateLauncherItem(LauncherItem item)
+    {
+        switch (item.Kind)
+        {
+            case LauncherItemKind.SuspendedApp:
+                _suspend.Restore(item.Pid);
+                break;
+            case LauncherItemKind.Bookmark:
+                _workspaces.JumpToBookmark(item.Slot);
+                break;
+            case LauncherItemKind.Workspace:
+                _workspaces.Teleport(item.Slot);
+                break;
+            case LauncherItemKind.Anchor:
+                _workspaces.JumpToPoint(item.Display, item.WorldX, item.WorldY);
+                break;
+            case LauncherItemKind.App:
+                LaunchPath(item.LaunchPath);
+                break;
+            case LauncherItemKind.Command:
+                RunLauncherCommand(item.CommandId);
+                break;
+        }
+    }
+
+    private void RunLauncherCommand(string? commandId)
+    {
+        switch (commandId)
+        {
+            case LauncherCommands.ArrangeGrid: OnArrangeGrid(null, EventArgs.Empty); break;
+            case LauncherCommands.Refresh: OnRefresh(null, EventArgs.Empty); break;
+            case LauncherCommands.SuspendFront: _suspend.SuspendFrontWindow(); break;
+            case LauncherCommands.ToggleEdgePan: OnToggleCursorPan(); break;
+            case LauncherCommands.Exit: OnExit(null, EventArgs.Empty); break;
+        }
+    }
+
+    private static void LaunchPath(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return;
+        try
+        {
+            // UseShellExecute resolves .lnk shortcuts and plain commands the
+            // way Explorer does; a moved exe or nonsense "Run" string just
+            // throws, and there is nothing worth interrupting the user over.
+            var psi = new System.Diagnostics.ProcessStartInfo(path) { UseShellExecute = true };
+            System.Diagnostics.Process.Start(psi);
+        }
+        catch
+        {
+        }
     }
 
     private void OnToggleScreenFixedWindowsDuringPan(object? sender, EventArgs e)

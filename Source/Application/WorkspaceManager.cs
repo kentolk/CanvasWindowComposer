@@ -118,6 +118,15 @@ internal sealed class WorkspaceManager : IDisposable
             ApplyCameraJump(target, moveDraggedWindow: true);
     }
 
+    /// <summary>
+    /// Pan the camera to a saved canvas anchor (step 14 launcher item).
+    /// Same snap path bookmarks use, including the dragged-window offset.
+    /// </summary>
+    public void JumpToPoint(string name, double x, double y)
+    {
+        ApplyCameraJump(new CameraPoint(name, x, y, _canvas.Zoom), moveDraggedWindow: true);
+    }
+
     public void ToggleHome()
     {
         CameraPoint target = _positions.ToggleHome(_canvas.CamX, _canvas.CamY, _canvas.Zoom);

@@ -82,6 +82,43 @@ internal sealed class WindowSearchService
         return results;
     }
 
+    /// <summary>
+    /// Same enumeration as <see cref="Search"/>, but as unscored launcher
+    /// candidates: the fuzzy index applies its own scoring and ordering, and
+    /// the BaseScore here (ScoreMatch × 10) keeps title/proc/exe hits ahead
+    /// of weaker matches.
+    /// </summary>
+    public List<LauncherCandidate> GetWindowCandidates(string query)
+    {
+        uint ownPid = (uint)Environment.ProcessId;
+        string qLower = query.ToLowerInvariant();
+        var candidates = new List<LauncherCandidate>();
+
+        _win32.EnumWindows(hWnd =>
+        {
+            if (!_win32.IsManageable(hWnd, ownPid, allowMinimized: true))
+                return true;
+
+            string title = _win32.GetWindowTitle(hWnd);
+            if (string.IsNullOrEmpty(title)) return true;
+
+            var (procName, exeName) = LookupProcess(hWnd);
+            int score = ScoreMatch(title, procName, exeName, qLower);
+            if (score <= 0) return true;
+
+            candidates.Add(new LauncherCandidate(
+                LauncherItemKind.Window,
+                $"{title} — {procName}",
+                Subtitle: exeName,
+                BaseScore: score * 10,
+                HWnd: hWnd,
+                FuzzyText: $"{title} {procName} {exeName}"));
+            return true;
+        });
+
+        return candidates;
+    }
+
     internal static int ScoreMatch(string title, string procName, string exeName, string query)
     {
         if (title.ToLowerInvariant().Contains(query)) return 3;

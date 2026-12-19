@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
+using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
 namespace CanvasDesktop;
@@ -19,6 +21,19 @@ internal sealed class SearchOverlay : Form
 
     // Current search results
     private readonly List<SearchResult> _results = new();
+
+    // Step 14: unified launcher mode. Exactly one of _results /
+    // _launcherItems is populated at a time; ClearResults resets both.
+    private readonly LauncherService? _launcher;
+    private readonly IAppConfig? _launcherConfig;
+    private readonly Action<LauncherItem>? _activateLauncherItem;
+    private readonly IWindowApi? _win32;
+    private readonly List<LauncherItem> _launcherItems = new();
+
+    // Process icons for launcher rows, keyed by pid. Cleared on every open
+    // like the search process cache, so stale icons and GDI handles do not
+    // accumulate across sessions.
+    private readonly Dictionary<uint, Bitmap?> _iconCacheByPid = new();
 
     // Alt-Tab style cycling. Engaged only when the Alt+S hotkey fires while the
     // overlay is ALREADY open, i.e. the user is holding Alt and tapping S. That
@@ -42,6 +57,8 @@ internal sealed class SearchOverlay : Form
     }
 
     private const string HintText = "Search windows...";
+    private const string LauncherHintText = "Search windows, apps, places... (@ windows, : places, > commands)";
+    private const int IconSizePx = 16;
     private const double OpacityIdle = 0.6;
     private const double OpacityActive = 0.92;
     private const int MaxVisibleResults = 5;
@@ -78,14 +95,23 @@ internal sealed class SearchOverlay : Form
     private readonly int _pinCheckMarginLeft;
     private readonly int _pinCheckTextGap;
 
-    public SearchOverlay(Canvas canvas, WindowManager wm, IWindowApi positioner, IInputRouter input, IScreens? screens = null)
+    public SearchOverlay(Canvas canvas, WindowManager wm, IWindowApi positioner, IInputRouter input,
+        IScreens? screens = null, LauncherService? launcher = null, IAppConfig? config = null,
+        Action<LauncherItem>? activateLauncherItem = null)
     {
         _canvas = canvas;
         _wm = wm;
         _input = input;
         _screens = screens ?? WinFormsScreens.Instance;
         _searchService = new WindowSearchService(canvas, positioner);
+        _win32 = positioner;
+        _launcher = launcher;
+        _launcherConfig = config;
+        _activateLauncherItem = activateLauncherItem;
         _input.SearchHotkey += OnSearchHotkey;
+        _input.LauncherHotkey += OnLauncherHotkey;
+        if (_launcher != null)
+            _launcher.AppsIndexed += OnAppsIndexed;
 
         // Compute DPI scale factor
         float dpiScale;
@@ -135,6 +161,7 @@ internal sealed class SearchOverlay : Form
             Cursor = Cursors.IBeam
         };
         _hintLabel.Click += (_, _) => _searchBox.Focus();
+        _hintLabel.Text = LauncherMode ? LauncherHintText : HintText;
         Controls.Add(_hintLabel);
         _hintLabel.BringToFront();
 
@@ -166,11 +193,26 @@ internal sealed class SearchOverlay : Form
         ApplyRoundedRegion();
     }
 
+    /// <summary>
+    /// Launcher mode is on when a LauncherService was supplied and the config
+    /// flag has not disabled it. Off, the overlay keeps its legacy
+    /// windows-only behavior untouched.
+    /// </summary>
+    private bool LauncherMode => _launcher != null && (_launcherConfig?.EnableFuzzyLauncher ?? true);
+
+    private int ItemCount => LauncherMode ? _launcherItems.Count : _results.Count;
+
     protected override void Dispose(bool disposing)
     {
         if (disposing)
         {
             _input.SearchHotkey -= OnSearchHotkey;
+            _input.LauncherHotkey -= OnLauncherHotkey;
+            if (_launcher != null)
+                _launcher.AppsIndexed -= OnAppsIndexed;
+            foreach (var bmp in _iconCacheByPid.Values)
+                bmp?.Dispose();
+            _iconCacheByPid.Clear();
             _altReleaseWatch.Dispose();
         }
         base.Dispose(disposing);
@@ -208,6 +250,15 @@ internal sealed class SearchOverlay : Form
         bool empty = string.IsNullOrEmpty(_searchBox.Text);
         _hintLabel.Visible = empty;
         Opacity = empty ? OpacityIdle : OpacityActive;
+    }
+
+    private void OnLauncherHotkey()
+    {
+        // Ctrl+Alt+L registration is config-gated in Win32InputRouter, so this
+        // normally never fires while launcher mode is off; the guard keeps
+        // fakes that raise it unconditionally honest.
+        if (!LauncherMode) return;
+        OnSearchHotkey();
     }
 
     private void OnSearchHotkey()
@@ -273,13 +324,17 @@ internal sealed class SearchOverlay : Form
         else
         {
             _searchBox.Text = "";
-            _results.Clear();
-            _resultsList.Items.Clear();
+            ClearResults();
             _resultsList.Size = new Size(_resultsList.Width, 0);
             Size = new Size(_formWidth, _formBaseHeight);
             _hintLabel.Visible = true;
             Opacity = OpacityIdle;
             _searchService.ClearCache();
+            _launcher?.ClearCache();
+
+            foreach (var bmp in _iconCacheByPid.Values)
+                bmp?.Dispose();
+            _iconCacheByPid.Clear();
 
             var screen = _screens.PrimaryWorkingArea;
             Location = new Point(
@@ -287,7 +342,10 @@ internal sealed class SearchOverlay : Form
                 screen.Y + (screen.Height - Height) / 3  // upper third, Spotlight-style
             );
 
-            PopulateResults(_searchService.GetRecentWindows());
+            if (LauncherMode)
+                PopulateLauncher(_launcher!.DefaultItems());
+            else
+                PopulateResults(_searchService.GetRecentWindows());
 
             Show();
             Activate();
@@ -307,8 +365,15 @@ internal sealed class SearchOverlay : Form
         UpdateHintVisibility();
 
         string query = _searchBox.Text.Trim();
-        _results.Clear();
-        _resultsList.Items.Clear();
+        ClearResults();
+
+        if (LauncherMode)
+        {
+            // Query handles the empty case (recent windows) and the '@'/':'/'>'
+            // filter prefixes internally.
+            PopulateLauncher(_launcher!.Query(query));
+            return;
+        }
 
         if (query.Length == 0)
         {
@@ -317,6 +382,13 @@ internal sealed class SearchOverlay : Form
         }
 
         PopulateResults(_searchService.Search(query));
+    }
+
+    private void ClearResults()
+    {
+        _results.Clear();
+        _launcherItems.Clear();
+        _resultsList.Items.Clear();
     }
 
     private void PopulateResults(List<SearchResult> results)
@@ -331,6 +403,36 @@ internal sealed class SearchOverlay : Form
 
         if (_resultsList.Items.Count > 0)
             _resultsList.SelectedIndex = 0;
+    }
+
+    private void PopulateLauncher(List<LauncherItem> items)
+    {
+        foreach (var item in items)
+        {
+            _launcherItems.Add(item);
+            _resultsList.Items.Add(DescribeLauncherItem(item));
+        }
+
+        UpdateResultsLayout();
+
+        if (_resultsList.Items.Count > 0)
+            _resultsList.SelectedIndex = 0;
+    }
+
+    private static string DescribeLauncherItem(LauncherItem item) =>
+        string.IsNullOrEmpty(item.Subtitle) ? item.Display : $"{item.Display}  ·  {item.Subtitle}";
+
+    /// <summary>
+    /// Re-populate after the background Start Menu scan finished. Runs on the
+    /// UI thread (LauncherService posts through its SynchronizationContext).
+    /// </summary>
+    private void OnAppsIndexed()
+    {
+        if (!LauncherMode || !Visible) return;
+
+        string query = _searchBox.Text.Trim();
+        ClearResults();
+        PopulateLauncher(_launcher!.Query(query));
     }
 
     private void OnKeyDown(object? sender, KeyEventArgs e)
@@ -385,7 +487,7 @@ internal sealed class SearchOverlay : Form
     private void OnResultClick(object? sender, MouseEventArgs e)
     {
         int idx = _resultsList.IndexFromPoint(e.Location);
-        if (idx >= 0 && idx < _results.Count && GetPinCheckBounds(idx).Contains(e.Location))
+        if (idx >= 0 && idx < ItemCount && LauncherCanPinAt(idx) && GetPinCheckBounds(idx).Contains(e.Location))
         {
             TogglePinnedAt(idx);
             Opacity = OpacityActive;
@@ -398,12 +500,30 @@ internal sealed class SearchOverlay : Form
     private void SelectCurrent()
     {
         int idx = _resultsList.SelectedIndex;
-        if (idx < 0 || idx >= _results.Count)
+        if (idx < 0 || idx >= ItemCount)
             return;
 
-        var result = _results[idx];
-        var hWnd = result.HWnd;
-        var world = result.World;
+        if (LauncherMode)
+        {
+            var item = _launcherItems[idx];
+            if (item.Kind == LauncherItemKind.Window)
+            {
+                ActivateWindow(item.HWnd, default);
+                HideOverlay();
+                return;
+            }
+
+            _activateLauncherItem?.Invoke(item);
+            HideOverlay();
+            return;
+        }
+
+        ActivateWindow(_results[idx].HWnd, _results[idx].World);
+        HideOverlay();
+    }
+
+    private void ActivateWindow(IntPtr hWnd, WorldRect fallbackWorld)
+    {
         HWND h = (HWND)hWnd;
 
         RestoreOrShowWindow(hWnd);
@@ -412,29 +532,29 @@ internal sealed class SearchOverlay : Form
         if (!_canvas.HasWindow(hWnd))
             _wm.RegisterWindow(hWnd);
 
-        // Re-read world position
-        if (_canvas.Windows.TryGetValue(hWnd, out var current))
-            world = current;
+        // Re-read world position; the fallback only matters for a window that
+        // was just registered and still has no canvas rect.
+        if (!_canvas.Windows.TryGetValue(hWnd, out var world))
+            world = fallbackWorld;
 
         PInvoke.SetForegroundWindow(h);
 
         if (_canvas.IsPinnedToScreen(hWnd))
-        {
-            HideOverlay();
             return;
-        }
 
         CanvasNavigation.CenterOnWindow(_canvas, _screens, world);
         _canvas.Commit();
-        HideOverlay();
     }
+
+    private bool LauncherCanPinAt(int idx) =>
+        !LauncherMode || (idx < _launcherItems.Count && _launcherItems[idx].Kind == LauncherItemKind.Window);
 
     private void TogglePinnedAt(int idx)
     {
-        if (idx < 0 || idx >= _results.Count)
+        if (idx < 0 || idx >= ItemCount || !LauncherCanPinAt(idx))
             return;
 
-        var hWnd = _results[idx].HWnd;
+        var hWnd = LauncherMode ? _launcherItems[idx].HWnd : _results[idx].HWnd;
         bool nextPinned = !_canvas.IsPinnedToScreen(hWnd);
         _wm.SetWindowPinnedToScreen(hWnd, nextPinned);
         _resultsList.Invalidate(_resultsList.GetItemRectangle(idx));
@@ -442,7 +562,7 @@ internal sealed class SearchOverlay : Form
 
     private void UpdateResultsLayout()
     {
-        int listHeight = Math.Min(_results.Count, MaxVisibleResults) * _itemHeight;
+        int listHeight = Math.Min(ItemCount, MaxVisibleResults) * _itemHeight;
         _resultsList.Size = new Size(_resultsList.Width, listHeight);
 
         Size = new Size(_formWidth, _formBaseHeight + listHeight + _padding / 2);
@@ -468,14 +588,108 @@ internal sealed class SearchOverlay : Form
         using var bgBrush = new SolidBrush(bgColor);
         e.Graphics.FillRectangle(bgBrush, e.Bounds);
 
-        if (e.Index < _results.Count)
+        int textLeft = e.Bounds.X + _pinCheckMarginLeft + _pinCheckSize + _pinCheckTextGap;
+
+        if (LauncherMode)
+        {
+            if (e.Index < _launcherItems.Count)
+                textLeft = DrawLauncherDecoration(e.Graphics, e.Index, e.Bounds, textLeft);
+        }
+        else if (e.Index < _results.Count)
             DrawPinCheckBox(e.Graphics, GetPinCheckBounds(e.Index), _canvas.IsPinnedToScreen(_results[e.Index].HWnd));
 
         string text = _resultsList.Items[e.Index]?.ToString() ?? "";
         using var textBrush = new SolidBrush(Color.White);
-        int textLeft = e.Bounds.X + _pinCheckMarginLeft + _pinCheckSize + _pinCheckTextGap;
         e.Graphics.DrawString(text, e.Font!, textBrush,
             textLeft + ResultTextPaddingX, e.Bounds.Y + ResultTextPaddingY);
+    }
+
+    /// <summary>
+    /// Launcher-row decoration in the pin-checkbox column: window rows keep
+    /// the checkbox plus the process icon when one exists; every other kind
+    /// gets its colored badge. Returns the x where the row text starts.
+    /// </summary>
+    private int DrawLauncherDecoration(Graphics g, int index, Rectangle bounds, int fallbackTextLeft)
+    {
+        var item = _launcherItems[index];
+        Rectangle badge = GetPinCheckBounds(index);
+
+        if (item.Kind == LauncherItemKind.Window)
+        {
+            DrawPinCheckBox(g, badge, _canvas.IsPinnedToScreen(item.HWnd));
+
+            Bitmap? icon = GetWindowIcon(item.HWnd);
+            if (icon == null) return fallbackTextLeft;
+
+            int iconSize = Math.Min(badge.Height, IconSizePx);
+            int x = badge.Right + _pinCheckTextGap;
+            int y = bounds.Y + (bounds.Height - iconSize) / 2;
+            g.DrawImage(icon, new Rectangle(x, y, iconSize, iconSize));
+            return x + iconSize + _pinCheckTextGap / 2;
+        }
+
+        DrawKindBadge(g, badge, item.Kind);
+        return badge.Right + _pinCheckTextGap;
+    }
+
+    private Bitmap? GetWindowIcon(IntPtr hWnd)
+    {
+        if (_win32 == null) return null;
+
+        uint pid = _win32.GetWindowProcessId(hWnd);
+        if (pid == 0) return null;
+
+        if (_iconCacheByPid.TryGetValue(pid, out var cached))
+            return cached;
+
+        // Negative caching: a failed extraction is remembered so per-keystroke
+        // redraws do not re-extract the same missing icon forever.
+        Bitmap? bmp = null;
+        byte[]? pixels = _win32.GetProcessIconBgra(pid, IconSizePx);
+        if (pixels != null && pixels.Length == IconSizePx * IconSizePx * 4)
+        {
+            bmp = new Bitmap(IconSizePx, IconSizePx, PixelFormat.Format32bppArgb);
+            var data = bmp.LockBits(new Rectangle(0, 0, IconSizePx, IconSizePx),
+                ImageLockMode.WriteOnly, PixelFormat.Format32bppArgb);
+            try
+            {
+                for (int y = 0; y < IconSizePx; y++)
+                    Marshal.Copy(pixels, y * IconSizePx * 4, data.Scan0 + y * data.Stride, IconSizePx * 4);
+            }
+            finally
+            {
+                bmp.UnlockBits(data);
+            }
+        }
+
+        _iconCacheByPid[pid] = bmp;
+        return bmp;
+    }
+
+    private static void DrawKindBadge(Graphics g, Rectangle bounds, LauncherItemKind kind)
+    {
+        var (color, tag) = kind switch
+        {
+            LauncherItemKind.SuspendedApp => (Color.FromArgb(200, 140, 60), "gh"),
+            LauncherItemKind.Bookmark => (Color.FromArgb(220, 180, 60), "bm"),
+            LauncherItemKind.Workspace => (Color.FromArgb(80, 180, 220), "ws"),
+            LauncherItemKind.Anchor => (Color.FromArgb(100, 200, 120), "an"),
+            LauncherItemKind.App => (Color.FromArgb(170, 120, 220), "ap"),
+            LauncherItemKind.Command => (Color.FromArgb(140, 150, 170), ">"),
+            _ => (Color.FromArgb(90, 90, 90), "?"),
+        };
+
+        using (var fill = new SolidBrush(color))
+            g.FillRectangle(fill, bounds);
+
+        using var tagFont = new Font("Segoe UI", 7f, FontStyle.Bold);
+        using var tagBrush = new SolidBrush(Color.FromArgb(20, 20, 20));
+        using var fmt = new StringFormat
+        {
+            Alignment = StringAlignment.Center,
+            LineAlignment = StringAlignment.Center
+        };
+        g.DrawString(tag, tagFont, tagBrush, bounds, fmt);
     }
 
     private Rectangle GetPinCheckBounds(int index)

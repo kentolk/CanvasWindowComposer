@@ -24,6 +24,14 @@
 - **Закладки, Home, anchors** (шаг 3.1), **Working Spaces** (5 зон,
   Shift+Alt+1–5, конфиг `Workspace1..5`), **сеточное размещение** (Ctrl+Alt+G,
   `AutoGridNewWindows`).
+- **Единый fuzzy-лаунчер** (шаг 14): `Alt+S` / `Ctrl+Alt+L` — один оверлей
+  ранжирует открытые окна (иконка процесса + pin), ghost-окна (Enter
+  возвращает приложение), закладки, Working Spaces, anchors, ярлыки меню
+  «Пуск» (фоновая индексация) и быстрые команды холста (`Arrange Grid`,
+  `Refresh`, `Suspend Front`, `Toggle Edge Pan`, `Exit`). Префиксы: `@` —
+  только окна, `:` — места, `>` — команды + запуск произвольной строки
+  (`Run: ...`). Флаг `EnableFuzzyLauncher` (по умолчанию true); при `false`
+  Alt+S работает как прежний поиск по окнам.
 - **Сессия** (шаги 7.1–7.3): усыпление окон при выходе, PNG-снимки,
   ghost-карточки, перезапуск (`RestoreWindowsMode`).
 - **Миникарт** (шаг 9.3): мониторы, закладки, Home, кластеры, призраки,
@@ -133,6 +141,7 @@
 | `AutoGridNewWindows` | `true` | Новые окна падают в следующую свободную ячейку, только если канвас уже сетка. Диалоги и fixed-size окна не автопланируются. |
 | `FollowFocusedWindows` | `false` | Опционально: камера едет к полностью off-screen окну после клика по таскбару/Alt-Tab. Обычные клики и Win+Space камеру не двигают. |
 | `EnableCursorPan` | `false` | Edge-pan: курсор у края (4px) непрерывно панорамирует (~120 Hz, ~900 px/s). Тумблер — Ctrl+Alt+E. При `false` drag за край всё равно скроллит канвас. |
+| `EnableFuzzyLauncher` | `true` | Единый fuzzy-лаунчер (шаг 14): расширенный `Alt+S` + хоткей `Ctrl+Alt+L`. При `false` поиск остаётся оконным. Hot reload. |
 | `EnableIpc` | `true` | Named pipe `\\.\pipe\CanvasDesktop` + CLI `--msg`. **Перезапуск** для смены. |
 | `WindowPlacement` | `default` | `auto` — автопланирование новых окон (вместе с `AutoGridNewWindows`). |
 | `DisableFitHotkey` | `false` | Отключает Alt+M (FitWindow). |
@@ -230,7 +239,7 @@ fixed-widget, исключённым из навигации, и получае�
 
 | Комбинация | ID | Действие |
 |---|---|---|
-| Alt+S | 1 | Поиск окон (`DisableSearch`) |
+| Alt+S | 1 | Поиск окон (`DisableSearch`); при `EnableFuzzyLauncher=true` — единый fuzzy-лаунчер (шаг 14) |
 | Alt+Q | 2 | Overview / zoom (`DisableZoomHotkey`); также Alt+колесо над рабочим столом/таскбаром |
 | Esc | 3 | Отмена жеста / закрытие overview и поиска |
 | Ctrl+Alt+стрелки | 4–7 | Направленная навигация (cone search по окнам и anchors) |
@@ -249,8 +258,10 @@ fixed-widget, исключённым из навигации, и получае�
 | F15 | 54 | Close target (внутри overview zoom mode) |
 | Ctrl+Alt+W/A/S/D | 55–58 | WASD-алиасы направленной навигации (W=вверх, A=влево, S=вниз, D=вправо) |
 | Ctrl+Alt+E | 59 | Тумблер edge-pan (`EnableCursorPan`) |
+| Ctrl+Alt+L | 60 | Открыть единый fuzzy-лаунчер (шаг 14; регистрируется только при `EnableFuzzyLauncher=true`) |
 
-Новые ID для `MessageWindow` (roadmap-шаги 11–26) начинать с **60+**.
+Новые ID для `MessageWindow` (остальные roadmap-шаги 11–26) начинать с **61+**
+(ID 60 занят лаунчером шага 14; retired ID 25 по-прежнему свободен и не переиспользуется).
 
 Системный **Alt+Tab не перехватывается**; **Win+стрелки** принадлежат shell
 (Snap), поэтому навигация использует Ctrl+Alt — `RegisterHotKey` для Win+Arrow

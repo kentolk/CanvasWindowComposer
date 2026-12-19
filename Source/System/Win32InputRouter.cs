@@ -62,6 +62,7 @@ internal sealed class Win32InputRouter : IInputRouter, IDisposable
     public event Action<int, int>? FillFreeSpaceRequested;
     public event Action? ToggleCursorPanHotkey;
     public event Action<NavDirection>? NudgeRequested;
+    public event Action? LauncherHotkey;
 
     public event Action<int>? WorkspaceTeleport;
     public event Action<int>? WorkspaceMoveWindow;
@@ -180,6 +181,11 @@ internal sealed class Win32InputRouter : IInputRouter, IDisposable
             _config.DisableFitHotkey ? null : () => FitWindowHotkey?.Invoke());
         _msgWindow.RegisterMruSwitcherHandler(
             _config.EnableMruSwitcher ? () => MruSwitcherHotkey?.Invoke() : null);
+        // Launcher hotkey is config-gated (unlike the edge-pan toggle): when
+        // EnableFuzzyLauncher is off, Ctrl+Alt+L is left free. Hot reload
+        // re-applies through OnConfigChanged.
+        _msgWindow.RegisterLauncherHandler(
+            _config.EnableFuzzyLauncher ? () => LauncherHotkey?.Invoke() : null);
     }
 
     /// <summary>

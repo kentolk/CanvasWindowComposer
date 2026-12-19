@@ -85,6 +85,15 @@ internal interface IAppConfig
     bool EnableCursorPan { get; }
 
     /// <summary>
+    /// Unified fuzzy launcher (step 14): when on, Alt+S opens the extended
+    /// search that also ranks suspended apps, bookmarks, working spaces,
+    /// anchors, Start Menu shortcuts and quick commands, and Ctrl+Alt+L
+    /// opens the same overlay directly. Default true; persisted as
+    /// EnableFuzzyLauncher= in config.ini.
+    /// </summary>
+    bool EnableFuzzyLauncher { get; }
+
+    /// <summary>
     /// Named-pipe IPC server: when on, the app listens for one-line JSON
     /// commands from external tools (the --msg CLI). Read at startup only —
     /// flipping it in config.ini needs an app restart. Default true;
@@ -234,6 +243,7 @@ internal sealed class AppConfig : IAppConfig, IDisposable
     public bool AutoGridNewWindows { get; private set; } = true;
     public bool FollowFocusedWindows { get; private set; }
     public bool EnableCursorPan { get; private set; }
+    public bool EnableFuzzyLauncher { get; private set; } = true;
     public bool EnableIpc { get; private set; } = true;
     public string WindowPlacement { get; private set; } = "default";
     public bool DisableFitHotkey { get; private set; }
@@ -292,6 +302,7 @@ internal sealed class AppConfig : IAppConfig, IDisposable
         AutoGridNewWindows = GetBool(values, "AutoGridNewWindows", defaultValue: true);
         FollowFocusedWindows = GetBool(values, "FollowFocusedWindows", defaultValue: false);
         EnableCursorPan = GetBool(values, "EnableCursorPan", defaultValue: false);
+        EnableFuzzyLauncher = GetBool(values, "EnableFuzzyLauncher", defaultValue: true);
         EnableIpc = GetBool(values, "EnableIpc", defaultValue: true);
         WindowPlacement = ParseWindowPlacement(values);
         DisableFitHotkey = GetBool(values, "DisableFitHotkey", defaultValue: false);
@@ -560,6 +571,11 @@ internal sealed class AppConfig : IAppConfig, IDisposable
 ; continuously (~120 Hz). Off by default; toggle with Ctrl+Alt+E. While off,
 ; dragging a window past a screen edge still scrolls the canvas.
 ;EnableCursorPan=false
+
+; Unified fuzzy launcher (step 14): while on, Alt+S ranks open windows,
+; suspended apps, bookmarks, working spaces, anchors, Start Menu shortcuts
+; and quick commands; Ctrl+Alt+L opens the same overlay. On by default.
+;EnableFuzzyLauncher=true
 
 ; IPC server: while on, the app listens on the CanvasDesktop named pipe for
 ; one-line JSON commands from external tools (--msg CLI). On by default;

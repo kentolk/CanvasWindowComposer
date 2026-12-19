@@ -23,6 +23,9 @@ internal sealed class MessageWindow : NativeWindow, IDisposable
     // Ctrl+Alt+E toggles edge pan (cursor-at-screen-edge canvas panning).
     // Id 59: every lower id is taken, and retired id 25 stays unassigned.
     private const int HOTKEY_TOGGLE_CURSOR_PAN = 59;
+    // Ctrl+Alt+L opens the unified fuzzy launcher (step 14). Id 60 is the
+    // first id of the post-10.2 roadmap range; lower ids stay reserved.
+    private const int HOTKEY_LAUNCHER = 60;
 
     // Working spaces, three families of five (slots 1-5), ids contiguous:
     // Shift+Alt+1-5 teleport the camera, Ctrl+Alt+1-5 moves the focused
@@ -59,6 +62,7 @@ internal sealed class MessageWindow : NativeWindow, IDisposable
     private const uint VK_Q = 0x51;
     private const uint VK_M = 0x4D;
     private const uint VK_E = 0x45;
+    private const uint VK_L = 0x4C;
     private const uint VK_ESCAPE = 0x1B;
     private const uint VK_LEFT = 0x25;
     private const uint VK_UP = 0x26;
@@ -102,6 +106,9 @@ internal sealed class MessageWindow : NativeWindow, IDisposable
 
     private Action? _onToggleCursorPan;
     private bool _cursorPanRegistered;
+
+    private Action? _onLauncherHotkey;
+    private bool _launcherRegistered;
 
     private Action<NavDirection>? _onNudge;
     private bool _nudgeRegistered;
@@ -177,6 +184,20 @@ internal sealed class MessageWindow : NativeWindow, IDisposable
         const HOT_KEY_MODIFIERS modifiers =
             HOT_KEY_MODIFIERS.MOD_CONTROL | HOT_KEY_MODIFIERS.MOD_ALT | HOT_KEY_MODIFIERS.MOD_NOREPEAT;
         _cursorPanRegistered = ApplyHotkey(_cursorPanRegistered, onToggleCursorPan != null, HOTKEY_TOGGLE_CURSOR_PAN, modifiers, VK_E);
+    }
+
+    /// <summary>
+    /// Point the Ctrl+Alt+L unified-launcher hotkey at the given callback.
+    /// A null callback releases it. Registered only while
+    /// EnableFuzzyLauncher is on so the binding does not squat on Ctrl+Alt+L
+    /// when the feature is disabled.
+    /// </summary>
+    public void RegisterLauncherHandler(Action? onLauncherHotkey)
+    {
+        _onLauncherHotkey = onLauncherHotkey;
+        const HOT_KEY_MODIFIERS modifiers =
+            HOT_KEY_MODIFIERS.MOD_CONTROL | HOT_KEY_MODIFIERS.MOD_ALT | HOT_KEY_MODIFIERS.MOD_NOREPEAT;
+        _launcherRegistered = ApplyHotkey(_launcherRegistered, onLauncherHotkey != null, HOTKEY_LAUNCHER, modifiers, VK_L);
     }
 
     /// <summary>
@@ -457,6 +478,9 @@ internal sealed class MessageWindow : NativeWindow, IDisposable
                 case HOTKEY_TOGGLE_CURSOR_PAN:
                     _onToggleCursorPan?.Invoke();
                     return;
+                case HOTKEY_LAUNCHER:
+                    _onLauncherHotkey?.Invoke();
+                    return;
                 case HOTKEY_NUDGE_LEFT:
                     _onNudge?.Invoke(NavDirection.Left);
                     return;
@@ -522,6 +546,8 @@ internal sealed class MessageWindow : NativeWindow, IDisposable
             PInvoke.UnregisterHotKey((HWND)Handle, HOTKEY_FIT);
         if (_cursorPanRegistered)
             PInvoke.UnregisterHotKey((HWND)Handle, HOTKEY_TOGGLE_CURSOR_PAN);
+        if (_launcherRegistered)
+            PInvoke.UnregisterHotKey((HWND)Handle, HOTKEY_LAUNCHER);
         if (_nudgeRegistered)
             RegisterNudgeHandlers(null);
         RegisterBookmarkHandlers(null, null, null);
