@@ -650,6 +650,30 @@ public class WindowGestureCoordinatorTests : IDisposable
     }
 
     [Fact]
+    public void StackDropRequested_Fires_Before_GestureCompleted_OnCtrlDrop()
+    {
+        IntPtr dragged = AddTrackedWindow(0, 0, 200, 200);
+        IntPtr onto = (IntPtr)43;
+        _api.AddWindow(onto, 120, 120, 200, 200, 1, ThickFrame);
+        _wm.RegisterWindow(onto);
+        _api.HitTest = (_, _) => dragged;
+        _ctrlPressed = true;
+
+        // Landing listeners (anti-overlap, tab-stack rect sync) run on
+        // GestureCompleted; the drop must resolve first so an identical-scale
+        // overlap is recognized as a stack instead of pushed apart.
+        var order = new List<string>();
+        _coordinator.StackDropRequested += (_, _) => order.Add("drop");
+        _coordinator.GestureCompleted += _ => order.Add("completed");
+
+        Assert.True(_input.AltLeftDownFilter!(100, 100));
+        _input.RaiseWindowGestureMoved(200, 200);
+        _input.RaiseWindowGestureEnded();
+
+        Assert.Equal(new[] { "drop", "completed" }, order);
+    }
+
+    [Fact]
     public void StackDropRequested_DoesNotFire_WithoutCtrl_OrOnResize_OrOnEmptyCanvas()
     {
         IntPtr dragged = AddTrackedWindow(0, 0, 200, 200);

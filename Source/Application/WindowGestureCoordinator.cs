@@ -450,9 +450,13 @@ internal sealed class WindowGestureCoordinator : IDisposable
         }
 
         FinishGesture();
-        GestureCompleted?.Invoke(target);
+        // Resolve the Ctrl-drop BEFORE the landing announcement: the stack must
+        // already exist so anti-overlap skips its members (an identical-scale
+        // drop is a full overlap otherwise) and the landing sync applies the
+        // shared rect to the fresh stack.
         if (singleWindowDrag && !wasResizing && _isCtrlPressed())
             TryRaiseStackDrop(target);
+        GestureCompleted?.Invoke(target);
     }
 
     /// <summary>

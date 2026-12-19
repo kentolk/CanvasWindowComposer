@@ -238,7 +238,7 @@ internal interface IAppConfig
     /// Tab stacks (step 13): while on, Ctrl-dropping one window onto another
     /// groups them into a stack — a strip above the active tab switches
     /// members (wheel / Ctrl+Alt+PageDown / detach button) and every member
-    /// shares one rect. Off by default. Persisted as EnableTabStacks= in
+    /// shares one rect. On by default. Persisted as EnableTabStacks= in
     /// config.ini.
     /// </summary>
     bool EnableTabStacks { get; }
@@ -452,7 +452,7 @@ internal sealed class AppConfig : IAppConfig, IDisposable
     public string FocusPulseColor { get; private set; } = "#8AB4F8";
     public bool EnableAntiOverlap { get; private set; } = true;
     public int AntiOverlapGapPx { get; private set; } = 5;
-    public bool EnableTabStacks { get; private set; }
+    public bool EnableTabStacks { get; private set; } = true;
     public bool EnableWindowShade { get; private set; }
     public int ShadeStripHeightPx { get; private set; } = 34;
     public bool EnableIpc { get; private set; } = true;
@@ -544,7 +544,7 @@ internal sealed class AppConfig : IAppConfig, IDisposable
         EnableAntiOverlap = GetBool(values, "EnableAntiOverlap", defaultValue: true);
         AntiOverlapGapPx = GetInt(values, "AntiOverlapGapPx",
             defaultValue: 5, min: 0, max: 50);
-        EnableTabStacks = GetBool(values, "EnableTabStacks", defaultValue: false);
+        EnableTabStacks = GetBool(values, "EnableTabStacks", defaultValue: true);
         EnableWindowShade = GetBool(values, "EnableWindowShade", defaultValue: true);
         ShadeStripHeightPx = GetInt(values, "ShadeStripHeightPx",
             defaultValue: 34, min: 0, max: 200);
@@ -692,6 +692,12 @@ internal sealed class AppConfig : IAppConfig, IDisposable
     {
         EnableAudioHighlight = value;
         WriteBool("EnableAudioHighlight", value);
+    }
+
+    public void SetEnableTabStacks(bool value)
+    {
+        EnableTabStacks = value;
+        WriteBool("EnableTabStacks", value);
     }
 
     public void SetMinimapHoldSeconds(int value)
@@ -931,8 +937,8 @@ internal sealed class AppConfig : IAppConfig, IDisposable
 ; groups them into a stack. A strip above the active tab switches members
 ; (wheel over it, Ctrl+Alt+PageDown, or the detach button) and every member
 ; shares one rect — moving or resizing the active tab moves them all.
-; Off by default. Hot reload applies.
-;EnableTabStacks=false
+; On by default. Hot reload applies.
+;EnableTabStacks=true
 
 ; Window Shade (step 21, experimental): while on, a window can be clipped
 ; to a thin top strip of ShadeStripHeightPx pixels without being resized,

@@ -137,6 +137,7 @@ internal sealed class TrayApp : ApplicationContext
         _gestures.GestureCompleted += _tabStack.OnWindowLanded;
         _navigator.FitApplied += _tabStack.OnWindowLanded;
         _gestures.StackDropRequested += _tabStack.OnStackDropRequested;
+        _input.TabCycleHotkey += () => _tabStack.CycleStack(1);
         _workspaces = new WorkspaceManager(_canvas, _wm, _input, _screens, _config,
             positions: positionsStore, moveDraggedWindow: _gestures.MoveDraggedWindowWithCamera,
             groups: _clusterGroups);
@@ -255,6 +256,10 @@ internal sealed class TrayApp : ApplicationContext
             "Audio Highlight (pulse sounding windows)", null, OnToggleAudioHighlight);
         audioHighlightItem.DropDown.Opening += (_, _) =>
             audioHighlightItem.Checked = _config.EnableAudioHighlight;
+        var tabStacksItem = new ToolStripMenuItem(
+            "Tab Stacks (Ctrl-drop onto window)", null, (_, _) => OnToggleTabStacks());
+        tabStacksItem.DropDown.Opening += (_, _) =>
+            tabStacksItem.Checked = _config.EnableTabStacks;
         var scenesItem = new ToolStripMenuItem("Scenes");
         scenesItem.DropDownItems.Add(new ToolStripMenuItem("Save Current Scene", null, OnSaveScene));
         scenesItem.DropDownItems.Add(new ToolStripSeparator());
@@ -283,6 +288,7 @@ internal sealed class TrayApp : ApplicationContext
         menu.Items.Add(interactiveMinimapItem);
         menu.Items.Add(audioHighlightItem);
         menu.Items.Add(ecoQosItem);
+        menu.Items.Add(tabStacksItem);
         menu.Items.Add(scenesItem);
         menu.Items.Add(clustersItem);
         menu.Items.Add(shadeItem);
@@ -575,6 +581,19 @@ internal sealed class TrayApp : ApplicationContext
             item.Checked = enabled;
 
         ShowHud(enabled ? "Audio Highlight: enabled" : "Audio Highlight: disabled");
+    }
+
+    /// <summary>
+    /// Toggle the step-13 tab stacks (Ctrl-drop onto a window groups them;
+    /// Ctrl+Alt+PageDown cycles). Switching off tears every stack down via
+    /// the config Changed event.
+    /// </summary>
+    private void OnToggleTabStacks()
+    {
+        bool next = !_config.EnableTabStacks;
+        _config.SetEnableTabStacks(next);
+        Log($"Tab Stacks: {(next ? "enabled" : "disabled")} (user toggle)");
+        ShowHud(next ? "Tab Stacks: enabled" : "Tab Stacks: disabled");
     }
 
     /// <summary>
