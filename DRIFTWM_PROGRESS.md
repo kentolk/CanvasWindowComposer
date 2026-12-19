@@ -201,7 +201,7 @@ Branch: `feat/driftwm-parity` | Base commit: `ed41128` | Started: 2026-12-17
   - `WindowManager`: `_minimalBorderStyles` (original GWL_STYLE per stripped HWND). `ApplyWindowRules` now also feeds `effective.BorderMode` to `ApplyBorderMode` — minimal + caption present → save original, strip, `Reframe` (SetWindowPos at the same rect with SWP_NOMOVE|NOSIZE|NOACTIVATE|NOZORDER|SWP_FRAMECHANGED); anything not minimal → `RestoreBorderMode` (hand back the saved original + reframe; no-op when the window was never stripped, so re-evaluation can't clobber the saved original). Rule-change entry: public `RefreshBorderModes()` re-evaluates BorderMode for every tracked window (`ResolveEffectiveRule` shared with `ApplyWindowRules`) — the app has no live window_rules.json reload pipeline yet (`IInputRouter.ReloadWindowRules` is dormant), so this is the hook a future reload calls. Hand-backs on `RemoveWindow`, `Reset`, `Dispose` beside the rule-opacity and unfocused restores.
   - Tests: +13 `Tests\BorderModeHelperTests.cs` (strip keeps thickframe/sysmenu/visible, caption-less unchanged, idempotent, HasCaption, IsMinimalRequest theory incl. casing/null, constants mirror the generated enum), +10 `Tests\WindowManagerBorderModeTests.cs` (minimal rule strips + reframes at discovery, no-rule/default untouched, caption-less left alone, removal/Reset/Dispose restore, RefreshBorderModes rule-change restore/strip/still-minimal keeps saved original). Build succeeds; **865 passed**, 0 failed/skipped.
 
-- [x] **9.3** — Enhanced interactive minimap (`feat(minimap): show monitors, bookmarks, clusters, and add interactive mode`) — COMMIT: this commit
+- [x] **9.3** — Enhanced interactive minimap (`feat(minimap): show monitors, bookmarks, clusters, and add interactive mode`) — COMMIT: 5e61fb3
   - Enhance existing minimap (`MinimapRenderer` / or compact opt-in `MinimapOverlay`) to draw windows, active cluster, monitor outlines, bookmarks, `Home` marker, and suspended placeholders.
   - Support click-through vs interactive toggle (drag moves window via `Canvas`/reproject; middle-click sends `WM_CLOSE`).
   - Add Manual Check entry below.
@@ -212,10 +212,11 @@ Branch: `feat/driftwm-parity` | Base commit: `ed41128` | Started: 2026-12-17
 
 #### Phase 10 — Release Verification & Docs
 
-- [ ] **10.1** — Verify Release build and `smoke_test.ahk` compatibility (`chore(release): verify Release build and smoke_test compatibility`)
+- [x] **10.1** — Verify Release build and `smoke_test.ahk` compatibility (`chore(release): verify Release build and smoke_test compatibility`) — COMMIT: this commit
   - Run `dotnet build -c Release --nologo -v q` and `dotnet test --nologo -v m`.
   - Verify `Tests\smoke_test.ahk` exe path and `Results:` format remain intact (do NOT break `smoke_test.ahk`).
   - Fix only genuine build/regression issues; record results below.
+  - Results (2026-12-19): `dotnet build -c Release --nologo -v q` succeeded — 0 warnings, 0 errors; `dotnet test --nologo -v m` — **876 passed**, 0 failed/skipped (verification step, no test count change). `Tests\smoke_test.ahk` untouched: its exe path `bin\Debug\net8.0-windows\CanvasDesktop.exe` (line 18) resolves after the Debug build (Debug and Release exes both verified on disk), the `Results:` summary format (line 336) is unchanged, and the script's detection heuristics still match current window geometry (overview = fullscreen-sized, search = 200–600 × 30–400 px). No genuine build/regression issues found — nothing fixed. The live AHK run remains a manual step (requires elevation + AutoHotkey v2; the script itself flags two pan/hotkey assertions as flaky under synthetic input).
 
 - [ ] **10.2** — Feature reference docs (`docs: add driftwm feature reference, configs, and manual test checklist`)
   - Create `DRIFTWM_FEATURES.md` documenting ONLY features that actually exist and passed in this branch: `config.ini` keys, `window_rules.json` schema (with Photoshop/Blender example), `bookmarks.json`, `session.json`, hotkey table (including AD-HOC behavior), link to `docs\ipc.md`, honest Windows limitations (live `zoom != 1.0` requires DWM thumbnails, `±32767` coords, single window position across 2 monitors, admin/UIAccess for elevated windows, UWP/WinUI3/Electron minimal borders), and consolidated Manual Checks.
