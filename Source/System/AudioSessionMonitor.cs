@@ -239,21 +239,55 @@ internal sealed class AudioSessionMonitor : IAudioActivityProvider, IDisposable
     private static readonly Guid IID_IAudioSessionManager2 =
         new("77aa99a0-1bd6-484f-8bc7-2c654c9a9b6f");
 
-    private readonly IMMDeviceEnumerator? _enumerator;
+    private IMMDeviceEnumerator? _enumerator;
     private bool _disposed;
 
-    public AudioSessionMonitor()
+    // Optional diagnostics sink (TrayApp.Log in the app, null in tests).
+    // Heartbeat + failure lines go to canvas_debug.log so an intermittent
+    // highlight can be told apart from a silent enumerator on the user's
+    // machine (SteelSeries Sonar churns virtual endpoints at runtime).
+    private readonly Action<string>? _log;
+    private long _lastHeartbeatTick;
+    private long _lastRecreateTick;
+    private const long HeartbeatIntervalMs = 5000;
+    private const long RecreateCooldownMs = 2000;
+
+    public AudioSessionMonitor(Action<string>? log = null)
+    {
+        _log = log;
+        _enumerator = TryCreateEnumerator("startup");
+    }
+
+    private IMMDeviceEnumerator? TryCreateEnumerator(string when)
     {
         try
         {
-            _enumerator = (IMMDeviceEnumerator)new CMMDeviceEnumerator();
+            return (IMMDeviceEnumerator)new CMMDeviceEnumerator();
         }
         catch
         {
             // COM unavailable (server SKU, hostile environment): the feature
             // degrades to "nothing sounds", same as a silent machine.
-            _enumerator = null;
+            _log?.Invoke($"audio: enumerator creation failed ({when}) — highlight disabled");
+            return null;
         }
+    }
+
+    /// <summary>
+    /// Rebuilds the enumerator after a call failure: one created at startup
+    /// goes stale when virtual endpoints churn (Sonar), and a stale object
+    /// fails every enumeration instead of recovering on its own. Cooldown-
+    /// capped so a permanently failing environment cannot thrash COM.
+    /// </summary>
+    private void RecreateEnumerator(string reason)
+    {
+        long now = Environment.TickCount64;
+        if (now - _lastRecreateTick < RecreateCooldownMs) return;
+        _lastRecreateTick = now;
+
+        if (_enumerator != null) Release(_enumerator);
+        _enumerator = TryCreateEnumerator(reason);
+        _log?.Invoke($"audio: enumerator recreated ({reason})");
     }
 
     public IReadOnlyList<uint> GetActiveAudioPids(double peakThreshold)
@@ -261,14 +295,24 @@ internal sealed class AudioSessionMonitor : IAudioActivityProvider, IDisposable
         var pids = new List<uint>();
         if (_disposed || _enumerator == null) return pids;
 
+        uint deviceCount = 0;
         IMMDeviceCollection? devices = null;
         try
         {
-            if (_enumerator.EnumAudioEndpoints(DataFlowRender, DeviceStateActive, out devices) != 0
-                || devices == null)
+            int hr = _enumerator.EnumAudioEndpoints(DataFlowRender, DeviceStateActive, out devices);
+            if (hr != 0 || devices == null)
+            {
+                // Stale-endpoint symptom: rebuild the enumerator and let the
+                // next poll run on the fresh object.
+                RecreateEnumerator($"EnumAudioEndpoints hr=0x{hr:X8}");
                 return pids;
+            }
 
-            if (devices.GetCount(out uint deviceCount) != 0) return pids;
+            if (devices.GetCount(out deviceCount) != 0)
+            {
+                RecreateEnumerator("GetCount failed");
+                return pids;
+            }
 
             for (uint i = 0; i < deviceCount; i++)
             {
@@ -313,10 +357,21 @@ internal sealed class AudioSessionMonitor : IAudioActivityProvider, IDisposable
         catch
         {
             // Enumerator-level failure (device change race): no audio info.
+            RecreateEnumerator("enumeration threw");
         }
         finally
         {
             Release(devices);
+        }
+
+        if (_log != null)
+        {
+            long now = Environment.TickCount64;
+            if (now - _lastHeartbeatTick >= HeartbeatIntervalMs)
+            {
+                _lastHeartbeatTick = now;
+                _log.Invoke($"audio poll: dev={deviceCount} sounding={pids.Count} pids=[{string.Join(",", pids)}] thr={peakThreshold:F3}");
+            }
         }
 
         return pids;
