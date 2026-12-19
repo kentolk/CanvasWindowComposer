@@ -14,7 +14,11 @@ internal sealed class WindowManager : IDisposable
     private const int ClipEdgeOffsetPx = 1;
     private const int FallbackScreenWidth = 1920;
     private const int FallbackScreenHeight = 1080;
-    private const int ReprojectThrottleMs = 200;
+    // ~20 Hz ceiling on throttled camera-follow reprojections. Was 200 ms
+    // (5 Hz); with the projection worker now applying async batches without
+    // blocking (Win32WindowApi.BatchMove), the worker keeps up at this rate,
+    // and 5 Hz read as "windows update once a second" during an edge pan.
+    private const int ReprojectThrottleMs = 50;
 
     private readonly Canvas _canvas;
     private readonly IWindowApi _win32;

@@ -355,6 +355,28 @@ internal sealed class Win32WindowApi : IWindowApi
         if (items.Count == 0)
             return;
 
+        // SWP_ASYNCWINDOWPOS buys nothing on a deferred batch: the moves queued
+        // on the HDWP are applied by EndDeferWindowPos synchronously, and that
+        // call blocks until every owning thread has processed them. A busy
+        // target (browser, Electron) stalls the single projection worker for
+        // the whole batch, and every newer pan batch queues behind it - during
+        // an edge pan the windows then visibly update ~1/s. Per-item async
+        // SetWindowPos posts to the target's queue and returns immediately, so
+        // the worker keeps up with the pan. The deferred batch is kept for the
+        // sync path, where applying all moves at once is the point.
+        if (isAsync)
+        {
+            foreach (var item in items)
+            {
+                if (ct.IsCancellationRequested)
+                    return;
+                var r = item.Rect;
+                PInvoke.SetWindowPos((HWND)item.HWnd, HWND.Null, r.X, r.Y, r.W, r.H,
+                    FlagsFor(item, isAsync, isTransient));
+            }
+            return;
+        }
+
         HDWP hdwp = PInvoke.BeginDeferWindowPos(items.Count);
         bool useBatch = hdwp != default(HDWP);
         int deferred = 0; // items currently riding on hdwp

@@ -134,8 +134,8 @@ public class WindowManagerEventTests
         int firstBatch = h.Api.LastBatch.Count;
         h.Api.LastBatch.Clear();
 
-        // Within 200ms throttle
-        h.Clock.Now = 1100;
+        // Within the throttle window (ReprojectThrottleMs = 50).
+        h.Clock.Now = 1020;
         h.Canvas.Pan(1, 0);
 
         Assert.Equal(1, firstBatch);
@@ -153,7 +153,7 @@ public class WindowManagerEventTests
         h.Canvas.Pan(1, 0);
         h.Api.LastBatch.Clear();
 
-        h.Clock.Now = 1300; // past 200ms
+        h.Clock.Now = 1300; // past the 50ms throttle
         h.Canvas.Pan(1, 0);
 
         Assert.Single(h.Api.LastBatch);
