@@ -805,15 +805,15 @@ internal sealed class OverviewManager : IDisposable, IOverviewController
             {
                 _ghostSel = next;
             }
-            else if (forward)
-            {
-                _ghostSel = -1;
-                _windows.SelectNext();
-            }
             else
             {
+                // Leaving the ghost zone: the cycle re-enters the window zone
+                // at its first (forward) or last (backward) navigable entry,
+                // never one step past the window the zone was entered from.
                 _ghostSel = -1;
-                _windows.SelectPrev();
+                _windows.Deselect();
+                if (forward) _windows.SelectNext();
+                else _windows.SelectPrev();
             }
             NavigateToSelected();
             return;

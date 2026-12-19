@@ -185,6 +185,14 @@ internal sealed class OverviewWindowList
     }
 
     /// <summary>
+    /// Clear the selection. The overview uses this when handing focus back
+    /// from the ghost zone: SelectNext/SelectPrev from "no selection" start
+    /// at the first/last navigable entry, which is where the cyclic
+    /// window+ghost cycle must re-enter the window zone.
+    /// </summary>
+    public void Deselect() => SelectedIndex = -1;
+
+    /// <summary>
     /// True when the current selection is the last entry forward navigation
     /// can reach, i.e. <see cref="SelectNext"/> would wrap back around. The
     /// overview uses this to hand the selection over to the ghost cards.

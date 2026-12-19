@@ -551,4 +551,32 @@ public class OverviewWindowListTests
         Assert.True(list.IsLastNavigable());
         Assert.True(list.IsFirstNavigable());
     }
+
+    [Fact]
+    public void Deselect_NextSelectRestartsFromCycleEnds()
+    {
+        var (canvas, api, list) = Make();
+        canvas.SetWindow((IntPtr)1, 0, 0, 400, 300);
+        canvas.SetWindow((IntPtr)2, 0, 0, 400, 300);
+        canvas.SetWindow((IntPtr)3, 0, 0, 400, 300);
+        api.AddWindow((IntPtr)1, 0, 0, 400, 300);
+        api.AddWindow((IntPtr)2, 0, 0, 400, 300);
+        api.AddWindow((IntPtr)3, 0, 0, 400, 300);
+        list.Refresh();
+        list.SelectNext();
+        list.SelectNext();
+        Assert.Equal(1, list.SelectedIndex);
+
+        // The ghost-zone handover relies on this: after Deselect, forward
+        // lands on the first navigable entry and backward on the last.
+        list.Deselect();
+        Assert.Equal(-1, list.SelectedIndex);
+
+        list.SelectNext();
+        Assert.Equal(0, list.SelectedIndex);
+
+        list.Deselect();
+        list.SelectPrev();
+        Assert.Equal(2, list.SelectedIndex);
+    }
 }
