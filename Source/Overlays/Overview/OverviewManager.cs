@@ -32,8 +32,9 @@ internal sealed class OverviewManager : IDisposable, IOverviewController
     private const double MouseWheelDeltaPerNotch = 120.0;
     // Wheel zoom interpolates faster than the 140ms default run: consecutive
     // notches retarget mid-flight, and a long tail made the zoom feel like it
-    // lagged a spin of the wheel behind.
-    private const long WheelZoomDurationMs = 80;
+    // lagged a spin of the wheel behind. 40ms keeps the run visible but lands
+    // well inside the interval between two deliberate notches.
+    private const long WheelZoomDurationMs = 40;
 
     // How often the UI thread checks that a fling-closed overview actually got
     // closed. Long enough to stay out of the render thread's way, short enough
@@ -169,6 +170,9 @@ internal sealed class OverviewManager : IDisposable, IOverviewController
     private const long EntryZoomOutPerSpaceMs = 500;
     private OverviewMode _holdDiveModeAtPress;
     private double _holdDiveCamX, _holdDiveCamY, _holdDiveZoom;
+    // Set when a committed dive starts its flight: the overview closes itself
+    // when the zoom run lands, handing the desktop back at the target camera.
+    private bool _closeAfterDiveZoom;
 
     // RMB hold-to-resize state (virtual-screen coords). Top-left anchored: only
     // W/H change. _resizeTargetHwnd lets a destroyed target cancel the gesture,
@@ -506,7 +510,12 @@ internal sealed class OverviewManager : IDisposable, IOverviewController
         foreach (var p in _passes)
             p.Grid?.Start(_camera.X, _camera.Y, _camera.Zoom);
 
-        StartEntryZoomOut();
+        // The entry flight belongs to the Zooming overview only. A pan drag
+        // opens the invisible Panning surface, whose camera must stay glued
+        // to the main canvas: an unseen fit-all run there would be written
+        // back on close and fling the desktop view away.
+        if (CurrentMode == OverviewMode.Zooming)
+            StartEntryZoomOut();
     }
 
     private void HideInternal(bool syncCamera)
@@ -525,6 +534,7 @@ internal sealed class OverviewManager : IDisposable, IOverviewController
         _zoomAnimTimer.Stop();
         _zoomAnchor.Cancel();
         _zoomWheelTarget = null;
+        _closeAfterDiveZoom = false;
         _mainCanvas.SetSnapVisuals(Array.Empty<SnapGuide>(), Array.Empty<WorldRect>());
 
         foreach (var p in _passes)
@@ -1172,6 +1182,13 @@ internal sealed class OverviewManager : IDisposable, IOverviewController
         {
             _zoomAnimTimer.Stop();
             _zoomWheelTarget = null; // burst is over; next wheel starts fresh
+            if (_closeAfterDiveZoom)
+            {
+                // The dive flight has landed: hand the desktop back at the
+                // target camera instead of stranding the user in overview.
+                _closeAfterDiveZoom = false;
+                TransitionTo(OverviewMode.Hidden);
+            }
             return;
         }
 
@@ -1549,6 +1566,7 @@ internal sealed class OverviewManager : IDisposable, IOverviewController
         _zoomAnchor.Cancel();
         _zoomWheelTarget = null;
         _zoomAnimTimer.Stop();
+        _closeAfterDiveZoom = false;
 
         if (CurrentMode != _holdDiveModeAtPress)
             TransitionTo(_holdDiveModeAtPress, syncCameraOnClose: false);
@@ -1573,8 +1591,10 @@ internal sealed class OverviewManager : IDisposable, IOverviewController
     /// ghost card first (the existing precedence — a saved ghost rect may
     /// overlap tracked windows, but the card is the only clickable thing
     /// there), then a live window, then a bookmark pin, then a working-space
-    /// zone, else the empty spot centred at zoom 1.0. Every camera target
-    /// flies through the shared zoom-anchor animation.
+    /// zone, else the empty spot centred at zoom 1.0. Every non-ghost dive
+    /// flies through the shared zoom-anchor animation and closes the
+    /// overview when the run lands; a ghost dive restores and closes
+    /// immediately.
     /// </summary>
     private void CommitDive()
     {
@@ -1588,7 +1608,10 @@ internal sealed class OverviewManager : IDisposable, IOverviewController
         int ghostHit = _ghosts.HitTest(wx, wy);
         if (ghostHit >= 0)
         {
+            // Restoring the app is the whole point of a ghost dive — hand
+            // the desktop straight back.
             ActivateGhost(ghostHit);
+            TransitionTo(OverviewMode.Hidden);
             return;
         }
 
@@ -1596,7 +1619,11 @@ internal sealed class OverviewManager : IDisposable, IOverviewController
         if (hit >= 0)
         {
             WorldRect world = _windows.Windows[hit].World;
+            // Diving onto a window selects it: activate it like the
+            // double-click path does, fly to it, close on landing.
+            PInvoke.SetForegroundWindow((HWND)_windows.Windows[hit].HWnd);
             StartDiveZoom(1.0, world.X + world.W / 2.0, world.Y + world.H / 2.0);
+            _closeAfterDiveZoom = true;
             return;
         }
 
@@ -1604,6 +1631,7 @@ internal sealed class OverviewManager : IDisposable, IOverviewController
         if (TryFindBookmark(wx, wy, radius, out double bx, out double by, out double bzoom))
         {
             StartDiveZoom(bzoom, bx, by);
+            _closeAfterDiveZoom = true;
             return;
         }
 
@@ -1612,11 +1640,13 @@ internal sealed class OverviewManager : IDisposable, IOverviewController
             if (wx >= zx && wx < zx + zw && wy >= zy && wy < zy + zh)
             {
                 StartDiveZoom(1.0, zx + zw / 2.0, zy + zh / 2.0);
+                _closeAfterDiveZoom = true;
                 return;
             }
         }
 
         StartDiveZoom(1.0, wx, wy);
+        _closeAfterDiveZoom = true;
     }
 
     private bool TryFindBookmark(double wx, double wy, double radius,
@@ -1661,10 +1691,13 @@ internal sealed class OverviewManager : IDisposable, IOverviewController
     }
 
     /// <summary>
-    /// Automatic zoom-out when the overview opens: fly toward the zoom that
-    /// fits every tracked window plus all working-space zones, keeping the
-    /// content centre pinned at the primary pass centre for the whole flight.
-    /// A hold-and-dive started right after opens retargets the same run.
+    /// Automatic zoom-out when the overview opens: ease toward the zoom that
+    /// fits every tracked window plus all working-space zones, zooming out in
+    /// place — the world point under the primary pass centre stays pinned
+    /// there for the whole flight. Pinning the global content centre instead
+    /// panned the view across monitors toward wherever the windows happened
+    /// to be, which read as a teleport to a far monitor. A hold-and-dive
+    /// started right after opens retargets the same run.
     /// </summary>
     private void StartEntryZoomOut()
     {
@@ -1695,11 +1728,15 @@ internal sealed class OverviewManager : IDisposable, IOverviewController
         if (Math.Abs(target - _camera.Zoom) < OverviewCamera.ZoomEpsilon) return;
 
         var pb = _screens.PrimaryBounds;
+        int anchorScreenX = pb.X + pb.Width / 2;
+        int anchorScreenY = pb.Y + pb.Height / 2;
+        var (anchorWorldX, anchorWorldY) =
+            _camera.WorldFromVirtual(anchorScreenX, anchorScreenY);
         int extraSpaces = Math.Max(0, zones.Length - 1);
         _zoomWheelTarget = null;
         _zoomAnchor.Start(_camera.Zoom, target,
-            (minX + maxX) / 2, (minY + maxY) / 2,
-            pb.X + pb.Width / 2, pb.Y + pb.Height / 2,
+            anchorWorldX, anchorWorldY,
+            anchorScreenX, anchorScreenY,
             OverviewCamera.ZoomMin, OverviewCamera.ZoomMax,
             EntryZoomOutBaseMs + extraSpaces * EntryZoomOutPerSpaceMs);
         _zoomAnimTimer.Start();
