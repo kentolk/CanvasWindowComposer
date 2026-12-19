@@ -907,6 +907,7 @@ internal sealed class OverviewManager : IDisposable, IOverviewController
             }
 
             int hit = _windows.HitTest(wx, wy);
+            TrayApp.Log($"ov-down: LMB hit={hit} world=({wx:F0},{wy:F0})");
             if (hit >= 0)
             {
                 BringWindowToFront(hit);
@@ -1116,7 +1117,9 @@ internal sealed class OverviewManager : IDisposable, IOverviewController
             _draggingCluster = false;
             _dragClusterHwnds.Clear();
             RefreshClusterVisuals();
-            SelectWindow(_windows.IndexOfHwnd(clicked));
+            int idx = _windows.IndexOfHwnd(clicked);
+            TrayApp.Log($"ov-up: pending-click idx={idx}");
+            SelectWindow(idx);
         }
         else if (_draggingWindow)
         {
@@ -1134,6 +1137,7 @@ internal sealed class OverviewManager : IDisposable, IOverviewController
             _dragClusterHwnds.Clear();
             RefreshClusterVisuals();
 
+            TrayApp.Log($"ov-up: drag stationary={stationaryClick} idx={clickedIndex}");
             if (stationaryClick)
                 SelectWindow(clickedIndex);
         }
@@ -1150,7 +1154,11 @@ internal sealed class OverviewManager : IDisposable, IOverviewController
     /// </summary>
     private void SelectWindow(int index)
     {
-        if (index < 0 || index >= _windows.Count) return;
+        if (index < 0 || index >= _windows.Count)
+        {
+            TrayApp.Log($"ov-select: skipped index={index} count={_windows.Count}");
+            return;
+        }
         IntPtr hWnd = _windows.Windows[index].HWnd;
 
         if (_holdDive.IsActive)
@@ -1170,20 +1178,24 @@ internal sealed class OverviewManager : IDisposable, IOverviewController
                 // equals the current one (ZoomAnimationAnchor.Start early-
                 // returns): snap the view onto the window instead of closing
                 // blind with the camera unmoved.
+                TrayApp.Log("ov-select: snap (zoom already 1.0)");
                 _camera.CenterOnWorld(centerX, centerY, world.W, world.H);
                 foreach (var p in _passes)
                     p.Grid?.UpdateCamera(_camera.X, _camera.Y, _camera.Zoom);
                 SyncMarkerProjection();
                 _thumbnails.Reconcile();
+                TransitionTo(OverviewMode.Hidden);
             }
             else
             {
+                TrayApp.Log($"ov-select: fly idx={index} zoom={_camera.Zoom:F3}");
                 StartDiveZoom(1.0, centerX, centerY);
                 _closeAfterDiveZoom = true;
             }
             return;
         }
 
+        TrayApp.Log($"ov-select: close-only mode={CurrentMode}");
         if (CurrentMode != OverviewMode.Hidden)
             TransitionTo(OverviewMode.Hidden);
     }
@@ -1266,6 +1278,7 @@ internal sealed class OverviewManager : IDisposable, IOverviewController
                 // The dive flight has landed: hand the desktop back at the
                 // target camera instead of stranding the user in overview.
                 _closeAfterDiveZoom = false;
+                TrayApp.Log($"ov-anim: landed at zoom={_camera.Zoom:F3} cam=({_camera.X:F0},{_camera.Y:F0}) — closing");
                 TransitionTo(OverviewMode.Hidden);
             }
             return;
@@ -1769,9 +1782,15 @@ internal sealed class OverviewManager : IDisposable, IOverviewController
     private void StartDiveZoom(double targetZoom, double anchorWorldX, double anchorWorldY)
     {
         OverviewOverlay? pass = PassUnderCursor() ?? (_passes.Count > 0 ? _passes[0] : null);
-        if (pass is null) return;
+        if (pass is null)
+        {
+            TrayApp.Log("ov-divezoom: no pass — skipped");
+            return;
+        }
 
         var pos = Control.MousePosition;
+        TrayApp.Log($"ov-divezoom: from={_camera.Zoom:F3} to={targetZoom:F3} " +
+            $"anchor=({anchorWorldX:F0},{anchorWorldY:F0}) cursor=({pos.X},{pos.Y})");
         _zoomWheelTarget = null;
         _zoomAnchor.Start(_camera.Zoom, targetZoom, anchorWorldX, anchorWorldY,
             pos.X, pos.Y,
