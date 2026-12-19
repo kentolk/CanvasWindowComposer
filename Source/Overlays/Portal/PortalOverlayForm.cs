@@ -122,7 +122,8 @@ internal sealed class PortalOverlayForm : Form
     protected override void OnResize(EventArgs e)
     {
         base.OnResize(e);
-        _closeChip.SetBounds(Width - CloseChipSize - CloseChipMargin, CloseChipMargin,
+        // The ctor's Bounds setter fires this before _closeChip is constructed.
+        _closeChip?.SetBounds(Width - CloseChipSize - CloseChipMargin, CloseChipMargin,
             CloseChipSize, CloseChipSize);
         PushThumbnail();
     }
