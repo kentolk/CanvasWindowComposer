@@ -10,6 +10,12 @@ using Vortice.D3DCompiler;
 namespace CanvasDesktop;
 
 /// <summary>
+/// One suspended-window ghost card for <see cref="GridRenderer.SetGhostVisuals"/>:
+/// the world-space rect to draw and the card-atlas slot (-1 = flat fallback).
+/// </summary>
+internal readonly record struct GhostVisual(WorldRect Rect, int Slot);
+
+/// <summary>
 /// Renders an adaptive infinite grid using D3D11 + HLSL pixel shader.
 /// Uses Vortice.Windows for clean DirectX interop.
 /// </summary>
@@ -35,6 +41,11 @@ internal sealed class GridRenderer : IDisposable
     private ID3D11ShaderResourceView? _guideSrv;
     private ID3D11Buffer? _clusterBuffer;
     private ID3D11ShaderResourceView? _clusterSrv;
+    private ID3D11Buffer? _ghostBuffer;
+    private ID3D11ShaderResourceView? _ghostSrv;
+    private ID3D11Texture2D? _ghostAtlas;
+    private ID3D11ShaderResourceView? _ghostAtlasSrv;
+    private ID3D11SamplerState? _ghostSampler;
     private int _width, _height;
 
     private const int MonitorBufferCapacity = 16;
@@ -45,6 +56,19 @@ internal sealed class GridRenderer : IDisposable
     private const int GuideBufferCapacity = 32;
     private const int ClusterBufferCapacity = 256;
     private const int VisualStructBytes = 16;
+
+    // Ghost cards (step 7.3): five plain floats per ghost (x0, y0, x1, y1,
+    // slot), so the stride is unambiguous. Cards are composed at fixed size
+    // (GhostCardComposer) and tile the atlas 4 across.
+    public const int GhostBufferCapacity = 16;
+    private const int GhostStructBytes = 20;
+    private const int GhostStructFloats = 5;
+    private const int GhostCardWidth = 512;
+    private const int GhostCardHeight = 384;
+    private const int GhostCardBytes = GhostCardWidth * GhostCardHeight * 4;
+    private const int GhostSlotsPerRow = 4;
+    private const int GhostAtlasWidth = GhostSlotsPerRow * GhostCardWidth;      // 2048
+    private const int GhostAtlasHeight = (GhostBufferCapacity / GhostSlotsPerRow) * GhostCardHeight; // 1536
 
     [StructLayout(LayoutKind.Sequential)]
     private struct GridConstants
@@ -63,7 +87,8 @@ internal sealed class GridRenderer : IDisposable
         public int GuideCount;
         public int ClusterCount;
         public int DrawGrid;
-        public int _pad2, _pad3;
+        public int GhostCount;
+        public int _pad3;
     }
 
     private readonly System.Diagnostics.Stopwatch _clock = System.Diagnostics.Stopwatch.StartNew();
@@ -120,7 +145,7 @@ cbuffer GridCB : register(b0)
     int guideCount;
     int clusterCount;
     int drawGrid;
-    int _pad2;
+    int ghostCount;
     int _pad3;
 };
 
@@ -153,6 +178,55 @@ struct ClusterRect
     float2 mx;
 };
 StructuredBuffer<ClusterRect> clusters : register(t3);
+
+// Ghost card (step 7.3): suspended-window placeholder. mn/mx are canvas world
+// coords; slot indexes the card atlas (-1 = flat fallback tint). Five plain
+// floats, no float2, so the structured-buffer stride stays unambiguous at 20.
+struct GhostData
+{
+    float x0;
+    float y0;
+    float x1;
+    float y1;
+    float slot;
+};
+StructuredBuffer<GhostData> ghosts : register(t4);
+
+Texture2D ghostAtlas : register(t5);
+SamplerState ghostSampler : register(s0);
+
+static const float GHOST_CARD_W = 512.0;
+static const float GHOST_CARD_H = 384.0;
+static const float GHOST_SLOTS_PER_ROW = 4.0;
+static const float GHOST_ATLAS_W = 2048.0;
+static const float GHOST_ATLAS_H = 1536.0;
+static const float GhostCardAlpha = 0.85;
+
+// Signed distance from p to a rounded rect [mn, mx] with corner radius r.
+// Negative inside, positive outside, zero on the edge.
+float sdfRoundedRect(float2 p, float2 mn, float2 mx, float r)
+{
+    float2 halfSize = (mx - mn) * 0.5;
+    float2 center = (mx + mn) * 0.5;
+    r = min(r, min(halfSize.x, halfSize.y));
+    float2 q = abs(p - center) - halfSize + r;
+    return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
+}
+
+// Sample one atlas slot. `t` is 0..1 within the card; inset by half a texel so
+// bilinear filtering cannot bleed a neighbouring slot in at the edges.
+float4 sampleGhostCard(float slot, float2 t)
+{
+    if (slot < 0.0) return float4(0.0, 0.0, 0.0, 0.0);
+    float2 inset = clamp(t,
+        float2(0.5 / GHOST_CARD_W, 0.5 / GHOST_CARD_H),
+        float2(1.0 - 0.5 / GHOST_CARD_W, 1.0 - 0.5 / GHOST_CARD_H));
+    float col = fmod(slot, GHOST_SLOTS_PER_ROW);
+    float row = floor(slot / GHOST_SLOTS_PER_ROW);
+    float2 uv = (float2(col, row) + inset) *
+                float2(GHOST_CARD_W / GHOST_ATLAS_W, GHOST_CARD_H / GHOST_ATLAS_H);
+    return ghostAtlas.SampleLevel(ghostSampler, uv, 0);
+}
 
 struct VSOut
 {
@@ -460,6 +534,25 @@ float4 PSMain(VSOut input) : SV_Target
         }
     }
 
+    if (ghostCount > 0)
+    {
+        for (int gi = 0; gi < ghostCount; gi++)
+        {
+            float2 s0 = (float2(ghosts[gi].x0, ghosts[gi].y0) - camPos) * zoom - float2(passOffX, passOffY);
+            float2 s1 = (float2(ghosts[gi].x1, ghosts[gi].y1) - camPos) * zoom - float2(passOffX, passOffY);
+            float sd = sdfRoundedRect(screenPos, s0, s1, 6.0);
+            if (sd >= 0.5) continue; // fully outside this card (with AA margin)
+            float cover = 1.0 - smoothstep(-0.5, 0.5, sd);
+            float border = 1.0 - smoothstep(0.0, 1.5, abs(sd + 1.0));
+            float2 t = (screenPos - s0) / max(s1 - s0, float2(0.001, 0.001));
+            float4 card = sampleGhostCard(ghosts[gi].slot, t);
+            float3 fill = lerp(float3(0.15, 0.16, 0.19), card.rgb, saturate(card.a));
+            color = lerp(color, fill, cover * GhostCardAlpha);
+            color += float3(0.45, 0.75, 1.0) * border * 0.8;
+            visualAlpha = max(visualAlpha, max(cover * GhostCardAlpha, border * 0.8));
+        }
+    }
+
     return float4(color, drawGrid != 0 ? 1.0 : visualAlpha);
 }
 ";
@@ -493,6 +586,8 @@ float4 PSMain(VSOut input) : SV_Target
         CreateZoneBuffer();
         CreateGuideBuffer();
         CreateClusterBuffer();
+        CreateGhostBuffer();
+        CreateGhostAtlas();
         return true;
     }
 
@@ -574,6 +669,53 @@ float4 PSMain(VSOut input) : SV_Target
         _clusterBuffer = CreateVisualBuffer(ClusterBufferCapacity, out _clusterSrv);
     }
 
+    private void CreateGhostBuffer()
+    {
+        // GhostData is 5 floats (20 bytes) — not the 16-byte visual stride.
+        var buffer = _device!.CreateBuffer(new BufferDescription
+        {
+            ByteWidth = (uint)(GhostBufferCapacity * GhostStructBytes),
+            BindFlags = BindFlags.ShaderResource,
+            Usage = ResourceUsage.Dynamic,
+            CPUAccessFlags = CpuAccessFlags.Write,
+            MiscFlags = ResourceOptionFlags.BufferStructured,
+            StructureByteStride = GhostStructBytes
+        });
+        _ghostSrv = _device.CreateShaderResourceView(buffer, new ShaderResourceViewDescription
+        {
+            Format = Format.Unknown,
+            ViewDimension = ShaderResourceViewDimension.Buffer,
+            Buffer = new BufferShaderResourceView { FirstElement = 0, NumElements = (uint)GhostBufferCapacity }
+        });
+        _ghostBuffer = buffer;
+    }
+
+    private void CreateGhostAtlas()
+    {
+        var desc = new Texture2DDescription
+        {
+            Width = GhostAtlasWidth,
+            Height = GhostAtlasHeight,
+            MipLevels = 1,
+            ArraySize = 1,
+            Format = Format.B8G8R8A8_UNorm,
+            SampleDescription = new SampleDescription(1, 0),
+            Usage = ResourceUsage.Default,
+            BindFlags = BindFlags.ShaderResource
+        };
+        _ghostAtlas = _device!.CreateTexture2D(desc);
+        _ghostAtlasSrv = _device.CreateShaderResourceView(_ghostAtlas);
+
+        _ghostSampler = _device.CreateSamplerState(new SamplerDescription
+        {
+            Filter = Filter.MinMagMipLinear,
+            AddressU = TextureAddressMode.Clamp,
+            AddressV = TextureAddressMode.Clamp,
+            AddressW = TextureAddressMode.Clamp,
+            MaxLOD = float.MaxValue
+        });
+    }
+
     private ID3D11Buffer CreateVisualBuffer(int capacity, out ID3D11ShaderResourceView? srv)
     {
         var buffer = _device!.CreateBuffer(new BufferDescription
@@ -631,6 +773,16 @@ float4 PSMain(VSOut input) : SV_Target
     private readonly float[] _clusters = new float[ClusterBufferCapacity * 4];
     private volatile int _clusterCount;
     private readonly object _clustersLock = new();
+
+    private readonly float[] _ghosts = new float[GhostBufferCapacity * GhostStructFloats];
+    private volatile int _ghostCount;
+    private readonly object _ghostsLock = new();
+
+    // Card pixels arrive on the UI thread but the D3D context belongs to the
+    // render thread and is not thread-safe, so uploads are queued and drained
+    // inside RenderFrame (same pattern as the minimap icon atlas).
+    private readonly object _ghostUploadLock = new();
+    private readonly Queue<(int Slot, byte[] Pixels)> _pendingGhostCards = new();
 
     public void SetDpiScale(float scale) => _dpiScale = scale;
     public void ResetClock() => _clock.Restart();
@@ -704,6 +856,67 @@ float4 PSMain(VSOut input) : SV_Target
                 _clusters[i * 4 + 3] = (float)(rect.Y + rect.H);
             }
             _clusterCount = clusterCount;
+        }
+    }
+
+    /// <summary>
+    /// Suspended-window ghost cards in canvas world coordinates. Empty list
+    /// clears them. Slots beyond <see cref="GhostBufferCapacity"/> are
+    /// dropped; a ghost with slot -1 draws the flat fallback tint.
+    /// </summary>
+    public void SetGhostVisuals(GhostVisual[]? ghosts)
+    {
+        int count = Math.Min(ghosts?.Length ?? 0, GhostBufferCapacity);
+        lock (_ghostsLock)
+        {
+            for (int i = 0; i < count; i++)
+            {
+                var rect = ghosts![i].Rect;
+                _ghosts[i * GhostStructFloats + 0] = (float)rect.X;
+                _ghosts[i * GhostStructFloats + 1] = (float)rect.Y;
+                _ghosts[i * GhostStructFloats + 2] = (float)(rect.X + rect.W);
+                _ghosts[i * GhostStructFloats + 3] = (float)(rect.Y + rect.H);
+                _ghosts[i * GhostStructFloats + 4] = ghosts[i].Slot;
+            }
+            _ghostCount = count;
+        }
+    }
+
+    /// <summary>
+    /// Queue a composed card (BGRA, <see cref="GhostCardComposer.CardByteLength"/>
+    /// bytes) for atlas <paramref name="slot"/>. Safe to call from any thread;
+    /// drained on the render thread. Out-of-range slots and short buffers are
+    /// ignored.
+    /// </summary>
+    public void SetGhostCard(int slot, byte[] bgra)
+    {
+        if (slot < 0 || slot >= GhostBufferCapacity) return;
+        if (bgra.Length < GhostCardBytes) return;
+        lock (_ghostUploadLock)
+        {
+            _pendingGhostCards.Enqueue((slot, bgra));
+        }
+    }
+
+    private void DrainGhostCards()
+    {
+        while (true)
+        {
+            (int Slot, byte[] Pixels) job;
+            lock (_ghostUploadLock)
+            {
+                if (_pendingGhostCards.Count == 0) return;
+                job = _pendingGhostCards.Dequeue();
+            }
+
+            if (_ghostAtlas == null || job.Pixels.Length < GhostCardBytes) continue;
+
+            int x = (job.Slot % GhostSlotsPerRow) * GhostCardWidth;
+            int y = (job.Slot / GhostSlotsPerRow) * GhostCardHeight;
+            var region = new Vortice.Mathematics.Box(x, y, 0, x + GhostCardWidth, y + GhostCardHeight, 1);
+
+            _context!.UpdateSubresource(job.Pixels, _ghostAtlas!, 0,
+                GhostCardWidth * 4, GhostCardBytes, region);
         }
     }
 
@@ -861,6 +1074,20 @@ float4 PSMain(VSOut input) : SV_Target
             }
         }
 
+        DrainGhostCards();
+
+        int ghostCount;
+        lock (_ghostsLock)
+        {
+            ghostCount = _ghostCount;
+            if (ghostCount > 0)
+            {
+                var mapped = _context.Map(_ghostBuffer!, MapMode.WriteDiscard);
+                Marshal.Copy(_ghosts, 0, mapped.DataPointer, ghostCount * GhostStructFloats);
+                _context.Unmap(_ghostBuffer!);
+            }
+        }
+
         var cbMapped = _context.Map(_constantBuffer!, MapMode.WriteDiscard);
         var constants = new GridConstants
         {
@@ -876,7 +1103,8 @@ float4 PSMain(VSOut input) : SV_Target
             ZoneCount = _zoneCount,
             GuideCount = guideCount,
             ClusterCount = clusterCount,
-            DrawGrid = DrawGrid ? 1 : 0
+            DrawGrid = DrawGrid ? 1 : 0,
+            GhostCount = ghostCount
         };
         Marshal.StructureToPtr(constants, cbMapped.DataPointer, false);
         _context.Unmap(_constantBuffer!);
@@ -904,7 +1132,7 @@ float4 PSMain(VSOut input) : SV_Target
         _context.OMSetRenderTargets(_rtv!);
         _context.RSSetViewport(0, 0, _width, _height);
 
-        if (DrawGrid || guideCount > 0 || clusterCount > 0)
+        if (DrawGrid || guideCount > 0 || clusterCount > 0 || ghostCount > 0)
         {
             _context.VSSetShader(_vertexShader);
             _context.PSSetShader(_pixelShader);
@@ -913,6 +1141,12 @@ float4 PSMain(VSOut input) : SV_Target
             _context.PSSetShaderResource(1, _zoneSrv!);
             _context.PSSetShaderResource(2, _guideSrv!);
             _context.PSSetShaderResource(3, _clusterSrv!);
+            if (ghostCount > 0)
+            {
+                _context.PSSetShaderResource(4, _ghostSrv!);
+                _context.PSSetShaderResource(5, _ghostAtlasSrv!);
+                _context.PSSetSampler(0, _ghostSampler!);
+            }
             _context.IASetPrimitiveTopology(PrimitiveTopology.TriangleList);
             _context.Draw(FullscreenTriangleVertexCount, 0);
         }
@@ -954,6 +1188,11 @@ float4 PSMain(VSOut input) : SV_Target
         _guideBuffer?.Dispose();
         _clusterSrv?.Dispose();
         _clusterBuffer?.Dispose();
+        _ghostSrv?.Dispose();
+        _ghostBuffer?.Dispose();
+        _ghostAtlasSrv?.Dispose();
+        _ghostAtlas?.Dispose();
+        _ghostSampler?.Dispose();
         _pixelShader?.Dispose();
         _vertexShader?.Dispose();
         _swapChain?.Dispose();

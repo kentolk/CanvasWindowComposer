@@ -100,6 +100,18 @@ internal sealed class OverviewManager : IDisposable, IOverviewController
 
     private readonly OverviewInputs _inputs;
 
+    // Suspended-window ghost cards (step 7.3). The timer polls the session
+    // entry set while the overview is zoomed: entries change without any
+    // manager-side event (relaunch consumption after a restore click, an
+    // external IPC suspend, a re-key), so a cheap pid-signature compare is
+    // the honest way to notice.
+    private readonly SuspendService? _suspend;
+    private readonly OverviewGhostList _ghosts = new();
+    private readonly GhostCardComposer _ghostCards = new();
+    private readonly Timer _ghostTimer;
+    private string? _ghostSignature;
+    private const int GhostRefreshIntervalMs = 500;
+
     // Pan/drag state (virtual-screen coords)
     private bool _panning;
     private int _panStartVx, _panStartVy;
@@ -119,13 +131,14 @@ internal sealed class OverviewManager : IDisposable, IOverviewController
     private double _resizeStartW, _resizeStartH;
     private Dictionary<IntPtr, WindowRect> _resizeClusterRects = new();
 
-    public OverviewManager(Canvas mainCanvas, WindowManager wm, IWindowApi win32, IInputRouter input, IAppConfig appConfig, IScreens? screens = null, TrackedWindowMetadata? metadata = null)
+    public OverviewManager(Canvas mainCanvas, WindowManager wm, IWindowApi win32, IInputRouter input, IAppConfig appConfig, IScreens? screens = null, TrackedWindowMetadata? metadata = null, SuspendService? suspend = null)
     {
         _mainCanvas = mainCanvas;
         _wm = wm;
         _win32 = win32;
         _appConfig = appConfig;
         _metadata = metadata;
+        _suspend = suspend;
         _input = input;
         _screens = screens ?? WinFormsScreens.Instance;
         _camera = new OverviewCamera(_screens);
@@ -134,6 +147,9 @@ internal sealed class OverviewManager : IDisposable, IOverviewController
 
         _panningWatchdog = new Timer { Interval = PanningWatchdogMs };
         _panningWatchdog.Tick += OnPanningWatchdogTick;
+
+        _ghostTimer = new Timer { Interval = GhostRefreshIntervalMs };
+        _ghostTimer.Tick += (_, _) => MaybeRefreshGhosts();
 
         Microsoft.Win32.SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged;
 
@@ -187,6 +203,9 @@ internal sealed class OverviewManager : IDisposable, IOverviewController
         // Shell HWNDs may have moved (Progman / WorkerW are recreated on some
         // display changes; secondary taskbars come and go with monitors).
         _thumbnails.InvalidateShellCache();
+
+        // Fresh passes mean fresh (empty) card atlases — force a full re-push.
+        _ghostSignature = null;
 
         EnsurePasses();
         WarmupPasses();
@@ -460,6 +479,9 @@ internal sealed class OverviewManager : IDisposable, IOverviewController
             p.Hide();
         _windows.Clear();
 
+        _ghostTimer.Stop();
+        ClearGhostVisuals();
+
         if (_mmcssHandle != IntPtr.Zero)
         {
             Mmcss.Revert(_mmcssHandle);
@@ -495,6 +517,19 @@ internal sealed class OverviewManager : IDisposable, IOverviewController
         // windows). Suppressing projection eliminates the worker-job wait at
         // close-time ReprojectSync.
         _wm.SuspendProjection = (CurrentMode == OverviewMode.Zooming);
+
+        // Ghost cards are interactive in Zooming only: Panning is click-through
+        // and grid-free, so there is nothing to click and nothing to draw on.
+        if (CurrentMode == OverviewMode.Zooming)
+        {
+            _ghostTimer.Start();
+            MaybeRefreshGhosts();
+        }
+        else
+        {
+            _ghostTimer.Stop();
+            ClearGhostVisuals();
+        }
     }
 
     private bool AnyPassVisible()
@@ -695,10 +730,21 @@ internal sealed class OverviewManager : IDisposable, IOverviewController
 
         int vx = e.X + pass.OriginX;
         int vy = e.Y + pass.OriginY;
+        var (wx, wy) = _camera.WorldFromVirtual(vx, vy);
+
+        // Ghost cards win over live windows: a suspended window's saved rect
+        // may overlap tracked ones, but the card is the only thing there to
+        // click — the window itself is gone.
+        int ghostHit = _ghosts.HitTest(wx, wy);
 
         if (e.Button == MouseButtons.Left)
         {
-            var (wx, wy) = _camera.WorldFromVirtual(vx, vy);
+            if (ghostHit >= 0)
+            {
+                ActivateGhost(ghostHit);
+                return;
+            }
+
             int hit = _windows.HitTest(wx, wy);
             if (hit >= 0)
             {
@@ -727,16 +773,27 @@ internal sealed class OverviewManager : IDisposable, IOverviewController
         }
         else if (e.Button == MouseButtons.Middle)
         {
+            if (ghostHit >= 0)
+            {
+                RemoveGhost(ghostHit);
+                return;
+            }
+
             _panning = true;
             _panStartVx = vx;
             _panStartVy = vy;
         }
         else if (e.Button == MouseButtons.Right)
         {
+            if (ghostHit >= 0)
+            {
+                RemoveGhost(ghostHit);
+                return;
+            }
+
             // Hold-RMB to resize the window under the cursor. No-op on empty
             // space, on a non-resizable window (no WS_THICKFRAME), and on a
             // window that died since the last Refresh (GetWindowLong -> style 0).
-            var (wx, wy) = _camera.WorldFromVirtual(vx, vy);
             int hit = _windows.HitTest(wx, wy);
             if (hit >= 0 && IsResizable(_windows.Windows[hit].HWnd))
                 BeginResize(hit, vx, vy, (Control.ModifierKeys & Keys.Shift) != 0);
@@ -1045,6 +1102,93 @@ internal sealed class OverviewManager : IDisposable, IOverviewController
             pass.Grid?.SetSnapVisuals(_mainCanvas.ActiveSnapGuides, _mainCanvas.ActiveClusterRects);
     }
 
+    // ==================== GHOST CARDS (suspended windows) ====================
+
+    /// <summary>
+    /// Left-click on a ghost: relaunch the suspended exe. The entry survives
+    /// the relaunch (re-keyed to the new pid) and is consumed when the spawned
+    /// window is discovered — per RestoreWindowsMode — which the poll below
+    /// notices and the card disappears.
+    /// </summary>
+    private void ActivateGhost(int index)
+    {
+        if (_suspend is null || index < 0 || index >= _ghosts.Count) return;
+        _suspend.Restore(_ghosts.Ghosts[index].Pid);
+        MaybeRefreshGhosts();
+    }
+
+    /// <summary>Right/middle-click on a ghost: forget the entry and its snapshot for good.</summary>
+    private void RemoveGhost(int index)
+    {
+        if (_suspend is null || index < 0 || index >= _ghosts.Count) return;
+        int pid = _ghosts.Ghosts[index].Pid;
+        _suspend.Delete(pid);
+        _ghostCards.Invalidate(pid);
+        MaybeRefreshGhosts();
+    }
+
+    /// <summary>
+    /// Push ghost cards when the suspended-entry set changed since the last
+    /// push. The signature is the pid list, so a restore re-key, a delete, a
+    /// post-relaunch consumption, or an external IPC suspend all register
+    /// without the manager owning any of those events.
+    /// </summary>
+    private void MaybeRefreshGhosts()
+    {
+        if (_suspend is null || CurrentMode != OverviewMode.Zooming) return;
+
+        string signature = string.Join(",", _suspend.Entries.Select(e => e.Pid.ToString()));
+        if (signature == _ghostSignature) return;
+        _ghostSignature = signature;
+        PushGhostVisuals();
+    }
+
+    private void PushGhostVisuals()
+    {
+        _ghosts.Refresh(_suspend!.Entries, ScreenRectToWorld);
+
+        var visuals = new List<GhostVisual>(_ghosts.Count);
+        foreach (OverviewGhostList.Ghost ghost in _ghosts.Ghosts)
+        {
+            int slot = visuals.Count < GridRenderer.GhostBufferCapacity ? visuals.Count : -1;
+            if (slot >= 0)
+            {
+                byte[]? card = _ghostCards.GetOrCompose(ghost.Pid, ghost.Title, ghost.SnapshotPath);
+                if (card is not null)
+                    foreach (var p in _passes)
+                        p.Grid?.SetGhostCard(slot, card);
+            }
+            visuals.Add(new GhostVisual(ghost.World, slot));
+        }
+
+        GhostVisual[] array = visuals.ToArray();
+        foreach (var p in _passes)
+            p.Grid?.SetGhostVisuals(array);
+
+        _ghostCards.Retain(_suspend.Entries.Select(e => e.Pid));
+    }
+
+    private void ClearGhostVisuals()
+    {
+        _ghosts.Clear();
+        _ghostSignature = null;
+        GhostVisual[] empty = Array.Empty<GhostVisual>();
+        foreach (var p in _passes)
+            p.Grid?.SetGhostVisuals(empty);
+    }
+
+    /// <summary>
+    /// Saved screen rect to world rect under the current canvas camera — the
+    /// same conversion <see cref="SuspendService.ConsumeMatch"/> lands on, so
+    /// a ghost sits exactly where its window will come back.
+    /// </summary>
+    private WorldRect ScreenRectToWorld(WindowRect rect)
+    {
+        var (x, y) = _mainCanvas.ScreenToWorld(rect.X, rect.Y);
+        var (w, h) = _mainCanvas.ScreenToWorldSize(rect.W, rect.H);
+        return new WorldRect { X = x, Y = y, W = w, H = h };
+    }
+
     private void GoToWindow(IntPtr hWnd, WorldRect world)
     {
         if (_mainCanvas.IsCollapsed(hWnd))
@@ -1069,6 +1213,9 @@ internal sealed class OverviewManager : IDisposable, IOverviewController
         _inertiaTarget = null;
         _panningWatchdog.Stop();
         _panningWatchdog.Dispose();
+        _ghostTimer.Stop();
+        _ghostTimer.Dispose();
+        _ghostCards.Clear();
         foreach (var p in _passes)
         {
             p.Close();

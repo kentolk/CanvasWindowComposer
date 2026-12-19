@@ -62,7 +62,7 @@ internal sealed class TrayApp : ApplicationContext
         _wm = new WindowManager(_canvas, winApi, _config, _input, _clock, _vds, useAsyncProjection: true,
             rules: rulesStore, metadata: windowMetadata, positions: positionsStore,
             sessionRestore: _suspend.ConsumeMatch);
-        _overview = new OverviewManager(_canvas, _wm, winApi, _input, _config, _screens, windowMetadata);
+        _overview = new OverviewManager(_canvas, _wm, winApi, _input, _config, _screens, windowMetadata, _suspend);
         _overview.Warmup();
         _foreground = new ForegroundCoordinator(
             _canvas, _overview, _input, _clock, _screens, _config, winApi.GetForegroundWindow);
