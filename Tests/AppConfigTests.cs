@@ -114,7 +114,9 @@ public class AppConfigTests
         Assert.True(config.FollowFocusedWindows);
         Assert.False(config.EnableCursorPan);
         Assert.True(config.EnableFuzzyLauncher);
-        Assert.False(config.EnableHoldAndDive);
+        // On by default since 2026-12-19: the user reached for the dive
+        // gesture repeatedly and it was silently off in a fresh config.
+        Assert.True(config.EnableHoldAndDive);
         // On by default since the step-16 rework (peek rides the space-move
         // binding and needs no saved bookmark).
         Assert.True(config.EnableHoldToPeek);

@@ -95,10 +95,10 @@ internal interface IAppConfig
 
     /// <summary>
     /// Hold-and-dive (step 15): when on, holding the Alt+Q overview hotkey
-    /// past 180ms arms a dive — on release the camera dives into the target
+    /// past 300ms arms a dive — on release the camera dives into the target
     /// under the cursor (live window, ghost card, bookmark, working space, or
     /// the empty spot at zoom 1.0); a short tap stays the plain overview
-    /// toggle. Esc restores the pre-hold camera. Default false; persisted as
+    /// toggle. Esc restores the pre-hold camera. Default true; persisted as
     /// EnableHoldAndDive= in config.ini. Requires the Alt+Q hotkey itself
     /// (DisableZoomHotkey=false).
     /// </summary>
@@ -495,7 +495,7 @@ internal sealed class AppConfig : IAppConfig, IDisposable
         FollowFocusedWindows = GetBool(values, "FollowFocusedWindows", defaultValue: true);
         EnableCursorPan = GetBool(values, "EnableCursorPan", defaultValue: false);
         EnableFuzzyLauncher = GetBool(values, "EnableFuzzyLauncher", defaultValue: true);
-        EnableHoldAndDive = GetBool(values, "EnableHoldAndDive", defaultValue: false);
+        EnableHoldAndDive = GetBool(values, "EnableHoldAndDive", defaultValue: true);
         // Default on since the step-16 rework: the gesture now rides the
         // space-move binding and needs no saved bookmark, so "off by default"
         // only meant the feature never worked for anyone.
@@ -840,11 +840,11 @@ internal sealed class AppConfig : IAppConfig, IDisposable
 ; and quick commands. On by default.
 ;EnableFuzzyLauncher=true
 
-; Hold-and-dive (step 15): while on, holding Alt+Q past 180ms dives the
+; Hold-and-dive (step 15): while on, holding Alt+Q past 300ms dives the
 ; camera into the target under the cursor on release (window, ghost card,
 ; bookmark, working space, or empty spot); a short tap stays the plain
 ; overview toggle. Needs the Alt+Q hotkey (DisableZoomHotkey=false).
-;EnableHoldAndDive=false
+EnableHoldAndDive=true
 
 ; Hold-to-peek (step 16): while on, holding a space-move key (Shift+Alt+1-5)
 ; past PeekHoldDelayMs previews that working zone with a smooth camera flight
