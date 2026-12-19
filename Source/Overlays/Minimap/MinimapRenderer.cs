@@ -26,6 +26,15 @@ internal readonly record struct MinimapWindow(WorldRect Rect, int IconSlot);
 /// </summary>
 internal readonly record struct MinimapZone(double X, double Y, double W, double H, bool Active);
 
+/// <summary>One monitor outline in world space (== virtual-screen coords).</summary>
+internal readonly record struct MinimapMonitor(double X, double Y, double W, double H);
+
+/// <summary>One point marker: kind 0 = bookmark dot, kind 1 = Home crosshair.</summary>
+internal readonly record struct MinimapMarker(double X, double Y, int Kind);
+
+/// <summary>One suspended-window placeholder rect in world space.</summary>
+internal readonly record struct MinimapGhost(double X, double Y, double W, double H);
+
 internal sealed class MinimapRenderer
  : IDisposable
 {
@@ -37,8 +46,8 @@ internal sealed class MinimapRenderer
     // Up to 256 windows shown. Anything past that is dropped silently — a
     // minimap that dense isn't useful anyway.
     private const int WindowBufferCapacity = 32700;
-    // float2 mn, float2 mx, float pinned, float iconSlot
-    private const int WindowStructBytes = 24;
+    // float2 mn, float2 mx, float pinned, float iconSlot, float cluster
+    private const int WindowStructBytes = 28;
     private const int WindowStructFloats = WindowStructBytes / 4;
 
     // Working Space zones: one 1px-bordered rect each.
@@ -46,6 +55,24 @@ internal sealed class MinimapRenderer
     // float2 mn, float2 mx, float active
     private const int ZoneStructBytes = 20;
     private const int ZoneStructFloats = ZoneStructBytes / 4;
+
+    // Monitor outlines: one 1px-bordered rect each.
+    private const int MonitorBufferCapacity = 16;
+    // float2 mn, float2 mx
+    private const int MonitorStructBytes = 16;
+    private const int MonitorStructFloats = MonitorStructBytes / 4;
+
+    // Point markers (bookmarks, Home).
+    private const int MarkerBufferCapacity = 32;
+    // float2 pos, float kind
+    private const int MarkerStructBytes = 12;
+    private const int MarkerStructFloats = MarkerStructBytes / 4;
+
+    // Suspended-window placeholder rects.
+    private const int GhostBufferCapacity = 64;
+    // float2 mn, float2 mx
+    private const int GhostStructBytes = 16;
+    private const int GhostStructFloats = GhostStructBytes / 4;
 
     /// <summary>Edge length of one icon in the atlas, in pixels.</summary>
     public const int IconPx = 16;
@@ -68,6 +95,12 @@ internal sealed class MinimapRenderer
     private ID3D11ShaderResourceView? _windowsSrv;
     private ID3D11Buffer? _zonesBuffer;
     private ID3D11ShaderResourceView? _zonesSrv;
+    private ID3D11Buffer? _monitorsBuffer;
+    private ID3D11ShaderResourceView? _monitorsSrv;
+    private ID3D11Buffer? _markersBuffer;
+    private ID3D11ShaderResourceView? _markersSrv;
+    private ID3D11Buffer? _ghostsBuffer;
+    private ID3D11ShaderResourceView? _ghostsSrv;
     private ID3D11Texture2D? _iconAtlas;
     private ID3D11ShaderResourceView? _iconAtlasSrv;
     private ID3D11SamplerState? _iconSampler;
@@ -80,13 +113,14 @@ internal sealed class MinimapRenderer
         public float ScreenW, ScreenH;
         public float MapOriginX, MapOriginY;
         public float MapW, MapH;
-        public int WindowCount;
-        public int _pad0;
-        public int ZoneCount;
-        public int _pad1;
+        public int WindowCount;   // 24
+        public int MonitorCount;  // 28
+        public int ZoneCount;     // 32
+        public int MarkerCount;   // 36
+        public int GhostCount;    // 40
         // HLSL packs float4 viewportRect at offset 48 (16-byte alignment after
-        // 40 bytes of scalars); C# sequential layout would place it at 40.
-        public float _vpPad0, _vpPad1;
+        // the 44 bytes of scalars); C# sequential layout would place it at 44.
+        public float _vpPad0;
         public float ViewportMinX, ViewportMinY, ViewportMaxX, ViewportMaxY;
     }
 
@@ -118,11 +152,12 @@ cbuffer MinimapCB : register(b0)
     float mapOriginY;
     float mapW;
     float mapH;
-    int windowCount;
-    int _pad0;
-    int zoneCount;
-    int _pad1;
-    float4 viewportRect; // minX, minY, maxX, maxY in map-local pixels
+    int windowCount;   // offset 24
+    int monitorCount;  // offset 28
+    int zoneCount;     // offset 32
+    int markerCount;   // offset 36
+    int ghostCount;    // offset 40
+    float4 viewportRect; // minX, minY, maxX, maxY in map-local pixels (offset 48)
 };
 
 struct MapRect
@@ -131,6 +166,7 @@ struct MapRect
     float2 mx;
     float  pinned;
     float  iconSlot; // index into the icon atlas, negative when unknown
+    float  cluster;  // 1 while the window is a member of the active drag cluster
 };
 
 struct MapZone
@@ -140,8 +176,29 @@ struct MapZone
     float  active; // 1 when this zone holds the viewport center
 };
 
+struct MapMonitor
+{
+    float2 mn;
+    float2 mx;
+};
+
+struct MapMarker
+{
+    float2 pos;
+    float  kind; // 0 = bookmark dot, 1 = Home crosshair
+};
+
+struct MapGhost
+{
+    float2 mn;
+    float2 mx;
+};
+
 StructuredBuffer<MapRect> windows : register(t0);
 StructuredBuffer<MapZone> zones : register(t2);
+StructuredBuffer<MapMonitor> monitors : register(t3);
+StructuredBuffer<MapMarker> markers : register(t4);
+StructuredBuffer<MapGhost> ghosts : register(t5);
 
 Texture2D iconAtlas : register(t1);
 SamplerState iconSampler : register(s0);
@@ -213,6 +270,10 @@ float4 PSMain(VSOut input) : SV_Target
         // discover by wondering why one window refuses to move.
         float3 pinFill = float3(1.0, 0.32, 0.32) * 0.55;
         float3 pinEdge = float3(1.0, 0.45, 0.42);
+        // Active drag-cluster members get a bright amber treatment so a
+        // multi-window drag is obvious on the map, not just on screen.
+        float3 clusterFill = float3(1.0, 0.84, 0.35) * 0.65;
+        float3 clusterEdge = float3(1.0, 0.93, 0.60);
         for (int i = 0; i < windowCount; i++)
         {
             MapRect w = windows[i];
@@ -220,8 +281,10 @@ float4 PSMain(VSOut input) : SV_Target
             if (sd >= 0.5) continue; // fully outside this window (with AA margin)
             float f = 1.0 - smoothstep(-0.5, 0.5, sd);
             float e = 1.0 - smoothstep(0.0, 1.5, abs(sd + 0.75));
-            float3 fill = w.pinned > 0.5 ? pinFill : winFill;
-            float3 edge = w.pinned > 0.5 ? pinEdge : winEdge;
+            float3 fill = w.cluster > 0.5 ? clusterFill
+                        : (w.pinned > 0.5 ? pinFill : winFill);
+            float3 edge = w.cluster > 0.5 ? clusterEdge
+                        : (w.pinned > 0.5 ? pinEdge : winEdge);
             color = lerp(color, lerp(fill, edge, e), f);
 
             // App icon, centred. Below ~10px of window there is no room for it
@@ -245,6 +308,20 @@ float4 PSMain(VSOut input) : SV_Target
 
         }
 
+        // Suspended-window placeholders: dim dashed outline. The dash phase
+        // runs along the diagonal so the pattern reads on every edge.
+        float3 ghostEdge = float3(0.62, 0.62, 0.68);
+        for (int g = 0; g < ghostCount; g++)
+        {
+            MapGhost gh = ghosts[g];
+            float sd = sdfRoundedRect(mapPos, gh.mn, gh.mx, 0.0);
+            if (abs(sd) < 0.5)
+            {
+                float dash = step(0.5, frac((mapPos.x + mapPos.y) * 0.12));
+                color = lerp(color, ghostEdge, dash * 0.8);
+            }
+        }
+
         // Working Space zone borders: crisp 1px lines. The CPU snaps each
         // rect's edges to half-pixel centers, so the |sd| < 0.5 band lands
         // on exactly one pixel row/column with no anti-aliasing blur.
@@ -256,6 +333,34 @@ float4 PSMain(VSOut input) : SV_Target
             float sd = sdfRoundedRect(mapPos, zone.mn, zone.mx, 0.0);
             if (abs(sd) < 0.5)
                 color = zone.active > 0.5 ? zoneEdgeActive : zoneEdge;
+        }
+
+        // Monitor outlines: crisp 1px lines, same half-pixel snapping.
+        float3 monitorEdge = float3(0.48, 0.55, 0.68);
+        for (int m = 0; m < monitorCount; m++)
+        {
+            MapMonitor mon = monitors[m];
+            float sd = sdfRoundedRect(mapPos, mon.mn, mon.mx, 0.0);
+            if (abs(sd) < 0.5)
+                color = monitorEdge;
+        }
+
+        // Bookmark dots (amber) and the Home crosshair (cyan).
+        for (int k = 0; k < markerCount; k++)
+        {
+            MapMarker mk = markers[k];
+            float2 d = mapPos - mk.pos;
+            if (mk.kind < 0.5)
+            {
+                if (length(d) < 3.0)
+                    color = float3(1.0, 0.76, 0.25);
+            }
+            else if (length(d) < 2.5 ||
+                     (abs(d.x) < 0.75 && abs(d.y) < 5.0) ||
+                     (abs(d.y) < 0.75 && abs(d.x) < 5.0))
+            {
+                color = float3(0.35, 0.85, 1.0);
+            }
         }
 
         // Viewport outline (sharp corners).
@@ -312,6 +417,7 @@ float4 PSMain(VSOut input) : SV_Target
         CreateConstantBuffer();
         CreateWindowsBuffer();
         CreateZonesBuffer();
+        CreateOverlayBuffers();
         CreateIconAtlas();
 
         return true;
@@ -341,48 +447,43 @@ float4 PSMain(VSOut input) : SV_Target
             CpuAccessFlags.Write));
     }
 
-    private void CreateWindowsBuffer()
+    private static (ID3D11Buffer Buffer, ID3D11ShaderResourceView Srv) CreateStructuredBuffer(
+        ID3D11Device device, int capacity, int strideBytes)
     {
-        var desc = new BufferDescription
+        var buffer = device.CreateBuffer(new BufferDescription
         {
-            ByteWidth = (uint)(WindowBufferCapacity * WindowStructBytes),
+            ByteWidth = (uint)(capacity * strideBytes),
             BindFlags = BindFlags.ShaderResource,
             Usage = ResourceUsage.Dynamic,
             CPUAccessFlags = CpuAccessFlags.Write,
             MiscFlags = ResourceOptionFlags.BufferStructured,
-            StructureByteStride = (uint)WindowStructBytes
-        };
-        _windowsBuffer = _device!.CreateBuffer(desc);
-
-        var srvDesc = new ShaderResourceViewDescription
+            StructureByteStride = (uint)strideBytes
+        });
+        var srv = device.CreateShaderResourceView(buffer, new ShaderResourceViewDescription
         {
             Format = Format.Unknown,
             ViewDimension = ShaderResourceViewDimension.Buffer,
-            Buffer = new BufferShaderResourceView { FirstElement = 0, NumElements = (uint)WindowBufferCapacity }
-        };
-        _windowsSrv = _device.CreateShaderResourceView(_windowsBuffer, srvDesc);
+            Buffer = new BufferShaderResourceView { FirstElement = 0, NumElements = (uint)capacity }
+        });
+        return (buffer, srv);
     }
 
-    private void CreateZonesBuffer()
-    {
-        var desc = new BufferDescription
-        {
-            ByteWidth = (uint)(ZoneBufferCapacity * ZoneStructBytes),
-            BindFlags = BindFlags.ShaderResource,
-            Usage = ResourceUsage.Dynamic,
-            CPUAccessFlags = CpuAccessFlags.Write,
-            MiscFlags = ResourceOptionFlags.BufferStructured,
-            StructureByteStride = (uint)ZoneStructBytes
-        };
-        _zonesBuffer = _device!.CreateBuffer(desc);
+    private void CreateWindowsBuffer()
+        => (_windowsBuffer, _windowsSrv) = CreateStructuredBuffer(
+            _device!, WindowBufferCapacity, WindowStructBytes);
 
-        var srvDesc = new ShaderResourceViewDescription
-        {
-            Format = Format.Unknown,
-            ViewDimension = ShaderResourceViewDimension.Buffer,
-            Buffer = new BufferShaderResourceView { FirstElement = 0, NumElements = (uint)ZoneBufferCapacity }
-        };
-        _zonesSrv = _device.CreateShaderResourceView(_zonesBuffer, srvDesc);
+    private void CreateZonesBuffer()
+        => (_zonesBuffer, _zonesSrv) = CreateStructuredBuffer(
+            _device!, ZoneBufferCapacity, ZoneStructBytes);
+
+    private void CreateOverlayBuffers()
+    {
+        (_monitorsBuffer, _monitorsSrv) = CreateStructuredBuffer(
+            _device!, MonitorBufferCapacity, MonitorStructBytes);
+        (_markersBuffer, _markersSrv) = CreateStructuredBuffer(
+            _device!, MarkerBufferCapacity, MarkerStructBytes);
+        (_ghostsBuffer, _ghostsSrv) = CreateStructuredBuffer(
+            _device!, GhostBufferCapacity, GhostStructBytes);
     }
 
     private void CreateIconAtlas()
@@ -473,56 +574,73 @@ float4 PSMain(VSOut input) : SV_Target
     private readonly float[] _zoneRects = new float[ZoneBufferCapacity * ZoneStructFloats];
     private readonly object _zonesLock = new();
 
+    private volatile int _monitorCount;
+    private readonly float[] _monitorRects = new float[MonitorBufferCapacity * MonitorStructFloats];
+    private readonly object _monitorsLock = new();
+
+    private volatile int _markerCount;
+    private readonly float[] _markerRects = new float[MarkerBufferCapacity * MarkerStructFloats];
+    private readonly object _markersLock = new();
+
+    private volatile int _ghostCount;
+    private readonly float[] _ghostRects = new float[GhostBufferCapacity * GhostStructFloats];
+    private readonly object _ghostsLock = new();
+
+    // Scratch for the frame's extra rects (monitors + ghosts), refilled per snapshot.
+    private readonly List<(double x, double y, double w, double h)> _frameExtras = new();
+
     /// <summary>
     /// Project the canvas into map-pixel rects and hand them to the renderer.
     /// Called from the UI thread; the render thread picks up the new data on
     /// the next vsync. <paramref name="windows"/> should be topmost-first so
-    /// the shader's first-hit wins matches OS z-order.
+    /// the shader's first-hit wins matches OS z-order. All projections run
+    /// through <see cref="MinimapMapTransform"/> so the interactive overlay's
+    /// hit-testing uses the exact same mapping.
     /// </summary>
     public void UpdateSnapshot(
         IReadOnlyList<MinimapWindow> windows,
         IReadOnlyList<MinimapZone>? zones,
         (double minX, double minY, double maxX, double maxY)? extents,
         (double x, double y, double w, double h) viewport,
+        IReadOnlyList<MinimapMonitor>? monitors = null,
+        IReadOnlyList<MinimapMarker>? markers = null,
+        IReadOnlyList<MinimapGhost>? ghosts = null,
+        IReadOnlyList<WorldRect>? clusterRects = null,
         double extentsPadding = 0.10,
         int minRectSizePx = 2)
     {
-        // Frame = extents ∪ viewport, padded. If there are no windows yet,
-        // viewport alone defines the frame.
-        double minX = viewport.x;
-        double minY = viewport.y;
-        double maxX = viewport.x + viewport.w;
-        double maxY = viewport.y + viewport.h;
-        if (extents is var (eMinX, eMinY, eMaxX, eMaxY))
-        {
-            minX = Math.Min(minX, eMinX);
-            minY = Math.Min(minY, eMinY);
-            maxX = Math.Max(maxX, eMaxX);
-            maxY = Math.Max(maxY, eMaxY);
-        }
+        // Frame = extents U viewport U monitors U ghosts, padded. If there are
+        // no windows yet, viewport alone defines the frame. Monitors and ghosts
+        // join the frame so their marks never fall outside the map area;
+        // bookmark/Home markers stay pure point hints and do not stretch it.
+        _frameExtras.Clear();
+        if (monitors != null)
+            foreach (var m in monitors)
+                _frameExtras.Add((m.X, m.Y, m.W, m.H));
+        if (ghosts != null)
+            foreach (var g in ghosts)
+                _frameExtras.Add((g.X, g.Y, g.W, g.H));
 
-        double worldW = maxX - minX;
-        double worldH = maxY - minY;
-        minX -= worldW * extentsPadding; maxX += worldW * extentsPadding;
-        minY -= worldH * extentsPadding; maxY += worldH * extentsPadding;
-        worldW = maxX - minX;
-        worldH = maxY - minY;
-
-        if (worldW < 1 || worldH < 1)
+        if (!MinimapMapTransform.TryCreate(
+                viewport, extents,
+                _frameExtras.Count > 0 ? _frameExtras : null,
+                _mapW, _mapH,
+                out MinimapMapTransform t, extentsPadding))
         {
             _windowCount = 0;
             _zoneCount = 0;
+            _monitorCount = 0;
+            _markerCount = 0;
+            _ghostCount = 0;
             return;
         }
 
-        double scale = Math.Min((_mapW - 2) / worldW, (_mapH - 2) / worldH);
-        double offX = (_mapW - worldW * scale) / 2;
-        double offY = (_mapH - worldH * scale) / 2;
-
-        _vpMinX = (float)(offX + (viewport.x - minX) * scale);
-        _vpMinY = (float)(offY + (viewport.y - minY) * scale);
-        _vpMaxX = (float)(offX + (viewport.x + viewport.w - minX) * scale);
-        _vpMaxY = (float)(offY + (viewport.y + viewport.h - minY) * scale);
+        var (vpMinX, vpMinY) = t.ToMap(viewport.x, viewport.y);
+        var (vpMaxX, vpMaxY) = t.ToMap(viewport.x + viewport.w, viewport.y + viewport.h);
+        _vpMinX = (float)vpMinX;
+        _vpMinY = (float)vpMinY;
+        _vpMaxX = (float)vpMaxX;
+        _vpMaxY = (float)vpMaxY;
 
         lock (_windowsLock)
         {
@@ -533,10 +651,11 @@ float4 PSMain(VSOut input) : SV_Target
                 var w = entry.Rect;
                 if (w.State != WindowState.Normal) continue;
 
-                float mnX = (float)(offX + (w.X - minX) * scale);
-                float mnY = (float)(offY + (w.Y - minY) * scale);
-                float mxX = (float)(offX + (w.X + w.W - minX) * scale);
-                float mxY = (float)(offY + (w.Y + w.H - minY) * scale);
+                var (mnXd, mnYd, mxXd, mxYd) = t.ToMapRect(w.X, w.Y, w.W, w.H);
+                float mnX = (float)mnXd;
+                float mnY = (float)mnYd;
+                float mxX = (float)mxXd;
+                float mxY = (float)mxYd;
 
                 if (mxX - mnX < minRectSizePx) mxX = mnX + minRectSizePx;
                 if (mxY - mnY < minRectSizePx) mxY = mnY + minRectSizePx;
@@ -548,6 +667,7 @@ float4 PSMain(VSOut input) : SV_Target
                 _windowRects[o + 3] = mxY;
                 _windowRects[o + 4] = w.PinnedToScreen ? 1f : 0f;
                 _windowRects[o + 5] = entry.IconSlot;
+                _windowRects[o + 6] = MinimapMapTransform.IsInCluster(w, clusterRects) ? 1f : 0f;
                 count++;
 
             }
@@ -566,16 +686,79 @@ float4 PSMain(VSOut input) : SV_Target
                     // Snap edges to half-pixel centers: pixel centers sit at
                     // integer+0.5, so a border snapped here renders as a crisp
                     // 1px line instead of a blurred 2px one.
+                    var (zmnX, zmnY) = t.ToMap(z.X, z.Y);
+                    var (zmxX, zmxY) = t.ToMap(z.X + z.W, z.Y + z.H);
                     int o = count * ZoneStructFloats;
-                    _zoneRects[o]     = (float)(Math.Floor(offX + (z.X - minX) * scale) + 0.5);
-                    _zoneRects[o + 1] = (float)(Math.Floor(offY + (z.Y - minY) * scale) + 0.5);
-                    _zoneRects[o + 2] = (float)(Math.Floor(offX + (z.X + z.W - minX) * scale) + 0.5);
-                    _zoneRects[o + 3] = (float)(Math.Floor(offY + (z.Y + z.H - minY) * scale) + 0.5);
+                    _zoneRects[o]     = (float)(Math.Floor(zmnX) + 0.5);
+                    _zoneRects[o + 1] = (float)(Math.Floor(zmnY) + 0.5);
+                    _zoneRects[o + 2] = (float)(Math.Floor(zmxX) + 0.5);
+                    _zoneRects[o + 3] = (float)(Math.Floor(zmxY) + 0.5);
                     _zoneRects[o + 4] = z.Active ? 1f : 0f;
                     count++;
                 }
             }
             _zoneCount = count;
+        }
+
+        lock (_monitorsLock)
+        {
+            int count = 0;
+            if (monitors != null)
+            {
+                foreach (var m in monitors)
+                {
+                    if (count >= MonitorBufferCapacity) break;
+                    var (mnX, mnY) = t.ToMap(m.X, m.Y);
+                    var (mxX, mxY) = t.ToMap(m.X + m.W, m.Y + m.H);
+                    int o = count * MonitorStructFloats;
+                    _monitorRects[o]     = (float)(Math.Floor(mnX) + 0.5);
+                    _monitorRects[o + 1] = (float)(Math.Floor(mnY) + 0.5);
+                    _monitorRects[o + 2] = (float)(Math.Floor(mxX) + 0.5);
+                    _monitorRects[o + 3] = (float)(Math.Floor(mxY) + 0.5);
+                    count++;
+                }
+            }
+            _monitorCount = count;
+        }
+
+        lock (_markersLock)
+        {
+            int count = 0;
+            if (markers != null)
+            {
+                foreach (var mk in markers)
+                {
+                    if (count >= MarkerBufferCapacity) break;
+                    var (mx, my) = t.ToMap(mk.X, mk.Y);
+                    int o = count * MarkerStructFloats;
+                    _markerRects[o]     = (float)mx;
+                    _markerRects[o + 1] = (float)my;
+                    _markerRects[o + 2] = mk.Kind;
+                    count++;
+                }
+            }
+            _markerCount = count;
+        }
+
+        lock (_ghostsLock)
+        {
+            int count = 0;
+            if (ghosts != null)
+            {
+                foreach (var g in ghosts)
+                {
+                    if (count >= GhostBufferCapacity) break;
+                    var (mnX, mnY) = t.ToMap(g.X, g.Y);
+                    var (mxX, mxY) = t.ToMap(g.X + g.W, g.Y + g.H);
+                    int o = count * GhostStructFloats;
+                    _ghostRects[o]     = (float)(Math.Floor(mnX) + 0.5);
+                    _ghostRects[o + 1] = (float)(Math.Floor(mnY) + 0.5);
+                    _ghostRects[o + 2] = (float)(Math.Floor(mxX) + 0.5);
+                    _ghostRects[o + 3] = (float)(Math.Floor(mxY) + 0.5);
+                    count++;
+                }
+            }
+            _ghostCount = count;
         }
     }
 
@@ -672,7 +855,10 @@ float4 PSMain(VSOut input) : SV_Target
             MapW = _mapW,
             MapH = _mapH,
             WindowCount = _windowCount,
+            MonitorCount = _monitorCount,
             ZoneCount = _zoneCount,
+            MarkerCount = _markerCount,
+            GhostCount = _ghostCount,
             ViewportMinX = _vpMinX,
             ViewportMinY = _vpMinY,
             ViewportMaxX = _vpMaxX,
@@ -702,6 +888,36 @@ float4 PSMain(VSOut input) : SV_Target
             _context.Unmap(_zonesBuffer!);
         }
 
+        if (_monitorCount > 0)
+        {
+            var mapped = _context.Map(_monitorsBuffer!, MapMode.WriteDiscard);
+            lock (_monitorsLock)
+            {
+                Marshal.Copy(_monitorRects, 0, mapped.DataPointer, _monitorCount * MonitorStructFloats);
+            }
+            _context.Unmap(_monitorsBuffer!);
+        }
+
+        if (_markerCount > 0)
+        {
+            var mapped = _context.Map(_markersBuffer!, MapMode.WriteDiscard);
+            lock (_markersLock)
+            {
+                Marshal.Copy(_markerRects, 0, mapped.DataPointer, _markerCount * MarkerStructFloats);
+            }
+            _context.Unmap(_markersBuffer!);
+        }
+
+        if (_ghostCount > 0)
+        {
+            var mapped = _context.Map(_ghostsBuffer!, MapMode.WriteDiscard);
+            lock (_ghostsLock)
+            {
+                Marshal.Copy(_ghostRects, 0, mapped.DataPointer, _ghostCount * GhostStructFloats);
+            }
+            _context.Unmap(_ghostsBuffer!);
+        }
+
         DrainIconUploads();
 
         _context.OMSetRenderTargets(_rtv!);
@@ -714,6 +930,9 @@ float4 PSMain(VSOut input) : SV_Target
         _context.PSSetShaderResource(0, _windowsSrv!);
         _context.PSSetShaderResource(1, _iconAtlasSrv!);
         _context.PSSetShaderResource(2, _zonesSrv!);
+        _context.PSSetShaderResource(3, _monitorsSrv!);
+        _context.PSSetShaderResource(4, _markersSrv!);
+        _context.PSSetShaderResource(5, _ghostsSrv!);
         _context.PSSetSampler(0, _iconSampler!);
 
         _context.IASetPrimitiveTopology(PrimitiveTopology.TriangleList);
@@ -749,6 +968,12 @@ float4 PSMain(VSOut input) : SV_Target
         _windowsBuffer?.Dispose();
         _zonesSrv?.Dispose();
         _zonesBuffer?.Dispose();
+        _monitorsSrv?.Dispose();
+        _monitorsBuffer?.Dispose();
+        _markersSrv?.Dispose();
+        _markersBuffer?.Dispose();
+        _ghostsSrv?.Dispose();
+        _ghostsBuffer?.Dispose();
 
         _pixelShader?.Dispose();
         _vertexShader?.Dispose();

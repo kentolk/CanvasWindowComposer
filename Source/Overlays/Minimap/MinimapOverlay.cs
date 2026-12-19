@@ -35,6 +35,10 @@ internal sealed class MinimapOverlay : Form
     private readonly IInputRouter _input;
     private readonly DesktopStateCache _desktops;
     private readonly IScreens _screens;
+    private readonly IWindowApi _win32;
+    private readonly WindowManager? _wm;
+    private readonly WindowPositionStore? _positions;
+    private readonly SuspendService? _suspend;
 
     private readonly MinimapRenderer _renderer = new();
     private readonly Action _applyFadeOnUi;
@@ -52,6 +56,24 @@ internal sealed class MinimapOverlay : Form
     private readonly List<MinimapWindow> _snapshot = new();
     private static readonly Comparison<(IntPtr HWnd, WorldRect Rect)> ZOrderDescending =
         (a, b) => b.Rect.ZOrder.CompareTo(a.Rect.ZOrder);
+
+    // Scratch lists for the enhanced snapshot content, refilled per snapshot.
+    private readonly List<MinimapMonitor> _monitors = new();
+    private readonly List<MinimapMarker> _markers = new();
+    private readonly List<MinimapGhost> _ghosts = new();
+    private readonly List<(double x, double y, double w, double h)> _frameExtras = new();
+
+    // Last projection the renderer drew with — hit-testing and drag deltas
+    // must use exactly the mapping that produced the visible rects.
+    private MinimapMapTransform _transform;
+    private bool _hasTransform;
+
+    // Interactive mode: the map takes mouse input instead of being
+    // click-through. LMB drag moves a window, MMB closes one.
+    private bool _interactive;
+    private IntPtr _dragHWnd;
+    private double _dragStartMapX, _dragStartMapY;
+    private double _dragOrigX, _dragOrigY;
 
     private readonly IconSlotCache _iconSlots;
     private readonly WorkspaceManager? _workspaces;
@@ -74,12 +96,18 @@ internal sealed class MinimapOverlay : Form
     }
 
     public MinimapOverlay(Canvas canvas, IInputRouter input, DesktopStateCache desktops,
-        IWindowApi win32, IScreens? screens = null, WorkspaceManager? workspaces = null)
+        IWindowApi win32, IScreens? screens = null, WorkspaceManager? workspaces = null,
+        WindowManager? wm = null, WindowPositionStore? positions = null,
+        SuspendService? suspend = null)
     {
         _canvas = canvas;
         _input = input;
         _desktops = desktops;
         _workspaces = workspaces;
+        _win32 = win32;
+        _wm = wm;
+        _positions = positions;
+        _suspend = suspend;
         _iconSlots = new IconSlotCache(
             win32, MinimapRenderer.IconSlotCount, MinimapRenderer.IconPx, _renderer.SetIcon);
 
@@ -102,6 +130,7 @@ internal sealed class MinimapOverlay : Form
         canvas.MaximizeChanged    += OnCanvasWindowVisualChanged;
         canvas.PinnedChanged      += OnCanvasWindowVisualChanged;
         canvas.FrontChanged       += OnCanvasFrontChanged;
+        canvas.SnapVisualsChanged += OnSnapVisualsChanged;
         _input.DragStarted        += BringToFront;
         _desktops.AfterStateLoaded += NotifyCanvasChanged;
         canvas.WindowRemoved      += OnCanvasWindowRemoved;
@@ -142,6 +171,132 @@ internal sealed class MinimapOverlay : Form
         RebuildSnapshot();
     }
 
+    // ==================== INTERACTIVE MODE ====================
+
+    /// <summary>True while the map takes mouse input instead of being click-through.</summary>
+    public bool Interactive => _interactive;
+
+    public void ToggleInteractive() => SetInteractive(!_interactive);
+
+    public void SetInteractive(bool interactive)
+    {
+        if (_interactive == interactive) return;
+        _interactive = interactive;
+        if (!interactive) EndDrag();
+
+        if (interactive)
+        {
+            // First: NotifyCanvasChanged forces the HWND into existence, so the
+            // style toggle below has a window to act on. Also never sit hidden
+            // while interactive — the user just asked to click it.
+            NotifyCanvasChanged();
+            ApplyClickThroughStyle();
+            if (Opacity != MinimapOpacity)
+            {
+                Opacity = MinimapOpacity;
+                _lastAppliedOpacity = MinimapOpacity;
+            }
+        }
+        else
+        {
+            ApplyClickThroughStyle();
+            // Restart the fade clock so the map retires like it always did.
+            _touchTicks = Environment.TickCount64;
+        }
+    }
+
+    /// <summary>
+    /// Adds or removes WS_EX_TRANSPARENT so the form either passes clicks
+    /// through to the desktop or receives them. The style only sticks with a
+    /// frame-changed repaint.
+    /// </summary>
+    private void ApplyClickThroughStyle()
+    {
+        if (!IsHandleCreated || IsDisposed) return;
+        int ex = PInvoke.GetWindowLong((HWND)Handle, WINDOW_LONG_PTR_INDEX.GWL_EXSTYLE);
+        int wanted = _interactive ? ex & ~WS_EX_TRANSPARENT : ex | WS_EX_TRANSPARENT;
+        if (wanted == ex) return;
+        _ = PInvoke.SetWindowLong((HWND)Handle, WINDOW_LONG_PTR_INDEX.GWL_EXSTYLE, wanted);
+        PInvoke.SetWindowPos((HWND)Handle, HWND.Null, 0, 0, 0, 0,
+            SET_WINDOW_POS_FLAGS.SWP_NOMOVE | SET_WINDOW_POS_FLAGS.SWP_NOSIZE
+            | SET_WINDOW_POS_FLAGS.SWP_NOZORDER | SET_WINDOW_POS_FLAGS.SWP_NOACTIVATE
+            | SET_WINDOW_POS_FLAGS.SWP_FRAMECHANGED);
+    }
+
+    protected override void OnMouseDown(MouseEventArgs e)
+    {
+        base.OnMouseDown(e);
+        if (!_interactive) return;
+
+        if (e.Button == MouseButtons.Middle)
+        {
+            IntPtr hit = HitTestWindow(e.X, e.Y);
+            if (hit != IntPtr.Zero) _win32.CloseWindow(hit);
+            return;
+        }
+
+        if (e.Button != MouseButtons.Left) return;
+        IntPtr hWnd = HitTestWindow(e.X, e.Y);
+        if (hWnd == IntPtr.Zero || !_canvas.Windows.TryGetValue(hWnd, out var world)) return;
+        // Pinned windows do not move with the canvas; dragging their map rect
+        // would only desync it from the screen.
+        if (world.PinnedToScreen) return;
+
+        _dragHWnd = hWnd;
+        (_dragStartMapX, _dragStartMapY) = (e.X - InnerPadding, e.Y - InnerPadding);
+        _dragOrigX = world.X;
+        _dragOrigY = world.Y;
+        Capture = true;
+    }
+
+    protected override void OnMouseMove(MouseEventArgs e)
+    {
+        base.OnMouseMove(e);
+        if (_dragHWnd == IntPtr.Zero) return;
+        if (!_canvas.Windows.TryGetValue(_dragHWnd, out var world) || !_hasTransform)
+        {
+            EndDrag();
+            return;
+        }
+
+        // Map pixels are uniform-scale world deltas; mirror the overview's
+        // "screen delta / zoom" move math in map space.
+        double dx = (e.X - InnerPadding - _dragStartMapX) / _transform.Scale;
+        double dy = (e.Y - InnerPadding - _dragStartMapY) / _transform.Scale;
+        _canvas.SetWindow(_dragHWnd, _dragOrigX + dx, _dragOrigY + dy, world.W, world.H);
+        _wm?.ReprojectWindow(_dragHWnd);
+        NotifyCanvasChanged();
+    }
+
+    protected override void OnMouseUp(MouseEventArgs e)
+    {
+        base.OnMouseUp(e);
+        if (_dragHWnd != IntPtr.Zero) EndDrag();
+    }
+
+    private void EndDrag()
+    {
+        _dragHWnd = IntPtr.Zero;
+        Capture = false;
+    }
+
+    /// <summary>
+    /// Topmost window under a client point, resolved through the last drawn
+    /// transform. _orderedWindows is z-order descending, so first hit wins.
+    /// </summary>
+    private IntPtr HitTestWindow(int clientX, int clientY)
+    {
+        if (!_hasTransform || _transform.Scale <= 0) return IntPtr.Zero;
+        var (wx, wy) = _transform.ToWorld(clientX - InnerPadding, clientY - InnerPadding);
+        foreach (var (hWnd, rect) in _orderedWindows)
+        {
+            if (wx >= rect.X && wx < rect.X + rect.W &&
+                wy >= rect.Y && wy < rect.Y + rect.H)
+                return hWnd;
+        }
+        return IntPtr.Zero;
+    }
+
     private void RebuildSnapshot()
     {
         _orderedWindows.Clear();
@@ -162,6 +317,7 @@ internal sealed class MinimapOverlay : Form
 
         var primary = _screens.PrimaryBounds;
         var viewport = _canvas.GetViewport(primary.Width, primary.Height);
+        var extents = _canvas.GetWorldExtents();
 
         List<MinimapZone>? zones = null;
         if (_workspaces != null)
@@ -179,7 +335,46 @@ internal sealed class MinimapOverlay : Form
             }
         }
 
-        _renderer.UpdateSnapshot(_snapshot, zones, _canvas.GetWorldExtents(), viewport);
+        _monitors.Clear();
+        foreach (var b in _screens.AllBounds)
+            _monitors.Add(new MinimapMonitor(b.X, b.Y, b.Width, b.Height));
+
+        _markers.Clear();
+        if (_positions != null)
+        {
+            foreach (CameraPoint bookmark in _positions.Bookmarks.Values)
+                _markers.Add(new MinimapMarker(bookmark.X, bookmark.Y, 0));
+            CameraPoint home = _positions.Home;
+            _markers.Add(new MinimapMarker(home.X, home.Y, 1));
+        }
+
+        _ghosts.Clear();
+        if (_suspend != null)
+        {
+            // Suspended entries store the screen rect they held; convert under
+            // the current camera — the same landing spot ConsumeMatch uses.
+            foreach (SuspendedWindowEntry entry in _suspend.Entries)
+            {
+                var (gx, gy) = _canvas.ScreenToWorld(entry.Rect.X, entry.Rect.Y);
+                var (gw, gh) = _canvas.ScreenToWorldSize(entry.Rect.W, entry.Rect.H);
+                _ghosts.Add(new MinimapGhost(gx, gy, gw, gh));
+            }
+        }
+
+        // Mirrors the renderer's frame inputs exactly, so hit-testing and drag
+        // deltas agree with the mapping that produced the drawn rects.
+        _frameExtras.Clear();
+        foreach (MinimapMonitor m in _monitors)
+            _frameExtras.Add((m.X, m.Y, m.W, m.H));
+        foreach (MinimapGhost g in _ghosts)
+            _frameExtras.Add((g.X, g.Y, g.W, g.H));
+        _hasTransform = MinimapMapTransform.TryCreate(
+            viewport, extents,
+            _frameExtras.Count > 0 ? _frameExtras : null,
+            MapWidth, MapHeight, out _transform);
+
+        _renderer.UpdateSnapshot(_snapshot, zones, extents, viewport,
+            _monitors, _markers, _ghosts, _canvas.ActiveClusterRects);
     }
 
     private void EnsureRendererInitialized()
@@ -220,6 +415,17 @@ internal sealed class MinimapOverlay : Form
         _fadeUpdateQueued = 0;
         if (IsDisposed) return;
 
+        // Interactive mode never fades or hides: the user is actively using it.
+        if (_interactive)
+        {
+            if (Opacity != MinimapOpacity)
+            {
+                Opacity = MinimapOpacity;
+                _lastAppliedOpacity = MinimapOpacity;
+            }
+            return;
+        }
+
         long elapsed = Environment.TickCount64 - _touchTicks;
         double fadeProgress = Math.Clamp((elapsed - HoldMs) / (double)FadeMs, 0.0, 1.0);
         double target = MinimapOpacity * (1.0 - fadeProgress);
@@ -251,6 +457,10 @@ internal sealed class MinimapOverlay : Form
 
     private void OnCanvasFrontChanged(IntPtr _) => RefreshSnapshotIfVisible();
 
+    // Cluster membership changes during Alt+drag gestures; refresh highlights
+    // without waking a hidden minimap, same policy as FrontChanged.
+    private void OnSnapVisualsChanged() => RefreshSnapshotIfVisible();
+
     private void OnCanvasWindowRemoved(IntPtr hWnd) => _iconSlots.Forget(hWnd);
 
     private void DetachSubscriptions()
@@ -263,6 +473,7 @@ internal sealed class MinimapOverlay : Form
         _canvas.MaximizeChanged -= OnCanvasWindowVisualChanged;
         _canvas.PinnedChanged -= OnCanvasWindowVisualChanged;
         _canvas.FrontChanged -= OnCanvasFrontChanged;
+        _canvas.SnapVisualsChanged -= OnSnapVisualsChanged;
         _canvas.WindowRemoved -= OnCanvasWindowRemoved;
         _input.DragStarted -= BringToFront;
         _desktops.AfterStateLoaded -= NotifyCanvasChanged;

@@ -96,7 +96,8 @@ internal sealed class TrayApp : ApplicationContext
         }
 
         // Constructed last so they can self-subscribe to canvas/input/desktops events.
-        _minimap = new MinimapOverlay(_canvas, _input, _desktops, winApi, _screens, _workspaces);
+        _minimap = new MinimapOverlay(_canvas, _input, _desktops, winApi, _screens, _workspaces,
+            _wm, positionsStore, _suspend);
         _search = new SearchOverlay(_canvas, _wm, winApi, _input, _screens);
 
         _bgTimer = new Timer { Interval = ReconcileTimerIntervalMs };
@@ -123,6 +124,8 @@ internal sealed class TrayApp : ApplicationContext
         {
             Checked = _config.FollowFocusedWindows
         };
+        var interactiveMinimapItem = new ToolStripMenuItem(
+            "Interactive Minimap", null, OnToggleInteractiveMinimap);
         var refreshItem = new ToolStripMenuItem("Refresh", null, OnRefresh);
         var openConfigItem = new ToolStripMenuItem("Open Config Directory", null,
             (_, _) => OpenConfigDirectory());
@@ -136,6 +139,7 @@ internal sealed class TrayApp : ApplicationContext
         menu.Items.Add(arrangeGridItem);
         menu.Items.Add(autoGridItem);
         menu.Items.Add(followFocusItem);
+        menu.Items.Add(interactiveMinimapItem);
         menu.Items.Add(refreshItem);
         menu.Items.Add(openConfigItem);
         menu.Items.Add(new ToolStripSeparator());
@@ -239,6 +243,14 @@ internal sealed class TrayApp : ApplicationContext
 
         if (sender is ToolStripMenuItem item)
             item.Checked = enabled;
+    }
+
+    private void OnToggleInteractiveMinimap(object? sender, EventArgs e)
+    {
+        _minimap.ToggleInteractive();
+
+        if (sender is ToolStripMenuItem item)
+            item.Checked = _minimap.Interactive;
     }
 
     /// <summary>

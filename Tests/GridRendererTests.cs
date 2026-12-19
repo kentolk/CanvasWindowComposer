@@ -3,6 +3,7 @@ using CanvasDesktop;
 
 namespace CanvasDesktop.Tests;
 
+[Collection("ShaderCompilation")]
 public class GridRendererTests
 {
     [Fact]
