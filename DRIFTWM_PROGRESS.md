@@ -433,7 +433,7 @@ Branch: `feat/driftwm-parity` | Base commit: `ed41128` | Started: 2026-12-17
 
 #### Phase 17 — Подсветка окна-источника звука (Шаг 17)
 
-- [x] **17** — Подсветка окон со звуком без новых NuGet-пакетов (`feat(audio): highlight windows producing audio`) — COMMIT: this commit
+- [x] **17** — Подсветка окон со звуком без новых NuGet-пакетов (`feat(audio): highlight windows producing audio`) — COMMIT: 71ea50b
   - Флаги в `IAppConfig`: `EnableAudioHighlight=false`, `AudioPollIntervalMs=250`, `AudioPeakThreshold=0.02`.
   - Новый тонкий COM-адаптер `Source\System\AudioSessionMonitor.cs` за интерфейсом `IAudioActivityProvider` (`GetActiveAudioPids()`), без NuGet: встроенные Win32 Core Audio интерфейсы (`IMMDeviceEnumerator`, `IAudioSessionManager2`, `IAudioSessionEnumerator`, `IAudioSessionControl2`, `IAudioMeterInformation`), освобождение через `Marshal.ReleaseComObject` в `Dispose()`.
   - Новый чистый `Source\Core\AudioHighlightTracker.cs`: гистерезис `800–1200ms` против мигания на паузах, привязка PID → HWND (учёт многооконных браузеров).
@@ -506,12 +506,18 @@ Branch: `feat/driftwm-parity` | Base commit: `ed41128` | Started: 2026-12-17
 
 #### Phase 22 — Умная автоматизация: сцены и пресеты (Шаг 22)
 
-- [ ] **22** — Сохранение и переключение сцен рабочего пространства (`feat(automation): add workspace scenes store and switcher`)
+- [x] **22** — Сохранение и переключение сцен рабочего пространства (`feat(automation): add workspace scenes store and switcher`) — COMMIT: this commit
   - Отдельный файл `%APPDATA%\CanvasWindowComposer\scenes.json` (не ломает `window_positions.json` и `bookmarks.json`).
   - Новый чистый `Source\Core\SceneStore.cs` (атомарная запись `.tmp` + `File.Move(..., overwrite: true)` по образцу `SessionStore`): имя, камера `(X, Y, Zoom)`, Working Spaces `1..5`, прямоугольники окон (`process|title` с fallback на `process`), опциональные списки запуска и мягкого усыпления через `SuspendService`.
   - Переключение через меню трея, `Fuzzy Launcher` (Шаг 14) и IPC (`scene.save`, `scene.load`, `scene.list`, `scene.delete`).
   - Не закрывать несохранённые окна без явного флага; отсутствующие `.exe` спокойно пропускать с записью в лог.
   - Тесты: `Tests\SceneStoreTests.cs` (round-trip, битый JSON, атомарная запись, перезапись сцены, несуществующее имя).
+  - Реализация (2026-12-19): `SceneStore` (чистый) — `scenes.json` по образцу `SessionStore` (атомарный `.tmp`+`Move`, битый JSON держит последние валидные записи, фильтр сцен без имени, перезапись по имени case-folded, `NormalizeProcessName` — тот же нормализатор, что у `EcoQosPolicy`). Модель: `WorkspaceScene(Name, CameraX/Y/Zoom, Windows, LaunchExes, SuspendProcesses)`; `SceneWindow(Process, Title, Rect, Workspace)` — слот Working Space `1..5` записывается при захвате (центр окна в зоне; `0` — вне всех зон), прямоугольник уже несёт позицию в зоне, слот — описательная метрика для будущих шагов автоматизации.
+  - `SceneService` (Application): `Capture` — камера + все отслеживаемые окна (имя процесса из api, окна без process identity пропускаются); `Load` — порядок запуска → мягкое усыпление → прямоугольники → камера. Усыпление: только окна из явного списка сцены (список и есть флаг), `PinnedToScreen`/`Widget.Fixed` пропускаются, вежливый `WM_CLOSE` через существующий `SuspendService.SuspendWindow`. Перенос: tier точного `process+title` сначала, потом fallback по процессу, каждое окно потребляется один раз; посадка через тот же `SuspendReconcile`+`ApplyLayout(only:)`, что и IPC `move`; камера через `WorkspaceManager.JumpToView`. Провалившийся запуск exe пишется в лог (`TrayApp.Log`) и пропускается.
+  - Лаунчер: новый `LauncherItemKind.Scene` (+`SceneName` в `LauncherCandidate`), `SceneCandidates` в `LauncherService` (опциональный `SceneStore`), `Scene` в scope `Places` с `PlaceBonus`, бейдж `sc` в `SearchOverlay`; активация → `SceneService.Load`. Комментарий `LauncherCommands` про «сцены намеренно отсутствуют» обновлён.
+  - IPC: `scene.save/load/list/delete` в `IpcProtocol.Commands`, хендлеры в `IpcDispatcher` гейтятся на опциональной `SceneService` (как `eco.*`), имя — обязательная непустая строка (`bad_request`), промах — `not_found`; `Docs\ipc.md` обновлён (таблица, примеры cmd, заметка о том, что сцены не трогают чужие файлы).
+  - Меню трея: подменю `Scenes` с пунктом `Save Current Scene` (модальный WinForms-запрос имени) и динамическим списком сцен, перестраиваемым при каждом открытии (удаление через IPC не оставляет устаревших пунктов).
+  - Тесты: +12 `Tests\SceneStoreTests.cs` (round-trip, отсутствующий файл, битый JSON ×2, фильтр безымянных, атомарная запись, создание каталога, перезапись по имени, case-folded lookup/remove, валидация имени/камеры, нормализация списков, `NormalizeProcessName`) + 11 `Tests\SceneServiceTests.cs` (захват камеры/окон/зон, персист, перезапись, запуск+лог провала, усыпление списка с процесс-фолбэк-регистром и пропуском pinned, «никогда не закрывать вне списка», два tier-переноса, пропуск мёртвого окна, прыжок камеры, отсутствующее имя, delete) + 4 `IpcServerTests` (гейт без сервиса, round-trip save/list/delete, восстановление раскладки+камеры через пайп, битые аргументы) + ретаргет `LauncherIndexTests` (Scene в Places scope) и `IpcProtocolTests` (новый набор команд) + `FakeProcessLauncher.Fail` (симуляция несуществующего exe). Build 0/0; **1103 passed**, 0 failed/skipped.
 
 #### Phase 23 — Умная автоматизация: триггеры и Игровой/Фокус-режим (Шаг 23)
 

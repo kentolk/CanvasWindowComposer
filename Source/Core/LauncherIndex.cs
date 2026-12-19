@@ -12,6 +12,7 @@ internal enum LauncherItemKind
     Bookmark,
     Workspace,
     Anchor,
+    Scene,
     App,
     Command,
 }
@@ -33,6 +34,7 @@ internal sealed record LauncherCandidate(
     string? LaunchPath = null,
     double WorldX = 0,
     double WorldY = 0,
+    string? SceneName = null,
     string? FuzzyText = null);
 
 /// <summary>A candidate plus its final launcher score.</summary>
@@ -48,6 +50,7 @@ internal sealed record LauncherItem(LauncherCandidate Candidate, int Score)
     public string? LaunchPath => Candidate.LaunchPath;
     public double WorldX => Candidate.WorldX;
     public double WorldY => Candidate.WorldY;
+    public string? SceneName => Candidate.SceneName;
 }
 
 /// <summary>Query scopes selected by the leading filter character.</summary>
@@ -60,9 +63,9 @@ internal enum LauncherScope
 }
 
 /// <summary>
-/// Quick canvas commands the launcher can run. Scene switching from the
-/// step 14 spec is deliberately absent: scenes are roadmap step 22 and do
-/// not exist in this branch yet.
+/// Quick canvas commands the launcher can run. Scene switching (step 14
+/// spec, roadmap step 22) is not a command: scenes surface as their own
+/// <see cref="LauncherItemKind.Scene"/> candidates carrying the scene name.
 /// </summary>
 internal static class LauncherCommands
 {
@@ -186,6 +189,7 @@ internal static class LauncherIndex
         LauncherScope.Places => kind is LauncherItemKind.Bookmark
             or LauncherItemKind.Workspace
             or LauncherItemKind.Anchor
+            or LauncherItemKind.Scene
             or LauncherItemKind.SuspendedApp,
         LauncherScope.Commands => kind is LauncherItemKind.Command or LauncherItemKind.App,
         _ => false,
@@ -198,6 +202,7 @@ internal static class LauncherIndex
         LauncherItemKind.SuspendedApp => SuspendedBonus,
         LauncherItemKind.Bookmark => PlaceBonus,
         LauncherItemKind.Workspace => PlaceBonus,
+        LauncherItemKind.Scene => PlaceBonus,
         LauncherItemKind.Anchor => AnchorBonus,
         _ => 0,
     };

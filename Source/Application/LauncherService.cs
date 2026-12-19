@@ -8,15 +8,17 @@ namespace CanvasDesktop;
 
 /// <summary>
 /// Unifies every launcher source (step 14): open windows, suspended ghosts,
-/// bookmarks, working spaces, anchors, Start Menu apps and quick commands.
-/// Sources hand raw <see cref="LauncherCandidate"/> lists over; the pure
-/// <see cref="LauncherIndex"/> decides scope, scoring and order.
+/// bookmarks, working spaces, anchors, workspace scenes (step 22), Start Menu
+/// apps and quick commands. Sources hand raw <see cref="LauncherCandidate"/>
+/// lists over; the pure <see cref="LauncherIndex"/> decides scope, scoring
+/// and order.
 /// </summary>
 internal sealed class LauncherService
 {
     private readonly WindowSearchService _windowSearch;
     private readonly SuspendService _suspend;
     private readonly WindowPositionStore _positions;
+    private readonly SceneStore? _scenes;
     private readonly SynchronizationContext? _syncContext;
     private readonly Task _indexTask;
 
@@ -30,11 +32,13 @@ internal sealed class LauncherService
         WindowSearchService windowSearch,
         SuspendService suspend,
         WindowPositionStore positions,
-        IEnumerable<string>? lnkPaths = null)
+        IEnumerable<string>? lnkPaths = null,
+        SceneStore? scenes = null)
     {
         _windowSearch = windowSearch;
         _suspend = suspend;
         _positions = positions;
+        _scenes = scenes;
         _syncContext = SynchronizationContext.Current;
 
         // Explicit paths (tests) index synchronously; production scans the
@@ -88,6 +92,7 @@ internal sealed class LauncherService
             candidates.AddRange(BookmarkCandidates());
             candidates.AddRange(WorkspaceCandidates());
             candidates.AddRange(AnchorCandidates());
+            candidates.AddRange(SceneCandidates());
         }
 
         if (scope is LauncherScope.All or LauncherScope.Commands)
@@ -177,6 +182,28 @@ internal sealed class LauncherService
                 WorldX: anchor.X,
                 WorldY: anchor.Y,
                 FuzzyText: $"Anchor {name} {anchor.Id}"));
+        }
+        return candidates;
+    }
+
+    /// <summary>
+    /// Saved workspace scenes (step 22). The scene name rides along as
+    /// <see cref="LauncherCandidate.SceneName"/> so activation replays the
+    /// scene instead of guessing from the display text.
+    /// </summary>
+    private List<LauncherCandidate> SceneCandidates()
+    {
+        var candidates = new List<LauncherCandidate>();
+        if (_scenes is null) return candidates;
+
+        foreach (var scene in _scenes.Scenes)
+        {
+            candidates.Add(new LauncherCandidate(
+                LauncherItemKind.Scene,
+                $"Scene: {scene.Name}",
+                Subtitle: "workspace scene",
+                SceneName: scene.Name,
+                FuzzyText: $"scene {scene.Name}"));
         }
         return candidates;
     }

@@ -36,6 +36,8 @@ internal sealed class TrayApp : ApplicationContext
     private readonly EdgePanService _edgePan;
     private readonly FocusFollowMouseService _focusFollow;
     private readonly SuspendService _suspend;
+    private readonly SceneStore _scenes;
+    private readonly SceneService _sceneService;
     private readonly EcoQosService _eco;
     private readonly AudioSessionMonitor _audioMonitor;
     private readonly AudioHighlightService _audio;
@@ -63,6 +65,8 @@ internal sealed class TrayApp : ApplicationContext
         positionsStore.Load();
         var sessionStore = new SessionStore();
         sessionStore.Load();
+        _scenes = new SceneStore();
+        _scenes.Load();
         var windowMetadata = new TrackedWindowMetadata();
         _suspend = new SuspendService(_canvas, winApi, windowMetadata, rulesStore, sessionStore,
             new WindowSnapshotCapture(), new ProcessLauncher(), _config);
@@ -88,7 +92,12 @@ internal sealed class TrayApp : ApplicationContext
         _workspaces = new WorkspaceManager(_canvas, _wm, _input, _screens, _config,
             positions: positionsStore, moveDraggedWindow: _gestures.MoveDraggedWindowWithCamera);
         _edgePan = new EdgePanService(_canvas, _wm, _screens, _config, _input, _gestures, _clock);
-        _launcher = new LauncherService(new WindowSearchService(_canvas, winApi), _suspend, positionsStore);
+        // Scene switching (step 22): capture/replay the live canvas; the tray
+        // menu, the launcher and the IPC dispatcher all share this instance.
+        _sceneService = new SceneService(_scenes, _canvas, winApi, _workspaces, _suspend,
+            new ProcessLauncher(), _wm, windowMetadata, Log);
+        _launcher = new LauncherService(new WindowSearchService(_canvas, winApi), _suspend,
+            positionsStore, scenes: _scenes);
         _focusFollow = new FocusFollowMouseService(
             _canvas, winApi, _config, _clock,
             () => _overview.CurrentMode == OverviewMode.Hidden,
@@ -110,7 +119,8 @@ internal sealed class TrayApp : ApplicationContext
                 input: _input,
                 setForeground: hWnd => PInvoke.SetForegroundWindow((HWND)hWnd),
                 snapshotsDir: _suspend.SnapshotsDir,
-                eco: _eco));
+                eco: _eco,
+                scenes: _sceneService));
 
         // Startup-gated (EnableInfiniteWallpaper): flipping the flag needs an
         // app restart, same as IPC. Failures log and leave the desktop alone.
@@ -154,6 +164,12 @@ internal sealed class TrayApp : ApplicationContext
         };
         var interactiveMinimapItem = new ToolStripMenuItem(
             "Interactive Minimap", null, OnToggleInteractiveMinimap);
+        var scenesItem = new ToolStripMenuItem("Scenes");
+        scenesItem.DropDownItems.Add(new ToolStripMenuItem("Save Current Scene", null, OnSaveScene));
+        scenesItem.DropDownItems.Add(new ToolStripSeparator());
+        // Scene rows are rebuilt every time the menu opens, so a deletion
+        // through IPC never leaves a stale entry behind.
+        scenesItem.DropDown.Opening += (_, _) => RebuildSceneItems(scenesItem);
         var refreshItem = new ToolStripMenuItem("Refresh", null, OnRefresh);
         var openConfigItem = new ToolStripMenuItem("Open Config Directory", null,
             (_, _) => OpenConfigDirectory());
@@ -168,6 +184,7 @@ internal sealed class TrayApp : ApplicationContext
         menu.Items.Add(autoGridItem);
         menu.Items.Add(followFocusItem);
         menu.Items.Add(interactiveMinimapItem);
+        menu.Items.Add(scenesItem);
         menu.Items.Add(refreshItem);
         menu.Items.Add(openConfigItem);
         menu.Items.Add(new ToolStripSeparator());
@@ -335,6 +352,9 @@ internal sealed class TrayApp : ApplicationContext
             case LauncherItemKind.Anchor:
                 _workspaces.JumpToPoint(item.Display, item.WorldX, item.WorldY);
                 break;
+            case LauncherItemKind.Scene:
+                if (item.SceneName is { } sceneName) _sceneService.Load(sceneName);
+                break;
             case LauncherItemKind.App:
                 LaunchPath(item.LaunchPath);
                 break;
@@ -366,6 +386,61 @@ internal sealed class TrayApp : ApplicationContext
     private void OnToggleEcoQos()
     {
         _eco.ToggleEnabled();
+    }
+
+    // ==================== workspace scenes (step 22) ====================
+
+    private void OnSaveScene(object? sender, EventArgs e)
+    {
+        string? name = PromptSceneName();
+        if (string.IsNullOrWhiteSpace(name)) return;
+        _sceneService.Capture(name!);
+        Log($"scene '{name}' saved");
+    }
+
+    private void RebuildSceneItems(ToolStripMenuItem scenesItem)
+    {
+        // The first two rows (save + separator) are static; everything below
+        // is scene rows rebuilt from the store on every menu opening.
+        while (scenesItem.DropDownItems.Count > 2)
+            scenesItem.DropDownItems.RemoveAt(2);
+
+        foreach (var scene in _sceneService.Scenes)
+        {
+            string sceneName = scene.Name;
+            scenesItem.DropDownItems.Add(new ToolStripMenuItem(
+                sceneName, null, (_, _) => _sceneService.Load(sceneName)));
+        }
+    }
+
+    /// <summary>
+    /// Small modal prompt for a scene name — WinForms glue, kept out of the
+    /// tests like the rest of the menu construction.
+    /// </summary>
+    private static string? PromptSceneName()
+    {
+        using var dialog = new Form
+        {
+            Text = "Save Scene",
+            FormBorderStyle = FormBorderStyle.FixedDialog,
+            StartPosition = FormStartPosition.CenterScreen,
+            ClientSize = new Size(300, 100),
+            MinimizeBox = false,
+            MaximizeBox = false,
+            ShowInTaskbar = false,
+        };
+        var label = new Label { Text = "Scene name:", AutoSize = true, Location = new Point(10, 12) };
+        var box = new TextBox { Location = new Point(10, 32), Width = 280 };
+        var ok = new Button { Text = "Save", DialogResult = DialogResult.OK, Location = new Point(120, 62) };
+        var cancel = new Button { Text = "Cancel", DialogResult = DialogResult.Cancel, Location = new Point(210, 62) };
+        dialog.AcceptButton = ok;
+        dialog.CancelButton = cancel;
+        dialog.Controls.Add(label);
+        dialog.Controls.Add(box);
+        dialog.Controls.Add(ok);
+        dialog.Controls.Add(cancel);
+
+        return dialog.ShowDialog() == DialogResult.OK ? box.Text.Trim() : null;
     }
 
     private static void LaunchPath(string? path)

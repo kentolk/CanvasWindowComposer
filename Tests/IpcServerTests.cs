@@ -40,6 +40,8 @@ public sealed class IpcServerTests : IDisposable
     private readonly CanvasNavigator _navigator;
     private readonly FakeProcessThrottleApi _throttleApi = new();
     private readonly EcoQosService _eco;
+    private readonly SceneStore _scenes;
+    private readonly SceneService _sceneService;
     private readonly List<IntPtr> _focused = new();
 
     public IpcServerTests()
@@ -56,6 +58,10 @@ public sealed class IpcServerTests : IDisposable
         _suspend = new SuspendService(_canvas, _api, new TrackedWindowMetadata(), null,
             _sessions, _capture, _launcher, _config);
         _eco = new EcoQosService(_canvas, _api, _screens, _config, _throttleApi, _clock);
+        _scenes = new SceneStore(_tempDir);
+        _scenes.Load();
+        _sceneService = new SceneService(_scenes, _canvas, _api, _workspaces, _suspend,
+            _launcher, _wm);
     }
 
     public void Dispose()
@@ -70,10 +76,12 @@ public sealed class IpcServerTests : IDisposable
 
     // The same wiring TrayApp builds: everything the step-25 commands need,
     // minus a PortalManager (kept null so portal gating stays testable).
-    // Step 20 adds the EcoQoS service behind eco.status/eco.toggle.
+    // Step 20 adds the EcoQoS service behind eco.status/eco.toggle; step 22
+    // adds the scene service behind scene.save/load/list/delete.
     private IpcDispatcher NewDispatcher() => new(_canvas, _workspaces, _positions, _suspend,
         windows: _wm, navigator: _navigator, api: _api, capture: _capture, input: _input,
-        setForeground: h => _focused.Add(h), snapshotsDir: _tempDir, eco: _eco);
+        setForeground: h => _focused.Add(h), snapshotsDir: _tempDir, eco: _eco,
+        scenes: _sceneService);
 
     private static string NewPipeName() => "CWC_Test_" + Guid.NewGuid().ToString("N");
 
@@ -298,6 +306,106 @@ public sealed class IpcServerTests : IDisposable
         Assert.True(DataOf(responses[2]).GetProperty("enabled").GetBoolean());
         Assert.False(DataOf(responses[3]).GetProperty("enabled").GetBoolean());
         Assert.False(_config.EnableEcoQos);
+    }
+
+    // ==================== workspace scenes (step 22) ====================
+
+    [Fact]
+    public async Task SceneCommands_WithoutAService_ReturnNotImplemented()
+    {
+        // The bare dispatcher (no scene service) must answer not_implemented,
+        // exactly like UnwiredCommands above; this one isolates the gating.
+        string pipe = NewPipeName();
+        using var server = new IpcServer(
+            new IpcDispatcher(_canvas, _workspaces, _positions, _suspend), pipe);
+
+        string[] responses = await ExchangeAsync(pipe,
+            "{\"command\":\"scene.save\",\"args\":{\"name\":\"Work\"}}",
+            "{\"command\":\"scene.load\",\"args\":{\"name\":\"Work\"}}",
+            "{\"command\":\"scene.list\"}",
+            "{\"command\":\"scene.delete\",\"args\":{\"name\":\"Work\"}}");
+
+        foreach (string response in responses)
+            Assert.Equal(IpcProtocol.NotImplemented, ErrorOf(response));
+    }
+
+    [Fact]
+    public async Task SceneSave_List_Delete_RoundTrip()
+    {
+        _api.AddWindow((IntPtr)42, 100, 100, 300, 200, pid: 7, title: "App");
+        _api.Processes[7] = ("app.exe", @"C:\app.exe");
+        _canvas.SetWindow((IntPtr)42, 100, 100, 300, 200);
+
+        string pipe = NewPipeName();
+        using var server = new IpcServer(NewDispatcher(), pipe);
+
+        string[] responses = await ExchangeAsync(pipe,
+            "{\"command\":\"scene.save\",\"args\":{\"name\":\"Work\"}}",
+            "{\"command\":\"scene.list\"}",
+            "{\"command\":\"scene.delete\",\"args\":{\"name\":\"Work\"}}",
+            "{\"command\":\"scene.list\"}",
+            "{\"command\":\"scene.delete\",\"args\":{\"name\":\"Work\"}}");
+
+        Assert.True(JsonDocument.Parse(responses[0]).RootElement.GetProperty("ok").GetBoolean());
+
+        JsonElement rows = DataOf(responses[1]);
+        JsonElement row = Assert.Single(rows.EnumerateArray().ToList());
+        Assert.Equal("Work", row.GetProperty("name").GetString());
+        Assert.Equal(1, row.GetProperty("windows").GetInt32());
+
+        Assert.True(JsonDocument.Parse(responses[2]).RootElement.GetProperty("ok").GetBoolean());
+        Assert.Empty(DataOf(responses[3]).EnumerateArray());
+        // Deleting a name that is already gone is a miss, not a crash.
+        Assert.Equal(IpcProtocol.NotFound, ErrorOf(responses[4]));
+    }
+
+    [Fact]
+    public async Task SceneLoad_RestoresTheSavedLayoutAndCamera()
+    {
+        _api.AddWindow((IntPtr)51, 100, 100, 300, 200, pid: 9, title: "Doc");
+        _api.Processes[9] = ("doc.exe", @"C:\doc.exe");
+        _canvas.SetWindow((IntPtr)51, 100, 100, 300, 200);
+        _canvas.SetView(5, 6, 1.0);
+
+        string pipe = NewPipeName();
+        using var server = new IpcServer(NewDispatcher(), pipe);
+
+        string[] saved = await ExchangeAsync(pipe,
+            "{\"command\":\"scene.save\",\"args\":{\"name\":\"Work\"}}");
+        Assert.True(JsonDocument.Parse(saved[0]).RootElement.GetProperty("ok").GetBoolean());
+
+        // Drift the layout away, then replay the scene through the pipe.
+        _canvas.SetWindow((IntPtr)51, 900, 900, 300, 200);
+        _canvas.SetView(-50, -60, 1.0);
+
+        string[] responses = await ExchangeAsync(pipe,
+            "{\"command\":\"scene.load\",\"args\":{\"name\":\"Work\"}}",
+            "{\"command\":\"scene.load\",\"args\":{\"name\":\"Nope\"}}");
+
+        Assert.True(JsonDocument.Parse(responses[0]).RootElement.GetProperty("ok").GetBoolean());
+        Assert.Equal(IpcProtocol.NotFound, ErrorOf(responses[1]));
+
+        WorldRect restored = _canvas.Windows[(IntPtr)51];
+        Assert.Equal(100, restored.X);
+        Assert.Equal(100, restored.Y);
+        Assert.Equal(5, _canvas.CamX);
+        Assert.Equal(6, _canvas.CamY);
+    }
+
+    [Fact]
+    public async Task SceneCommands_BadArgs_ReturnBadRequest()
+    {
+        string pipe = NewPipeName();
+        using var server = new IpcServer(NewDispatcher(), pipe);
+
+        string[] responses = await ExchangeAsync(pipe,
+            "{\"command\":\"scene.save\"}",
+            "{\"command\":\"scene.save\",\"args\":{\"name\":\"   \"}}",
+            "{\"command\":\"scene.load\",\"args\":{\"name\":42}}",
+            "{\"command\":\"scene.delete\",\"args\":{\"name\":\"\"}}");
+
+        foreach (string response in responses)
+            Assert.Equal(IpcProtocol.BadRequest, ErrorOf(response));
     }
 
     [Fact]

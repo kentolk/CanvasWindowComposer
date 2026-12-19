@@ -96,26 +96,28 @@ public class LauncherIndexTests
     }
 
     [Fact]
-    public void Query_PlacesScope_CoversBookmarksSpacesAnchorsAndGhosts()
+    public void Query_PlacesScope_CoversBookmarksSpacesAnchorsGhostsAndScenes()
     {
         var candidates = new List<LauncherCandidate>
         {
             new(LauncherItemKind.Bookmark, "Bookmark 2: work setup", Slot: 2),
             new(LauncherItemKind.Workspace, "Workspace 3", Slot: 3),
             new(LauncherItemKind.Anchor, "Anchor: lab", WorldX: 100, WorldY: 200),
+            new(LauncherItemKind.Scene, "Scene: Work", SceneName: "Work"),
             new(LauncherItemKind.SuspendedApp, "Photoshop", Pid: 42),
             App("Paint"),
         };
 
         var results = LauncherIndex.Query(candidates, ":work");
 
-        Assert.Equal(2, results.Count);
+        Assert.Equal(3, results.Count);
         Assert.All(results, item => Assert.Contains(item.Kind, new[]
         {
             LauncherItemKind.Bookmark, LauncherItemKind.Workspace,
-            LauncherItemKind.Anchor, LauncherItemKind.SuspendedApp,
+            LauncherItemKind.Anchor, LauncherItemKind.Scene, LauncherItemKind.SuspendedApp,
         }));
         Assert.Contains(results, item => item.Kind == LauncherItemKind.Bookmark && item.Slot == 2);
+        Assert.Contains(results, item => item.Kind == LauncherItemKind.Scene && item.SceneName == "Work");
         Assert.DoesNotContain(results, item => item.Kind == LauncherItemKind.App);
     }
 

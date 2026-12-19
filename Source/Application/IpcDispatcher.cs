@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Text.Json;
 using System.Threading;
 
@@ -42,6 +43,7 @@ internal sealed class IpcDispatcher
     private readonly Action<IntPtr>? _setForeground;
     private readonly string? _snapshotsDir;
     private readonly EcoQosService? _eco;
+    private readonly SceneService? _scenes;
     private readonly SynchronizationContext? _uiContext;
 
     public IpcDispatcher(Canvas canvas, WorkspaceManager workspaces, WindowPositionStore positions,
@@ -49,7 +51,7 @@ internal sealed class IpcDispatcher
         WindowManager? windows = null, CanvasNavigator? navigator = null, IWindowApi? api = null,
         ISnapshotCapture? capture = null, IInputRouter? input = null,
         Action<IntPtr>? setForeground = null, string? snapshotsDir = null,
-        EcoQosService? eco = null)
+        EcoQosService? eco = null, SceneService? scenes = null)
     {
         _canvas = canvas;
         _workspaces = workspaces;
@@ -64,6 +66,7 @@ internal sealed class IpcDispatcher
         _setForeground = setForeground;
         _snapshotsDir = snapshotsDir;
         _eco = eco;
+        _scenes = scenes;
         _uiContext = SynchronizationContext.Current;
     }
 
@@ -147,6 +150,19 @@ internal sealed class IpcDispatcher
 
             case "eco.toggle":
                 return EcoToggle();
+
+            // Step 22: workspace scenes.
+            case "scene.save":
+                return SceneSave(request);
+
+            case "scene.load":
+                return SceneLoad(request);
+
+            case "scene.list":
+                return SceneList();
+
+            case "scene.delete":
+                return SceneDelete(request);
 
             default:
                 return IpcProtocol.Fail(IpcProtocol.NotImplemented);
@@ -574,6 +590,86 @@ internal sealed class IpcDispatcher
             bool enabled = _eco.ToggleEnabled();
             return IpcProtocol.Ok(CloneElement(JsonSerializer.Serialize(new { enabled })));
         });
+    }
+
+    // ==================== workspace scenes (step 22) ====================
+
+    /// <summary>
+    /// 'scene.save': capture the current camera and window layout under
+    /// 'name' and persist it. A scene with the same (case-folded) name is
+    /// overwritten — saving twice keeps one, newest entry.
+    /// </summary>
+    private IpcResponse SceneSave(IpcRequest request)
+    {
+        if (_scenes is null) return IpcProtocol.Fail(IpcProtocol.NotImplemented);
+        if (!TryGetSceneNameArg(request, out string name))
+            return IpcProtocol.Fail(IpcProtocol.BadRequest);
+
+        return RunOnUi(() =>
+        {
+            _scenes.Capture(name);
+            return IpcProtocol.Ok();
+        });
+    }
+
+    /// <summary>
+    /// 'scene.load': replay a saved scene — launch list, soft-suspend list,
+    /// window rects, camera. 'not_found' when no scene carries the name.
+    /// </summary>
+    private IpcResponse SceneLoad(IpcRequest request)
+    {
+        if (_scenes is null) return IpcProtocol.Fail(IpcProtocol.NotImplemented);
+        if (!TryGetSceneNameArg(request, out string name))
+            return IpcProtocol.Fail(IpcProtocol.BadRequest);
+
+        return RunOnUi(() =>
+            _scenes.Load(name)
+                ? IpcProtocol.Ok()
+                : IpcProtocol.Fail(IpcProtocol.NotFound));
+    }
+
+    /// <summary>
+    /// 'scene.list': every saved scene as a summary row — name, camera and
+    /// the sizes of the three lists. The rects themselves stay server-side.
+    /// </summary>
+    private IpcResponse SceneList()
+    {
+        if (_scenes is null) return IpcProtocol.Fail(IpcProtocol.NotImplemented);
+        return RunOnUi(() =>
+        {
+            var rows = _scenes.Scenes.Select(scene => new
+            {
+                name = scene.Name,
+                cameraX = scene.CameraX,
+                cameraY = scene.CameraY,
+                zoom = scene.Zoom,
+                windows = scene.Windows?.Count ?? 0,
+                launch = scene.LaunchExes?.Count ?? 0,
+                suspend = scene.SuspendProcesses?.Count ?? 0,
+            });
+            return IpcProtocol.Ok(CloneElement(JsonSerializer.Serialize(rows)));
+        });
+    }
+
+    /// <summary>'scene.delete': drop a saved scene. 'not_found' on a miss.</summary>
+    private IpcResponse SceneDelete(IpcRequest request)
+    {
+        if (_scenes is null) return IpcProtocol.Fail(IpcProtocol.NotImplemented);
+        if (!TryGetSceneNameArg(request, out string name))
+            return IpcProtocol.Fail(IpcProtocol.BadRequest);
+
+        return RunOnUi(() =>
+            _scenes.Delete(name)
+                ? IpcProtocol.Ok()
+                : IpcProtocol.Fail(IpcProtocol.NotFound));
+    }
+
+    /// <summary>Scene names are non-blank strings; the store trims them.</summary>
+    private static bool TryGetSceneNameArg(IpcRequest request, out string name)
+    {
+        string? value = GetStringArg(request, "name");
+        name = value?.Trim() ?? string.Empty;
+        return name.Length > 0;
     }
 
     // ==================== target resolution (step 25) ====================

@@ -32,9 +32,13 @@ internal sealed class FakeProcessLauncher : IProcessLauncher
     public readonly List<string> Launched = new();
     public readonly Queue<uint?> Pids = new();
 
+    /// <summary>Test hook: paths listed here "fail" — Launch returns null.</summary>
+    public readonly HashSet<string> Fail = new();
+
     public uint? Launch(string exePath)
     {
         Launched.Add(exePath);
+        if (Fail.Contains(exePath)) return null;
         return Pids.Count > 0 ? Pids.Dequeue() : (uint)(1000 + Launched.Count);
     }
 }

@@ -143,6 +143,8 @@ public class IpcProtocolTests
             "portal.add", "portal.remove", "screenshot",
             // eco.status/eco.toggle were wired in step 20 (EcoQoS throttling).
             "eco.status", "eco.toggle",
+            // scene.* were wired in step 22 (workspace scenes).
+            "scene.save", "scene.load", "scene.list", "scene.delete",
         };
 
         Assert.Equal(expected, IpcProtocol.Commands);

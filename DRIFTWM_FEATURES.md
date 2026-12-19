@@ -55,6 +55,11 @@
   (`EnableAudioHighlight`), даёт окну мягкую пульсирующую рамку в overview и
   пульсирующую точку в миникарте; гистерезис 800/1200 мс не даёт мигать на
   паузах; звучащие процессы никогда не троттлятся EcoQoS.
+- **Сцены рабочего пространства** (шаг 22): сохранённая раскладка — камера,
+  прямоугольники всех окон (с слотом Working Space), списки запуска и мягкого
+  усыпления; переключение из меню трея, fuzzy-лаунчера (`Scene: <имя>`) и IPC
+  `scene.save/load/list/delete`. Окна за пределами явного списка усыпления не
+  закрываются никогда; отсутствующий exe спокойно пропускается с записью в лог.
 - **Сессия** (шаги 7.1–7.3): усыпление окон при выходе, PNG-снимки,
   ghost-карточки, перезапуск (`RestoreWindowsMode`).
 - **Миникарт** (шаг 9.3): мониторы, закладки, Home, кластеры, призраки,
@@ -81,6 +86,7 @@
 | `window_positions.json` | Позиции окон, **закладки**, Home, PreviousBeforeHome, anchors. |
 | `window_rules.json` | Пер-оконные правила (см. раздел 3). |
 | `session.json` | Усыплённые окна (см. ниже). |
+| `scenes.json` | Сцены рабочего пространства (шаг 22): имя, камера, окна, списки запуска/усыпления. |
 | `snapshots\` | PNG-снимки усыплённых окон. |
 
 Лог `canvas_debug.log` лежит рядом с `.exe` (в `bin\...`), а не в каталоге
@@ -340,14 +346,15 @@ AHK v2 и таблица статусов по командам — в **`docs\i
 гейт `EnableIpc=true` (перезапуск для смены), CLI
 `CanvasDesktop.exe --msg <command> [jsonArgs]` (коды выхода 0/1/2).
 
-Реализовано (шаг 25 закрыл весь протокол, шаг 20 добавил eco): `ping`,
-`state`, `pan`, `bookmark.get/set/jump/move`, `focus`, `move`, `resize`,
-`fit`, `fill`, `nudge`, `zoom`, `camera.set`, `rules.reload`, `screenshot`,
-`suspend`, `restore`, `portal.add`, `portal.remove`, `eco.status`,
-`eco.toggle`. `fullscreen` — retired-алиас `fit` (pseudo-fullscreen удалён
-из приложения; команда оставлена на проводе для старых скриптов). Команды с
-целью принимают `hwnd` или `pid`; каждая гейтится на своих зависимостях и
-без них отвечает `not_implemented`.
+Реализовано (шаг 25 закрыл весь протокол, шаги 20 и 22 добавили eco и сцены):
+`ping`, `state`, `pan`, `bookmark.get/set/jump/move`, `focus`, `move`,
+`resize`, `fit`, `fill`, `nudge`, `zoom`, `camera.set`, `rules.reload`,
+`screenshot`, `suspend`, `restore`, `portal.add`, `portal.remove`,
+`eco.status`, `eco.toggle`, `scene.save/load/list/delete`. `fullscreen` —
+retired-алиас `fit` (pseudo-fullscreen удалён из приложения; команда
+оставлена на проводе для старых скриптов). Команды с целью принимают `hwnd`
+или `pid`; каждая гейтится на своих зависимостях и без них отвечает
+`not_implemented`.
 
 ---
 
@@ -461,6 +468,13 @@ Ctrl+Alt+F pseudo-fullscreen — фича REMOVED 2026-12-19, ID 25 retired;
   `EnableEcoQos=true` + звучащий процесс целиком off-screen НЕ троттлится
   (после тишины — троттлится с нового grace); `EnableAudioHighlight=false` —
   таймер не опрашивается, подсветка снята, CPU в простое не растёт.
+- [ ] **22** Сцены: трей → Scenes → Save Current Scene (имя через модальный
+  запрос); разложить окна, сменить камеру; переключить сцену через трей /
+  `Alt+S` + `Scene: <имя>` / `--msg scene.load "{\"name\":\"...\"}"` — окна
+  встают на сохранённые прямоугольники, камера прыгает; список сцены
+  усыпления закрывает только названные процессы (pinned остаётся); битый
+  exe в списке запуска пропускается с записью в `canvas_debug.log`;
+  `scenes.json` переживает битый JSON (старые сцены целы).
 - [ ] База: overview pan/zoom/inertia, D3D11 grid без flicker при DPI-смене;
   миникарт обновляется при движении/resize окон; хоткеи (сетка, WS
   teleport/move/save, Esc); middle-button block (WH_MOUSE_LL) включается/

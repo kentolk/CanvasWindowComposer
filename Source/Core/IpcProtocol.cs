@@ -48,6 +48,8 @@ internal static class IpcProtocol
         "portal.add", "portal.remove", "screenshot",
         // eco.status/eco.toggle were wired in step 20 (EcoQoS throttling).
         "eco.status", "eco.toggle",
+        // scene.* were wired in step 22 (workspace scenes).
+        "scene.save", "scene.load", "scene.list", "scene.delete",
     };
 
     private static readonly HashSet<string> CommandSet = new(Commands, StringComparer.Ordinal);

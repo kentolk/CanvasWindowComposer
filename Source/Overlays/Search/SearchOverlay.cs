@@ -689,6 +689,7 @@ internal sealed class SearchOverlay : Form
             LauncherItemKind.Bookmark => (Color.FromArgb(220, 180, 60), "bm"),
             LauncherItemKind.Workspace => (Color.FromArgb(80, 180, 220), "ws"),
             LauncherItemKind.Anchor => (Color.FromArgb(100, 200, 120), "an"),
+            LauncherItemKind.Scene => (Color.FromArgb(230, 130, 170), "sc"),
             LauncherItemKind.App => (Color.FromArgb(170, 120, 220), "ap"),
             LauncherItemKind.Command => (Color.FromArgb(140, 150, 170), ">"),
             _ => (Color.FromArgb(90, 90, 90), "?"),

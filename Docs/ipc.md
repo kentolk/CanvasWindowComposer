@@ -105,11 +105,15 @@ pinned, minimized or untracked windows.
 | `screenshot` | optional `hwnd`/`pid` | implemented | captures the window's pixels (PNG) into the snapshots directory (`%APPDATA%\CanvasWindowComposer\snapshots\`); `data`: `path`. `not_found` when the target does not resolve or the capture is refused (minimized, protected or cloaked window) |
 | `eco.status` | — | implemented | EcoQoS state; `data`: `enabled`, `delaySec`, `lowerPriority`, `throttled` (array of process ids currently throttled) |
 | `eco.toggle` | — | implemented | flips `EnableEcoQos` (same path as the tray/launcher toggle) and re-applies the service; `data`: `enabled` (the new value) |
+| `scene.save` | `name` (string, required) | implemented | captures the current camera + every tracked window rect into `scenes.json`; a scene with the same (case-folded) name is overwritten; `bad_request` for a missing/blank/non-string `name` |
+| `scene.load` | `name` (string, required) | implemented | replays a scene: launch list, soft-suspend list, window rects, camera; `not_found` when no scene carries the name |
+| `scene.list` | — | implemented | `data`: array of `{ name, cameraX, cameraY, zoom, windows, launch, suspend }` summary rows |
+| `scene.delete` | `name` (string, required) | implemented | removes a scene from `scenes.json`; `not_found` on a miss |
 
 Every command above answers `not_implemented` when the running build does not
 carry its wiring (e.g. an `EnableIpc=false` restart never reaches the server at
-all). `shade.*` and `scene.*` commands will arrive with the companion roadmap
-steps (21/22) — they are not part of this protocol revision yet.
+all). The `scene.*` commands arrived with roadmap step 22; `shade.*` will
+arrive with step 21 — it is not part of this protocol revision yet.
 
 ## Examples
 
@@ -140,6 +144,10 @@ CanvasDesktop.exe --msg portal.add "{\"pid\":1234}"
 CanvasDesktop.exe --msg portal.remove "{\"pid\":1234}"
 CanvasDesktop.exe --msg eco.status
 CanvasDesktop.exe --msg eco.toggle
+CanvasDesktop.exe --msg scene.save "{\"name\":\"Work\"}"
+CanvasDesktop.exe --msg scene.load "{\"name\":\"Work\"}"
+CanvasDesktop.exe --msg scene.list
+CanvasDesktop.exe --msg scene.delete "{\"name\":\"Work\"}"
 echo %ERRORLEVEL%
 ```
 
@@ -201,6 +209,11 @@ shell.Run(exe ' --msg pan {\"dx\":100,\"dy\":0}', , 1)
 - `fit`/`fill` share their toggle state with the Alt+M and Shift+Alt+MMB
   gestures: pressing the gesture after the command (or vice versa) restores
   the same saved rectangle.
+- `scene.load` never closes a window unless the scene's explicit suspend list
+  names its process (the list is the flag): launch misses are logged and
+  skipped, and saved rects whose window no longer exists are skipped calmly.
+  Scenes live in their own `scenes.json` — `window_positions.json` and
+  `session.json` are untouched.
 - Everything the CLI can send is also testable headlessly: see
   `Tests\IpcServerTests.cs` (pipe end-to-end), `Tests\MsgClientTests.cs`
   (CLI runs) and `Tests\IpcProtocolTests.cs` (pure protocol).
