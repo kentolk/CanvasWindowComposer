@@ -89,8 +89,14 @@ internal sealed class TrayApp : ApplicationContext
         _input.PortalHotkey += OnPortalHotkey;
         _input.PeekHotkey += OnPeekHotkey;
         // Startup-gated (EnableIpc): flipping the flag needs an app restart.
+        // Step 25 wiring: window landing, layout toggles, pid resolution,
+        // screenshot capture and rules reload all come from the live services.
         if (_config.EnableIpc)
-            _ipc = new IpcServer(new IpcDispatcher(_canvas, _workspaces, positionsStore, _suspend, _portal));
+            _ipc = new IpcServer(new IpcDispatcher(_canvas, _workspaces, positionsStore, _suspend, _portal,
+                windows: _wm, navigator: _navigator, api: winApi, capture: new WindowSnapshotCapture(),
+                input: _input,
+                setForeground: hWnd => PInvoke.SetForegroundWindow((HWND)hWnd),
+                snapshotsDir: _suspend.SnapshotsDir));
 
         // Startup-gated (EnableInfiniteWallpaper): flipping the flag needs an
         // app restart, same as IPC. Failures log and leave the desktop alone.

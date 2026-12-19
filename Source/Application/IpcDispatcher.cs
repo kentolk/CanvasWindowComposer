@@ -1,5 +1,6 @@
 using System;
 using System.Globalization;
+using System.IO;
 using System.Text.Json;
 using System.Threading;
 
@@ -15,10 +16,12 @@ namespace CanvasDesktop;
 /// connection or crashing the process. Without a captured context (tests,
 /// headless runs) actions execute inline on the caller's thread.
 ///
-/// Wired commands: ping, state, pan, bookmark.get/set/jump, suspend, restore,
-/// portal.add/portal.remove (the latter two only when a <see cref="PortalManager"/>
-/// was supplied — without one they answer <see cref="IpcProtocol.NotImplemented"/>,
-/// same as every other unwired command).
+/// Wired commands (step 25): the full protocol surface — ping, state, pan,
+/// focus, move, resize, fit/fill/fullscreen, nudge, zoom, camera.set,
+/// bookmark.get/set/jump/move, rules.reload, suspend, restore, portal.add/
+/// portal.remove, screenshot. Every command that needs a service answers
+/// <see cref="IpcProtocol.NotImplemented"/> when that service was not
+/// supplied, so the headless test harnesses keep deciding what is wired.
 /// </summary>
 internal sealed class IpcDispatcher
 {
@@ -29,16 +32,33 @@ internal sealed class IpcDispatcher
     private readonly WindowPositionStore _positions;
     private readonly SuspendService _suspend;
     private readonly PortalManager? _portals;
+    private readonly WindowManager? _windows;
+    private readonly CanvasNavigator? _navigator;
+    private readonly IWindowApi? _api;
+    private readonly ISnapshotCapture? _capture;
+    private readonly IInputRouter? _input;
+    private readonly Action<IntPtr>? _setForeground;
+    private readonly string? _snapshotsDir;
     private readonly SynchronizationContext? _uiContext;
 
     public IpcDispatcher(Canvas canvas, WorkspaceManager workspaces, WindowPositionStore positions,
-        SuspendService suspend, PortalManager? portals = null)
+        SuspendService suspend, PortalManager? portals = null,
+        WindowManager? windows = null, CanvasNavigator? navigator = null, IWindowApi? api = null,
+        ISnapshotCapture? capture = null, IInputRouter? input = null,
+        Action<IntPtr>? setForeground = null, string? snapshotsDir = null)
     {
         _canvas = canvas;
         _workspaces = workspaces;
         _positions = positions;
         _suspend = suspend;
         _portals = portals;
+        _windows = windows;
+        _navigator = navigator;
+        _api = api;
+        _capture = capture;
+        _input = input;
+        _setForeground = setForeground;
+        _snapshotsDir = snapshotsDir;
         _uiContext = SynchronizationContext.Current;
     }
 
@@ -77,6 +97,44 @@ internal sealed class IpcDispatcher
 
             case "portal.remove":
                 return PortalRemove(request);
+
+            case "focus":
+                return Focus(request);
+
+            case "move":
+                return Move(request);
+
+            case "resize":
+                return Resize(request);
+
+            case "fit":
+                return LayoutToggle(request, fit: true);
+
+            case "fill":
+                return LayoutToggle(request, fit: false);
+
+            // 'fullscreen' is retired (the pseudo-fullscreen feature was
+            // removed); it stays on the wire as an alias of 'fit'.
+            case "fullscreen":
+                return LayoutToggle(request, fit: true);
+
+            case "nudge":
+                return Nudge(request);
+
+            case "zoom":
+                return Zoom(request);
+
+            case "camera.set":
+                return CameraSet(request);
+
+            case "bookmark.move":
+                return BookmarkMove(request);
+
+            case "rules.reload":
+                return RulesReload();
+
+            case "screenshot":
+                return Screenshot(request);
 
             default:
                 return IpcProtocol.Fail(IpcProtocol.NotImplemented);
@@ -243,6 +301,392 @@ internal sealed class IpcDispatcher
                 return IpcProtocol.Fail(IpcProtocol.NotFound);
             return IpcProtocol.Ok(CloneElement(JsonSerializer.Serialize(new { removed })));
         });
+    }
+
+    // ==================== step 25: window, camera and config commands ====================
+
+    /// <summary>
+    /// 'focus': bring a window to the foreground. 'hwnd' targets that handle
+    /// directly; 'pid' picks its best window (tracked with the highest
+    /// Z-order, else its first manageable one). Resolution needs the window
+    /// api for pids; the foreground call itself is injected so tests stay
+    /// headless.
+    /// </summary>
+    private IpcResponse Focus(IpcRequest request)
+    {
+        if (_setForeground is null) return IpcProtocol.Fail(IpcProtocol.NotImplemented);
+        if (!TryResolveTargetShape(request, out string? shapeError))
+            return IpcProtocol.Fail(shapeError!);
+
+        return RunOnUi(() =>
+        {
+            if (!TryResolveTarget(request, trackedOnly: false, out IntPtr hWnd, out string? error))
+                return IpcProtocol.Fail(error!);
+            _setForeground!(hWnd);
+            return IpcProtocol.Ok();
+        });
+    }
+
+    /// <summary>
+    /// 'move': relocate a tracked window in world coordinates. Omitted
+    /// coordinates keep the current value; the window lands through
+    /// ApplyLayout(only:) like the in-app move gestures.
+    /// </summary>
+    private IpcResponse Move(IpcRequest request)
+    {
+        if (_windows is null) return IpcProtocol.Fail(IpcProtocol.NotImplemented);
+        if (!TryResolveTargetShape(request, out string? shapeError))
+            return IpcProtocol.Fail(shapeError!);
+        if (!IsAbsentOrNumber(request, "x") || !IsAbsentOrNumber(request, "y"))
+            return IpcProtocol.Fail(IpcProtocol.BadRequest);
+
+        return RunOnUi(() =>
+        {
+            if (!TryResolveTarget(request, trackedOnly: true, out IntPtr hWnd, out string? error))
+                return IpcProtocol.Fail(error!);
+            var r = _canvas.Windows[hWnd];
+            _canvas.SetWindow(hWnd, GetDoubleArg(request, "x", r.X), GetDoubleArg(request, "y", r.Y), r.W, r.H);
+            LandWindowChange(hWnd);
+            return IpcProtocol.Ok();
+        });
+    }
+
+    /// <summary>
+    /// 'resize': resize a tracked window. Sizes are clamped to the canvas
+    /// minimum (200x100); omitted dimensions keep the current value.
+    /// </summary>
+    private IpcResponse Resize(IpcRequest request)
+    {
+        if (_windows is null) return IpcProtocol.Fail(IpcProtocol.NotImplemented);
+        if (!TryResolveTargetShape(request, out string? shapeError))
+            return IpcProtocol.Fail(shapeError!);
+        if (!IsAbsentOrNumber(request, "w") || !IsAbsentOrNumber(request, "h"))
+            return IpcProtocol.Fail(IpcProtocol.BadRequest);
+
+        return RunOnUi(() =>
+        {
+            if (!TryResolveTarget(request, trackedOnly: true, out IntPtr hWnd, out string? error))
+                return IpcProtocol.Fail(error!);
+            var r = _canvas.Windows[hWnd];
+            _canvas.SetWindow(hWnd, r.X, r.Y,
+                Math.Max(Canvas.MinWindowWidth, GetDoubleArg(request, "w", r.W)),
+                Math.Max(Canvas.MinWindowHeight, GetDoubleArg(request, "h", r.H)));
+            LandWindowChange(hWnd);
+            return IpcProtocol.Ok();
+        });
+    }
+
+    /// <summary>
+    /// 'fit' / 'fill' / 'fullscreen' (retired alias of 'fit'): the Alt+M and
+    /// Shift+Alt+MMB toggle actions aimed at a window — repeating the command
+    /// restores the prior rectangle, exactly like the gestures. Without a
+    /// target the front-most eligible tracked window is used.
+    /// </summary>
+    private IpcResponse LayoutToggle(IpcRequest request, bool fit)
+    {
+        if (_navigator is null) return IpcProtocol.Fail(IpcProtocol.NotImplemented);
+        if (!TryResolveTargetShape(request, out string? shapeError))
+            return IpcProtocol.Fail(shapeError!);
+
+        return RunOnUi(() =>
+        {
+            if (!TryResolveTarget(request, trackedOnly: true,
+                    out IntPtr hWnd, out string? error, requireTarget: false))
+                return IpcProtocol.Fail(error!);
+            if (fit) _navigator!.FitWindow(hWnd);
+            else _navigator!.FillWindow(hWnd);
+            return IpcProtocol.Ok();
+        });
+    }
+
+    /// <summary>
+    /// 'nudge': shift a tracked window by the fixed 40px step in
+    /// 'direction' ("left"/"right"/"up"/"down", case-insensitive). Without a
+    /// target the front-most tracked window is nudged, like the hotkey.
+    /// </summary>
+    private IpcResponse Nudge(IpcRequest request)
+    {
+        if (_navigator is null) return IpcProtocol.Fail(IpcProtocol.NotImplemented);
+        if (!TryParseDirection(request, out NavDirection direction))
+            return IpcProtocol.Fail(IpcProtocol.BadRequest);
+        if (!TryResolveTargetShape(request, out string? shapeError))
+            return IpcProtocol.Fail(shapeError!);
+
+        return RunOnUi(() =>
+        {
+            if (!TryResolveTarget(request, trackedOnly: true,
+                    out IntPtr hWnd, out string? error, requireTarget: false))
+                return IpcProtocol.Fail(error!);
+            _navigator!.NudgeWindow(hWnd, direction);
+            return IpcProtocol.Ok();
+        });
+    }
+
+    /// <summary>
+    /// 'zoom': absolute zoom level ('level'), clamped to the canvas range and
+    /// anchored so the viewport centre stays fixed.
+    /// </summary>
+    private IpcResponse Zoom(IpcRequest request)
+    {
+        if (!TryGetDoubleArg(request, "level", out double level))
+            return IpcProtocol.Fail(IpcProtocol.BadRequest);
+
+        return RunOnUi(() =>
+        {
+            _workspaces.ZoomToCenter(level);
+            return IpcProtocol.Ok();
+        });
+    }
+
+    /// <summary>
+    /// 'camera.set': snap the camera to ('x', 'y', optional 'zoom' — defaults
+    /// to the current level). Omitted coordinates are a bad request: unlike
+    /// bookmark.set there is no sensible "keep" default for a camera move.
+    /// </summary>
+    private IpcResponse CameraSet(IpcRequest request)
+    {
+        if (!TryGetDoubleArg(request, "x", out double x) || !TryGetDoubleArg(request, "y", out double y))
+            return IpcProtocol.Fail(IpcProtocol.BadRequest);
+        if (TryGetArg(request, "zoom", out JsonElement zoomElement) && zoomElement.ValueKind != JsonValueKind.Number)
+            return IpcProtocol.Fail(IpcProtocol.BadRequest);
+
+        double zoom = GetDoubleArg(request, "zoom", _canvas.Zoom);
+        return RunOnUi(() =>
+        {
+            _workspaces.JumpToView(x, y, zoom);
+            return IpcProtocol.Ok();
+        });
+    }
+
+    /// <summary>
+    /// 'bookmark.move': relocate an EXISTING bookmark to new coordinates
+    /// (omitted ones default to the current camera, like bookmark.set) while
+    /// keeping its name. 'not_found' when the bookmark does not exist.
+    /// </summary>
+    private IpcResponse BookmarkMove(IpcRequest request)
+    {
+        if (!TryGetSlotArg(request, out string key))
+            return IpcProtocol.Fail(IpcProtocol.BadRequest);
+        if (!IsAbsentOrNumber(request, "x") || !IsAbsentOrNumber(request, "y") ||
+            !IsAbsentOrNumber(request, "zoom"))
+            return IpcProtocol.Fail(IpcProtocol.BadRequest);
+
+        return RunOnUi(() =>
+        {
+            CameraPoint? existing = _positions.GetBookmark(key);
+            if (existing is null)
+                return IpcProtocol.Fail(IpcProtocol.NotFound);
+            _positions.SaveBookmark(key, existing.Name,
+                GetDoubleArg(request, "x", _canvas.CamX),
+                GetDoubleArg(request, "y", _canvas.CamY),
+                GetDoubleArg(request, "zoom", _canvas.Zoom));
+            return IpcProtocol.Ok();
+        });
+    }
+
+    /// <summary>'rules.reload': re-read window_rules.json through the input
+    /// router's store reload (the documented live hook).</summary>
+    private IpcResponse RulesReload()
+    {
+        if (_input is null) return IpcProtocol.Fail(IpcProtocol.NotImplemented);
+        return RunOnUi(() =>
+        {
+            _input!.ReloadWindowRules();
+            return IpcProtocol.Ok();
+        });
+    }
+
+    /// <summary>
+    /// 'screenshot': capture a window's pixels with the session snapshot
+    /// machinery and write them as a PNG next to the session snapshots.
+    /// 'not_found' covers both an unresolvable target and a window PrintWindow
+    /// refuses (minimized, protected, cloaked). Data carries the file path.
+    /// </summary>
+    private IpcResponse Screenshot(IpcRequest request)
+    {
+        if (_capture is null || _snapshotsDir is null)
+            return IpcProtocol.Fail(IpcProtocol.NotImplemented);
+        if (!TryResolveTargetShape(request, out string? shapeError))
+            return IpcProtocol.Fail(shapeError!);
+
+        return RunOnUi(() =>
+        {
+            if (!TryResolveTarget(request, trackedOnly: false, out IntPtr hWnd, out string? error))
+                return IpcProtocol.Fail(error!);
+            byte[]? bytes = _capture!.Capture(hWnd);
+            if (bytes is null)
+                return IpcProtocol.Fail(IpcProtocol.NotFound);
+
+            Directory.CreateDirectory(_snapshotsDir);
+            string path = Path.Combine(_snapshotsDir,
+                "ipc-" + hWnd.ToInt64().ToString(CultureInfo.InvariantCulture) + "-" +
+                DateTime.Now.ToString("yyyyMMdd-HHmmss-fff", CultureInfo.InvariantCulture) + ".png");
+            File.WriteAllBytes(path, bytes);
+            return IpcProtocol.Ok(CloneElement(JsonSerializer.Serialize(new { path })));
+        });
+    }
+
+    // ==================== target resolution (step 25) ====================
+
+    /// <summary>
+    /// Shape validation shared by the target-taking commands: the request
+    /// must carry a usable 'hwnd' (non-zero JSON number) or 'pid' (positive
+    /// int). Runs on the pipe thread; the actual resolution touches canvas
+    /// state and happens inside <see cref="RunOnUi"/>.
+    /// </summary>
+    private static bool TryResolveTargetShape(IpcRequest request, out string? error)
+    {
+        error = null;
+        bool hasHwnd = TryGetArg(request, "hwnd", out JsonElement hwndElement);
+        bool hasPid = TryGetArg(request, "pid", out JsonElement pidElement);
+
+        if (!hasHwnd && !hasPid) return true; // target optional — the caller decides
+
+        if (hasHwnd)
+        {
+            if (hwndElement.ValueKind != JsonValueKind.Number ||
+                !hwndElement.TryGetInt64(out long handle) || handle == 0)
+            {
+                error = IpcProtocol.BadRequest;
+                return false;
+            }
+            return true;
+        }
+
+        if (pidElement.ValueKind != JsonValueKind.Number ||
+            !pidElement.TryGetInt32(out int pid) || pid <= 0)
+        {
+            error = IpcProtocol.BadRequest;
+            return false;
+        }
+        return true;
+    }
+
+    /// <summary>
+    /// Resolve the request's window target. 'hwnd' is used as-is; 'pid'
+    /// scans the manageable windows. With <paramref name="trackedOnly"/> the
+    /// result must be a canvas-tracked, ordinary (not minimized), non-pinned
+    /// window — the targets the layout actions may act on. Without a target
+    /// argument and with <paramref name="requireTarget"/> false, the
+    /// front-most eligible tracked window is the target.
+    /// </summary>
+    private bool TryResolveTarget(IpcRequest request, bool trackedOnly,
+        out IntPtr hWnd, out string? error, bool requireTarget = true)
+    {
+        hWnd = IntPtr.Zero;
+        error = null;
+
+        if (TryGetArg(request, "hwnd", out JsonElement hwndElement))
+        {
+            hWnd = (IntPtr)hwndElement.GetInt64();
+            if (trackedOnly && !IsEligibleTracked(hWnd))
+            {
+                error = IpcProtocol.NotFound;
+                return false;
+            }
+            return true;
+        }
+
+        if (TryGetArg(request, "pid", out JsonElement pidElement))
+        {
+            int pid = pidElement.GetInt32();
+            hWnd = trackedOnly ? ResolveTrackedForPid(pid) : ResolveWindowForPid(pid);
+            if (hWnd == IntPtr.Zero)
+            {
+                error = IpcProtocol.NotFound;
+                return false;
+            }
+            return true;
+        }
+
+        if (requireTarget)
+        {
+            error = IpcProtocol.BadRequest;
+            return false;
+        }
+
+        hWnd = WindowLayoutActions.FrontMostTracked(_canvas);
+        if (hWnd == IntPtr.Zero || !IsEligibleTracked(hWnd))
+        {
+            error = IpcProtocol.NotFound;
+            return false;
+        }
+        return true;
+    }
+
+    /// <summary>A canvas-tracked window the layout actions may act on: ordinary, not pinned.</summary>
+    private bool IsEligibleTracked(IntPtr hWnd) =>
+        _canvas.Windows.TryGetValue(hWnd, out var r) &&
+        r.State == WindowState.Normal && !r.PinnedToScreen;
+
+    /// <summary>The tracked window of one process with the highest Z-order, or zero.</summary>
+    private IntPtr ResolveTrackedForPid(int pid)
+    {
+        if (_api is null) return IntPtr.Zero;
+        IntPtr best = IntPtr.Zero;
+        long bestZ = long.MinValue;
+        foreach (var (hWnd, r) in _canvas.Windows)
+        {
+            if (_api.GetWindowProcessId(hWnd) != (uint)pid) continue;
+            if (!IsEligibleTracked(hWnd)) continue;
+            if (r.ZOrder > bestZ) { bestZ = r.ZOrder; best = hWnd; }
+        }
+        return best;
+    }
+
+    /// <summary>
+    /// The best window of one process for the non-tracked commands: its
+    /// tracked window with the highest Z-order, else its first manageable
+    /// window (the portal.add resolution shape).
+    /// </summary>
+    private IntPtr ResolveWindowForPid(int pid)
+    {
+        if (_api is null) return IntPtr.Zero;
+        IntPtr bestTracked = IntPtr.Zero;
+        long bestZ = long.MinValue;
+        IntPtr firstManageable = IntPtr.Zero;
+        uint ownPid = (uint)Environment.ProcessId;
+
+        _api.EnumWindows(hWnd =>
+        {
+            if (!_api.IsManageable(hWnd, ownPid, allowMinimized: true)) return true;
+            if (_api.GetWindowProcessId(hWnd) != (uint)pid) return true;
+            if (_canvas.Windows.TryGetValue(hWnd, out var tracked))
+            {
+                if (tracked.ZOrder > bestZ) { bestZ = tracked.ZOrder; bestTracked = hWnd; }
+            }
+            else if (firstManageable == IntPtr.Zero)
+            {
+                firstManageable = hWnd;
+            }
+            return true;
+        });
+
+        return bestTracked != IntPtr.Zero ? bestTracked : firstManageable;
+    }
+
+    /// <summary>Push a single-window model change to the real window, reconcile suspended (the
+    /// MoveFocusedWindow landing).</summary>
+    private void LandWindowChange(IntPtr hWnd)
+    {
+        _windows!.SuspendReconcile = true;
+        try { _windows.ApplyLayout(only: hWnd); }
+        finally { _windows.SuspendReconcile = false; }
+    }
+
+    private static bool TryParseDirection(IpcRequest request, out NavDirection direction)
+    {
+        direction = NavDirection.Left;
+        string? value = GetStringArg(request, "direction");
+        if (string.IsNullOrWhiteSpace(value)) return false;
+        switch (value.Trim().ToLowerInvariant())
+        {
+            case "left":  direction = NavDirection.Left;  return true;
+            case "right": direction = NavDirection.Right; return true;
+            case "up":    direction = NavDirection.Up;    return true;
+            case "down":  direction = NavDirection.Down;  return true;
+            default:      return false;
+        }
     }
 
     /// <summary>

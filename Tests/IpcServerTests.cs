@@ -36,6 +36,8 @@ public sealed class IpcServerTests : IDisposable
     private readonly FakeSnapshotCapture _capture = new();
     private readonly FakeProcessLauncher _launcher = new();
     private readonly SuspendService _suspend;
+    private readonly CanvasNavigator _navigator;
+    private readonly List<IntPtr> _focused = new();
 
     public IpcServerTests()
     {
@@ -45,6 +47,8 @@ public sealed class IpcServerTests : IDisposable
         _positions = new WindowPositionStore(_tempDir);
         _workspaces = new WorkspaceManager(_canvas, _wm, _input, _screens, _config,
             positions: _positions);
+        _navigator = new CanvasNavigator(_canvas, _wm, _input, _api, _screens, _config,
+            _clock, positions: _positions);
         _sessions = new SessionStore(_tempDir);
         _suspend = new SuspendService(_canvas, _api, new TrackedWindowMetadata(), null,
             _sessions, _capture, _launcher, _config);
@@ -53,12 +57,17 @@ public sealed class IpcServerTests : IDisposable
     public void Dispose()
     {
         _workspaces.Dispose();
+        _navigator.Dispose();
         _wm.Dispose();
         try { Directory.Delete(_tempDir, recursive: true); }
         catch (IOException) { /* best effort */ }
     }
 
-    private IpcDispatcher NewDispatcher() => new(_canvas, _workspaces, _positions, _suspend);
+    // The same wiring TrayApp builds: everything the step-25 commands need,
+    // minus a PortalManager (kept null so portal gating stays testable).
+    private IpcDispatcher NewDispatcher() => new(_canvas, _workspaces, _positions, _suspend,
+        windows: _wm, navigator: _navigator, api: _api, capture: _capture, input: _input,
+        setForeground: h => _focused.Add(h), snapshotsDir: _tempDir);
 
     private static string NewPipeName() => "CWC_Test_" + Guid.NewGuid().ToString("N");
 
@@ -174,27 +183,34 @@ public sealed class IpcServerTests : IDisposable
     [Fact]
     public async Task UnwiredCommands_ReturnNotImplemented()
     {
+        // Step 25 wired the whole protocol surface, but each command still
+        // gates on its own dependencies: a dispatcher built without the
+        // step-25 services answers not_implemented, exactly like TrayApp
+        // would if the EnableIpc-gated wiring never ran.
         string pipe = NewPipeName();
-        using var server = new IpcServer(NewDispatcher(), pipe);
+        using var server = new IpcServer(
+            new IpcDispatcher(_canvas, _workspaces, _positions, _suspend), pipe);
 
-        // suspend/restore became wired in 7.2 — the remaining not-implemented
-        // commands stand in for the whole unwired set.
         string[] responses = await ExchangeAsync(pipe,
             "{\"command\":\"screenshot\"}",
             "{\"command\":\"rules.reload\"}",
-            "{\"command\":\"focus\"}");
+            "{\"command\":\"focus\"}",
+            "{\"command\":\"move\",\"args\":{\"hwnd\":41,\"x\":1}}",
+            "{\"command\":\"nudge\",\"args\":{\"direction\":\"right\"}}");
 
         Assert.Equal(IpcProtocol.NotImplemented, ErrorOf(responses[0]));
         Assert.Equal(IpcProtocol.NotImplemented, ErrorOf(responses[1]));
         Assert.Equal(IpcProtocol.NotImplemented, ErrorOf(responses[2]));
+        Assert.Equal(IpcProtocol.NotImplemented, ErrorOf(responses[3]));
+        Assert.Equal(IpcProtocol.NotImplemented, ErrorOf(responses[4]));
     }
 
     [Fact]
     public async Task PortalCommands_WithoutAManager_ReturnNotImplemented()
     {
         // portal.add/portal.remove are wired (step 18), but only when the
-        // dispatcher was handed a PortalManager — the 4-arg construction in
-        // NewDispatcher() leaves it null.
+        // dispatcher was handed a PortalManager — NewDispatcher() deliberately
+        // leaves it null so this gating stays covered.
         string pipe = NewPipeName();
         using var server = new IpcServer(NewDispatcher(), pipe);
 
@@ -415,6 +431,548 @@ public sealed class IpcServerTests : IDisposable
         Assert.Equal(new[] { exe }, _launcher.Launched);
         SuspendedWindowEntry entry = Assert.Single(_suspend.Entries);
         Assert.Equal(601, entry.Pid);
+    }
+
+    // ==================== focus (step 25) ====================
+
+    [Fact]
+    public async Task Focus_ByHwnd_BringTheHandleToTheForeground()
+    {
+        string pipe = NewPipeName();
+        using var server = new IpcServer(NewDispatcher(), pipe);
+
+        string[] responses = await ExchangeAsync(pipe,
+            "{\"command\":\"focus\",\"args\":{\"hwnd\":41}}");
+
+        using (JsonDocument ok = JsonDocument.Parse(responses[0]))
+            Assert.True(ok.RootElement.GetProperty("ok").GetBoolean());
+        Assert.Equal(new[] { (IntPtr)41 }, _focused);
+    }
+
+    [Fact]
+    public async Task Focus_ByPid_PrefersTheTrackedWindow()
+    {
+        _api.AddWindow((IntPtr)41, 0, 0, 100, 100, pid: 55);
+        _canvas.SetWindow((IntPtr)41, 0, 0, 100, 100);
+        string pipe = NewPipeName();
+        using var server = new IpcServer(NewDispatcher(), pipe);
+
+        string[] responses = await ExchangeAsync(pipe,
+            "{\"command\":\"focus\",\"args\":{\"pid\":55}}");
+
+        using (JsonDocument ok = JsonDocument.Parse(responses[0]))
+            Assert.True(ok.RootElement.GetProperty("ok").GetBoolean());
+        Assert.Equal(new[] { (IntPtr)41 }, _focused);
+    }
+
+    [Fact]
+    public async Task Focus_ByPid_FallsBackToTheFirstManageableWindow()
+    {
+        _api.AddWindow((IntPtr)8, 0, 0, 100, 100, pid: 66);
+        string pipe = NewPipeName();
+        using var server = new IpcServer(NewDispatcher(), pipe);
+
+        string[] responses = await ExchangeAsync(pipe,
+            "{\"command\":\"focus\",\"args\":{\"pid\":66}}");
+
+        using (JsonDocument ok = JsonDocument.Parse(responses[0]))
+            Assert.True(ok.RootElement.GetProperty("ok").GetBoolean());
+        Assert.Equal(new[] { (IntPtr)8 }, _focused);
+    }
+
+    [Fact]
+    public async Task Focus_UnknownPid_ReturnsNotFound()
+    {
+        string pipe = NewPipeName();
+        using var server = new IpcServer(NewDispatcher(), pipe);
+
+        string[] responses = await ExchangeAsync(pipe,
+            "{\"command\":\"focus\",\"args\":{\"pid\":77}}");
+
+        Assert.Equal(IpcProtocol.NotFound, ErrorOf(responses[0]));
+        Assert.Empty(_focused);
+    }
+
+    [Theory]
+    [InlineData("{\"command\":\"focus\"}")]
+    [InlineData("{\"command\":\"focus\",\"args\":{\"hwnd\":0}}")]
+    [InlineData("{\"command\":\"focus\",\"args\":{\"hwnd\":\"41\"}}")]
+    [InlineData("{\"command\":\"focus\",\"args\":{\"pid\":-1}}")]
+    [InlineData("{\"command\":\"focus\",\"args\":{\"pid\":1.5}}")]
+    public async Task Focus_BadTargetShape_IsBadRequest(string line)
+    {
+        string pipe = NewPipeName();
+        using var server = new IpcServer(NewDispatcher(), pipe);
+
+        string[] responses = await ExchangeAsync(pipe, line);
+
+        Assert.Equal(IpcProtocol.BadRequest, ErrorOf(responses[0]));
+    }
+
+    // ==================== move / resize (step 25) ====================
+
+    [Fact]
+    public async Task Move_UpdatesTheGivenCoordinatesAndKeepsTheRest()
+    {
+        _canvas.SetView(0, 0, 1);
+        _canvas.SetWindow((IntPtr)41, 100, 100, 400, 300);
+        string pipe = NewPipeName();
+        using var server = new IpcServer(NewDispatcher(), pipe);
+
+        string[] responses = await ExchangeAsync(pipe,
+            "{\"command\":\"move\",\"args\":{\"hwnd\":41,\"x\":500}}");
+
+        using (JsonDocument ok = JsonDocument.Parse(responses[0]))
+            Assert.True(ok.RootElement.GetProperty("ok").GetBoolean());
+        var r = _canvas.Windows[(IntPtr)41];
+        Assert.Equal(500, r.X);
+        Assert.Equal(100, r.Y);
+        Assert.Equal(400, r.W);
+        Assert.Equal(300, r.H);
+    }
+
+    [Theory]
+    [InlineData("{\"command\":\"move\"}")]
+    [InlineData("{\"command\":\"move\",\"args\":{\"x\":10}}")]
+    [InlineData("{\"command\":\"move\",\"args\":{\"hwnd\":41,\"x\":\"left\"}}")]
+    public async Task Move_WithoutAUsableTargetOrWithBadArgs_IsBadRequest(string line)
+    {
+        _canvas.SetView(0, 0, 1);
+        _canvas.SetWindow((IntPtr)41, 0, 0, 400, 300);
+        string pipe = NewPipeName();
+        using var server = new IpcServer(NewDispatcher(), pipe);
+
+        string[] responses = await ExchangeAsync(pipe, line);
+
+        Assert.Equal(IpcProtocol.BadRequest, ErrorOf(responses[0]));
+    }
+
+    [Fact]
+    public async Task Move_UntrackedOrPinnedWindow_ReturnsNotFound()
+    {
+        _canvas.SetView(0, 0, 1);
+        _canvas.SetWindow((IntPtr)41, 0, 0, 400, 300);
+        _canvas.SetPinnedToScreen((IntPtr)41, true);
+        string pipe = NewPipeName();
+        using var server = new IpcServer(NewDispatcher(), pipe);
+
+        string[] responses = await ExchangeAsync(pipe,
+            "{\"command\":\"move\",\"args\":{\"hwnd\":41,\"x\":10}}",
+            "{\"command\":\"move\",\"args\":{\"hwnd\":99,\"x\":10}}");
+
+        Assert.Equal(IpcProtocol.NotFound, ErrorOf(responses[0]));
+        Assert.Equal(IpcProtocol.NotFound, ErrorOf(responses[1]));
+        var r = _canvas.Windows[(IntPtr)41];
+        Assert.Equal(0, r.X);
+    }
+
+    [Fact]
+    public async Task Resize_ClampsToTheCanvasMinimum()
+    {
+        _canvas.SetView(0, 0, 1);
+        _canvas.SetWindow((IntPtr)41, 100, 100, 400, 300);
+        string pipe = NewPipeName();
+        using var server = new IpcServer(NewDispatcher(), pipe);
+
+        string[] responses = await ExchangeAsync(pipe,
+            "{\"command\":\"resize\",\"args\":{\"hwnd\":41,\"w\":800,\"h\":600}}",
+            "{\"command\":\"resize\",\"args\":{\"hwnd\":41,\"w\":10,\"h\":10}}");
+
+        Assert.All(responses, r =>
+        {
+            using JsonDocument ok = JsonDocument.Parse(r);
+            Assert.True(ok.RootElement.GetProperty("ok").GetBoolean());
+        });
+        var r = _canvas.Windows[(IntPtr)41];
+        Assert.Equal(100, r.X);
+        Assert.Equal(100, r.Y);
+        Assert.Equal(200, r.W);
+        Assert.Equal(100, r.H);
+    }
+
+    [Fact]
+    public async Task Resize_OmittedDimensionsKeepTheCurrentSize()
+    {
+        _canvas.SetView(0, 0, 1);
+        _canvas.SetWindow((IntPtr)41, 0, 0, 400, 300);
+        string pipe = NewPipeName();
+        using var server = new IpcServer(NewDispatcher(), pipe);
+
+        string[] responses = await ExchangeAsync(pipe,
+            "{\"command\":\"resize\",\"args\":{\"hwnd\":41,\"w\":800}}");
+
+        using (JsonDocument ok = JsonDocument.Parse(responses[0]))
+            Assert.True(ok.RootElement.GetProperty("ok").GetBoolean());
+        var r = _canvas.Windows[(IntPtr)41];
+        Assert.Equal(800, r.W);
+        Assert.Equal(300, r.H);
+    }
+
+    [Fact]
+    public async Task Resize_NonNumericSize_IsBadRequest()
+    {
+        _canvas.SetView(0, 0, 1);
+        _canvas.SetWindow((IntPtr)41, 0, 0, 400, 300);
+        string pipe = NewPipeName();
+        using var server = new IpcServer(NewDispatcher(), pipe);
+
+        string[] responses = await ExchangeAsync(pipe,
+            "{\"command\":\"resize\",\"args\":{\"hwnd\":41,\"w\":\"wide\"}}");
+
+        Assert.Equal(IpcProtocol.BadRequest, ErrorOf(responses[0]));
+    }
+
+    // ==================== fit / fill / fullscreen (step 25) ====================
+
+    [Fact]
+    public async Task Fit_SnapsToTheWorkingAreaAndTheSecondCallRestores()
+    {
+        _canvas.SetView(0, 0, 1);
+        _canvas.SetWindow((IntPtr)41, 100, 100, 800, 600);
+        string pipe = NewPipeName();
+        using var server = new IpcServer(NewDispatcher(), pipe);
+
+        string[] responses = await ExchangeAsync(pipe,
+            "{\"command\":\"fit\",\"args\":{\"hwnd\":41}}");
+        using (JsonDocument ok = JsonDocument.Parse(responses[0]))
+            Assert.True(ok.RootElement.GetProperty("ok").GetBoolean());
+        var fitted = _canvas.Windows[(IntPtr)41];
+        Assert.Equal(0, fitted.X);
+        Assert.Equal(0, fitted.Y);
+        Assert.Equal(1920, fitted.W);
+        Assert.Equal(1040, fitted.H);
+
+        string[] restore = await ExchangeAsync(pipe,
+            "{\"command\":\"fit\",\"args\":{\"hwnd\":41}}");
+        using (JsonDocument ok = JsonDocument.Parse(restore[0]))
+            Assert.True(ok.RootElement.GetProperty("ok").GetBoolean());
+        var restored = _canvas.Windows[(IntPtr)41];
+        Assert.Equal(100, restored.X);
+        Assert.Equal(100, restored.Y);
+        Assert.Equal(800, restored.W);
+        Assert.Equal(600, restored.H);
+    }
+
+    [Fact]
+    public async Task Fit_WithoutTarget_UsesTheFrontMostTrackedWindow()
+    {
+        _canvas.SetView(0, 0, 1);
+        _canvas.SetWindow((IntPtr)41, 0, 0, 400, 300);
+        _canvas.SetWindow((IntPtr)42, 500, 500, 400, 300);
+        string pipe = NewPipeName();
+        using var server = new IpcServer(NewDispatcher(), pipe);
+
+        string[] responses = await ExchangeAsync(pipe, "{\"command\":\"fit\"}");
+
+        using (JsonDocument ok = JsonDocument.Parse(responses[0]))
+            Assert.True(ok.RootElement.GetProperty("ok").GetBoolean());
+        // 42 registered last, so it carries the higher Z-order stamp.
+        Assert.Equal(1920, _canvas.Windows[(IntPtr)42].W);
+        Assert.Equal(400, _canvas.Windows[(IntPtr)41].W);
+    }
+
+    [Fact]
+    public async Task Fill_ExpandsIntoTheFreeRectAndTheSecondCallRestores()
+    {
+        _canvas.SetView(0, 0, 1);
+        _canvas.SetWindow((IntPtr)41, 100, 100, 800, 600);
+        string pipe = NewPipeName();
+        using var server = new IpcServer(NewDispatcher(), pipe);
+
+        string[] responses = await ExchangeAsync(pipe,
+            "{\"command\":\"fill\",\"args\":{\"hwnd\":41}}");
+        using (JsonDocument ok = JsonDocument.Parse(responses[0]))
+            Assert.True(ok.RootElement.GetProperty("ok").GetBoolean());
+        var filled = _canvas.Windows[(IntPtr)41];
+        // No neighbours on the monitor, so the free rect is the whole
+        // working area (FakeScreens: 1920x1040).
+        Assert.Equal(0, filled.X);
+        Assert.Equal(0, filled.Y);
+        Assert.Equal(1920, filled.W);
+        Assert.Equal(1040, filled.H);
+
+        string[] restore = await ExchangeAsync(pipe,
+            "{\"command\":\"fill\",\"args\":{\"hwnd\":41}}");
+        using (JsonDocument ok = JsonDocument.Parse(restore[0]))
+            Assert.True(ok.RootElement.GetProperty("ok").GetBoolean());
+        var restored = _canvas.Windows[(IntPtr)41];
+        Assert.Equal(100, restored.X);
+        Assert.Equal(100, restored.Y);
+        Assert.Equal(800, restored.W);
+        Assert.Equal(600, restored.H);
+    }
+
+    [Fact]
+    public async Task Fullscreen_IsARetiredAliasOfFit()
+    {
+        _canvas.SetView(0, 0, 1);
+        _canvas.SetWindow((IntPtr)41, 100, 100, 800, 600);
+        string pipe = NewPipeName();
+        using var server = new IpcServer(NewDispatcher(), pipe);
+
+        string[] responses = await ExchangeAsync(pipe,
+            "{\"command\":\"fullscreen\",\"args\":{\"hwnd\":41}}");
+
+        using (JsonDocument ok = JsonDocument.Parse(responses[0]))
+            Assert.True(ok.RootElement.GetProperty("ok").GetBoolean());
+        var r = _canvas.Windows[(IntPtr)41];
+        Assert.Equal(0, r.X);
+        Assert.Equal(1920, r.W);
+        Assert.Equal(1040, r.H);
+    }
+
+    // ==================== nudge (step 25) ====================
+
+    [Fact]
+    public async Task Nudge_MovesTheWindowByTheFortyPixelStep()
+    {
+        _canvas.SetView(0, 0, 1);
+        _canvas.SetWindow((IntPtr)41, 100, 100, 400, 300);
+        string pipe = NewPipeName();
+        using var server = new IpcServer(NewDispatcher(), pipe);
+
+        string[] responses = await ExchangeAsync(pipe,
+            "{\"command\":\"nudge\",\"args\":{\"hwnd\":41,\"direction\":\"RIGHT\"}}");
+
+        using (JsonDocument ok = JsonDocument.Parse(responses[0]))
+            Assert.True(ok.RootElement.GetProperty("ok").GetBoolean());
+        var r = _canvas.Windows[(IntPtr)41];
+        Assert.Equal(140, r.X);
+        Assert.Equal(100, r.Y);
+    }
+
+    [Fact]
+    public async Task Nudge_WithoutTarget_UsesTheFrontMostTrackedWindow()
+    {
+        _canvas.SetView(0, 0, 1);
+        _canvas.SetWindow((IntPtr)41, 0, 0, 400, 300);
+        _canvas.SetWindow((IntPtr)42, 500, 500, 400, 300);
+        string pipe = NewPipeName();
+        using var server = new IpcServer(NewDispatcher(), pipe);
+
+        string[] responses = await ExchangeAsync(pipe,
+            "{\"command\":\"nudge\",\"args\":{\"direction\":\"down\"}}");
+
+        using (JsonDocument ok = JsonDocument.Parse(responses[0]))
+            Assert.True(ok.RootElement.GetProperty("ok").GetBoolean());
+        Assert.Equal(540, _canvas.Windows[(IntPtr)42].Y);
+        Assert.Equal(0, _canvas.Windows[(IntPtr)41].Y);
+    }
+
+    [Theory]
+    [InlineData("{\"command\":\"nudge\",\"args\":{\"hwnd\":41}}")]
+    [InlineData("{\"command\":\"nudge\",\"args\":{\"hwnd\":41,\"direction\":\"sideways\"}}")]
+    public async Task Nudge_BadDirection_IsBadRequest(string line)
+    {
+        _canvas.SetView(0, 0, 1);
+        _canvas.SetWindow((IntPtr)41, 0, 0, 400, 300);
+        string pipe = NewPipeName();
+        using var server = new IpcServer(NewDispatcher(), pipe);
+
+        string[] responses = await ExchangeAsync(pipe, line);
+
+        Assert.Equal(IpcProtocol.BadRequest, ErrorOf(responses[0]));
+    }
+
+    // ==================== zoom / camera.set (step 25) ====================
+
+    [Fact]
+    public async Task Zoom_KeepsTheViewportCentreFixed()
+    {
+        _canvas.SetView(0, 0, 1);
+        string pipe = NewPipeName();
+        using var server = new IpcServer(NewDispatcher(), pipe);
+
+        string[] responses = await ExchangeAsync(pipe,
+            "{\"command\":\"zoom\",\"args\":{\"level\":0.5}}");
+
+        using (JsonDocument ok = JsonDocument.Parse(responses[0]))
+            Assert.True(ok.RootElement.GetProperty("ok").GetBoolean());
+        // Working area 1920x1040: centre (960, 520) must stay the centre.
+        Assert.Equal(-960, _canvas.CamX);
+        Assert.Equal(-520, _canvas.CamY);
+        Assert.Equal(0.5, _canvas.Zoom);
+    }
+
+    [Fact]
+    public async Task Zoom_ClampsToTheRangeAndIgnoresTinyDeltas()
+    {
+        _canvas.SetView(0, 0, 1);
+        string pipe = NewPipeName();
+        using var server = new IpcServer(NewDispatcher(), pipe);
+
+        string[] responses = await ExchangeAsync(pipe,
+            "{\"command\":\"zoom\",\"args\":{\"level\":2}}");
+
+        // 2 clamps to 1.0 — the current level — so nothing moves.
+        using (JsonDocument ok = JsonDocument.Parse(responses[0]))
+            Assert.True(ok.RootElement.GetProperty("ok").GetBoolean());
+        Assert.Equal(0, _canvas.CamX);
+        Assert.Equal(0, _canvas.CamY);
+        Assert.Equal(1, _canvas.Zoom);
+
+        string[] tiny = await ExchangeAsync(pipe,
+            "{\"command\":\"zoom\",\"args\":{\"level\":0.001}}");
+        using (JsonDocument ok = JsonDocument.Parse(tiny[0]))
+            Assert.True(ok.RootElement.GetProperty("ok").GetBoolean());
+        Assert.Equal(0.05, _canvas.Zoom);
+        Assert.Equal(-18240, _canvas.CamX);
+        Assert.Equal(-9880, _canvas.CamY);
+    }
+
+    [Theory]
+    [InlineData("{\"command\":\"zoom\"}")]
+    [InlineData("{\"command\":\"zoom\",\"args\":{\"level\":\"in\"}}")]
+    public async Task Zoom_BadLevel_IsBadRequest(string line)
+    {
+        string pipe = NewPipeName();
+        using var server = new IpcServer(NewDispatcher(), pipe);
+
+        string[] responses = await ExchangeAsync(pipe, line);
+
+        Assert.Equal(IpcProtocol.BadRequest, ErrorOf(responses[0]));
+    }
+
+    [Fact]
+    public async Task CameraSet_MovesTheCameraAndDefaultsTheZoom()
+    {
+        _canvas.SetView(0, 0, 1);
+        string pipe = NewPipeName();
+        using var server = new IpcServer(NewDispatcher(), pipe);
+
+        string[] responses = await ExchangeAsync(pipe,
+            "{\"command\":\"camera.set\",\"args\":{\"x\":300,\"y\":200}}");
+
+        using (JsonDocument ok = JsonDocument.Parse(responses[0]))
+            Assert.True(ok.RootElement.GetProperty("ok").GetBoolean());
+        Assert.Equal(300, _canvas.CamX);
+        Assert.Equal(200, _canvas.CamY);
+        Assert.Equal(1, _canvas.Zoom);
+
+        string[] withZoom = await ExchangeAsync(pipe,
+            "{\"command\":\"camera.set\",\"args\":{\"x\":0,\"y\":0,\"zoom\":0.5}}");
+        using (JsonDocument ok = JsonDocument.Parse(withZoom[0]))
+            Assert.True(ok.RootElement.GetProperty("ok").GetBoolean());
+        Assert.Equal(0, _canvas.CamX);
+        Assert.Equal(0, _canvas.CamY);
+        Assert.Equal(0.5, _canvas.Zoom);
+    }
+
+    [Theory]
+    [InlineData("{\"command\":\"camera.set\",\"args\":{\"y\":1}}")]
+    [InlineData("{\"command\":\"camera.set\",\"args\":{\"x\":\"far\",\"y\":1}}")]
+    [InlineData("{\"command\":\"camera.set\",\"args\":{\"x\":1,\"y\":1,\"zoom\":\"far\"}}")]
+    public async Task CameraSet_BadArgs_IsBadRequest(string line)
+    {
+        string pipe = NewPipeName();
+        using var server = new IpcServer(NewDispatcher(), pipe);
+
+        string[] responses = await ExchangeAsync(pipe, line);
+
+        Assert.Equal(IpcProtocol.BadRequest, ErrorOf(responses[0]));
+    }
+
+    // ==================== bookmark.move (step 25) ====================
+
+    [Fact]
+    public async Task BookmarkMove_KeepsTheNameAndMovesTheCoordinates()
+    {
+        _canvas.SetView(40, 20, 0.5);
+        string pipe = NewPipeName();
+        using var server = new IpcServer(NewDispatcher(), pipe);
+
+        string[] responses = await ExchangeAsync(pipe,
+            "{\"command\":\"bookmark.set\",\"args\":{\"slot\":3,\"name\":\"Docs\",\"x\":100,\"y\":50,\"zoom\":1}}",
+            "{\"command\":\"bookmark.move\",\"args\":{\"slot\":3,\"x\":400,\"y\":350}}",
+            "{\"command\":\"bookmark.get\",\"args\":{\"slot\":3}}");
+
+        using (JsonDocument set = JsonDocument.Parse(responses[0]))
+            Assert.True(set.RootElement.GetProperty("ok").GetBoolean());
+        using (JsonDocument move = JsonDocument.Parse(responses[1]))
+            Assert.True(move.RootElement.GetProperty("ok").GetBoolean());
+        JsonElement data = DataOf(responses[2]);
+        Assert.Equal("Docs", data.GetProperty("name").GetString());
+        Assert.Equal(400, data.GetProperty("x").GetDouble());
+        Assert.Equal(350, data.GetProperty("y").GetDouble());
+        // The omitted zoom keeps the current camera level, not the old 1.
+        Assert.Equal(0.5, data.GetProperty("zoom").GetDouble());
+    }
+
+    [Fact]
+    public async Task BookmarkMove_MissingBookmark_ReturnsNotFound()
+    {
+        string pipe = NewPipeName();
+        using var server = new IpcServer(NewDispatcher(), pipe);
+
+        string[] responses = await ExchangeAsync(pipe,
+            "{\"command\":\"bookmark.move\",\"args\":{\"slot\":4,\"x\":10,\"y\":10}}");
+
+        Assert.Equal(IpcProtocol.NotFound, ErrorOf(responses[0]));
+    }
+
+    [Theory]
+    [InlineData("{\"command\":\"bookmark.move\"}")]
+    [InlineData("{\"command\":\"bookmark.move\",\"args\":{\"slot\":12,\"x\":1}}")]
+    [InlineData("{\"command\":\"bookmark.move\",\"args\":{\"slot\":1,\"x\":\"left\"}}")]
+    public async Task BookmarkMove_BadArgs_IsBadRequest(string line)
+    {
+        string pipe = NewPipeName();
+        using var server = new IpcServer(NewDispatcher(), pipe);
+
+        string[] responses = await ExchangeAsync(pipe, line);
+
+        Assert.Equal(IpcProtocol.BadRequest, ErrorOf(responses[0]));
+    }
+
+    // ==================== rules.reload (step 25) ====================
+
+    [Fact]
+    public async Task RulesReload_CallsTheInputRouter()
+    {
+        string pipe = NewPipeName();
+        using var server = new IpcServer(NewDispatcher(), pipe);
+
+        string[] responses = await ExchangeAsync(pipe, "{\"command\":\"rules.reload\"}");
+
+        using (JsonDocument ok = JsonDocument.Parse(responses[0]))
+            Assert.True(ok.RootElement.GetProperty("ok").GetBoolean());
+        Assert.Equal(1, _input.ReloadWindowRulesCalls);
+    }
+
+    // ==================== screenshot (step 25) ====================
+
+    [Fact]
+    public async Task Screenshot_WritesTheCapturedBytesNextToTheSessionSnapshots()
+    {
+        _canvas.SetWindow((IntPtr)41, 0, 0, 100, 100);
+        _capture.Results[(IntPtr)41] = new byte[] { 1, 2, 3 };
+        string pipe = NewPipeName();
+        using var server = new IpcServer(NewDispatcher(), pipe);
+
+        string[] responses = await ExchangeAsync(pipe,
+            "{\"command\":\"screenshot\",\"args\":{\"hwnd\":41}}");
+
+        JsonElement data = DataOf(responses[0]);
+        string path = data.GetProperty("path").GetString()!;
+        Assert.Equal(_tempDir, Path.GetDirectoryName(path));
+        Assert.StartsWith("ipc-41-", Path.GetFileName(path));
+        Assert.EndsWith(".png", path);
+        Assert.Equal(new byte[] { 1, 2, 3 }, File.ReadAllBytes(path));
+    }
+
+    [Fact]
+    public async Task Screenshot_CaptureRefuses_ReturnsNotFound()
+    {
+        _canvas.SetWindow((IntPtr)41, 0, 0, 100, 100);
+        string pipe = NewPipeName();
+        using var server = new IpcServer(NewDispatcher(), pipe);
+
+        string[] responses = await ExchangeAsync(pipe,
+            "{\"command\":\"screenshot\",\"args\":{\"hwnd\":41}}",
+            "{\"command\":\"screenshot\",\"args\":{\"pid\":77}}");
+
+        Assert.Equal(IpcProtocol.NotFound, ErrorOf(responses[0]));
+        Assert.Equal(IpcProtocol.NotFound, ErrorOf(responses[1]));
     }
 
     // ==================== connection handling ====================

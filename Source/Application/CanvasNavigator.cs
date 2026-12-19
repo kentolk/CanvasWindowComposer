@@ -155,8 +155,39 @@ internal sealed class CanvasNavigator : IDisposable
     {
         IntPtr target = _win32.GetForegroundWindow();
         if (target == IntPtr.Zero) return;
-        if (!_canvas.HasWindow(target)) return;
-        ApplyLayoutAction(() => _layout.ToggleFit(_screens, target));
+        FitWindow(target);
+    }
+
+    /// <summary>
+    /// Alt+M's fit toggle aimed at an explicit window — the same instance the
+    /// hotkey uses, so the saved-rect toggle state is shared (step 25 IPC
+    /// 'fit'). Untracked windows are left alone; pinned/minimized ones are
+    /// skipped inside <see cref="WindowLayoutActions"/>.
+    /// </summary>
+    public void FitWindow(IntPtr hWnd)
+    {
+        if (!_canvas.HasWindow(hWnd)) return;
+        ApplyLayoutAction(() => _layout.ToggleFit(_screens, hWnd));
+    }
+
+    /// <summary>
+    /// Shift+Alt+MMB's stretch-or-teleport toggle aimed at an explicit window
+    /// (step 25 IPC 'fill'); repeating it restores the prior rectangle.
+    /// </summary>
+    public void FillWindow(IntPtr hWnd)
+    {
+        if (!_canvas.HasWindow(hWnd)) return;
+        ApplyLayoutAction(() => _layout.StretchOrTeleport(_screens, hWnd));
+    }
+
+    /// <summary>
+    /// Nudge a tracked window by the fixed 40px step (step 25 IPC 'nudge' —
+    /// the same action Shift+Ctrl+Alt+Arrow runs).
+    /// </summary>
+    public void NudgeWindow(IntPtr hWnd, NavDirection direction)
+    {
+        if (!_canvas.HasWindow(hWnd)) return;
+        ApplyLayoutAction(() => WindowLayoutActions.NudgeWindow(_canvas, hWnd, direction));
     }
 
     /// <summary>
@@ -171,7 +202,7 @@ internal sealed class CanvasNavigator : IDisposable
     {
         IntPtr target = _wm.WindowAt(screenX, screenY);
         if (target == IntPtr.Zero) return;
-        ApplyLayoutAction(() => _layout.StretchOrTeleport(_screens, target));
+        FillWindow(target);
     }
 
     /// <summary>
@@ -182,7 +213,7 @@ internal sealed class CanvasNavigator : IDisposable
     {
         IntPtr target = WindowLayoutActions.FrontMostTracked(_canvas);
         if (target == IntPtr.Zero) return;
-        ApplyLayoutAction(() => WindowLayoutActions.NudgeWindow(_canvas, target, direction));
+        NudgeWindow(target, direction);
     }
 
     private void OnSnapStopRequested(NavDirection direction)

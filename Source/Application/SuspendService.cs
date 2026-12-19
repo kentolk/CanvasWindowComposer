@@ -45,6 +45,9 @@ internal sealed class SuspendService
 
     public IReadOnlyList<SuspendedWindowEntry> Entries => _store.Entries;
 
+    /// <summary>Directory snapshot PNGs land in; created on demand.</summary>
+    public string SnapshotsDir => _snapshotsDir;
+
     // ==================== suspend ====================
 
     /// <summary>

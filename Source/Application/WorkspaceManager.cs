@@ -169,6 +169,34 @@ internal sealed class WorkspaceManager : IDisposable
         ApplyCameraJump(new CameraPoint(name, x, y, _canvas.Zoom), moveDraggedWindow: true);
     }
 
+    /// <summary>
+    /// Snap the camera to an explicit view (step 25 IPC 'camera.set') — the
+    /// same dragged-window-aware landing as <see cref="JumpToPoint"/>.
+    /// </summary>
+    public void JumpToView(double x, double y, double zoom)
+    {
+        ApplyCameraJump(new CameraPoint("View", x, y, zoom), moveDraggedWindow: true);
+    }
+
+    /// <summary>
+    /// Zoom the camera to an absolute level keeping the viewport centre fixed
+    /// (step 25 IPC 'zoom'). Clamped to the overview's zoom range; a level
+    /// within the camera's zoom epsilon is a no-op.
+    /// </summary>
+    public void ZoomToCenter(double zoom)
+    {
+        double clamped = Math.Clamp(zoom, OverviewCamera.ZoomMin, OverviewCamera.ZoomMax);
+        if (Math.Abs(clamped - _canvas.Zoom) < OverviewCamera.ZoomEpsilon) return;
+
+        var view = _screens.PrimaryWorkingArea;
+        double centerX = _canvas.CamX + view.Width / (2 * _canvas.Zoom);
+        double centerY = _canvas.CamY + view.Height / (2 * _canvas.Zoom);
+        ApplyCameraJump(new CameraPoint("Zoom",
+            centerX - view.Width / (2 * clamped),
+            centerY - view.Height / (2 * clamped),
+            clamped), moveDraggedWindow: true);
+    }
+
     public void ToggleHome()
     {
         CameraPoint target = _positions.ToggleHome(_canvas.CamX, _canvas.CamY, _canvas.Zoom);

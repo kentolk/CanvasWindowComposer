@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Text;
 using CanvasDesktop;
@@ -27,6 +28,8 @@ public sealed class MsgClientTests : IDisposable
     private readonly WorkspaceManager _workspaces;
     private readonly SessionStore _sessions;
     private readonly SuspendService _suspend;
+    private readonly CanvasNavigator _navigator;
+    private readonly List<IntPtr> _focused = new();
 
     public MsgClientTests()
     {
@@ -36,6 +39,8 @@ public sealed class MsgClientTests : IDisposable
         _positions = new WindowPositionStore(_tempDir);
         _workspaces = new WorkspaceManager(_canvas, _wm, _input, _screens, _config,
             positions: _positions);
+        _navigator = new CanvasNavigator(_canvas, _wm, _input, _api, _screens, _config,
+            _clock, positions: _positions);
         _sessions = new SessionStore(_tempDir);
         _suspend = new SuspendService(_canvas, _api, new TrackedWindowMetadata(), null,
             _sessions, new FakeSnapshotCapture(), new FakeProcessLauncher(), _config);
@@ -44,10 +49,17 @@ public sealed class MsgClientTests : IDisposable
     public void Dispose()
     {
         _workspaces.Dispose();
+        _navigator.Dispose();
         _wm.Dispose();
         try { Directory.Delete(_tempDir, recursive: true); }
         catch (IOException) { /* best effort */ }
     }
+
+    // Step-25 wiring, minus the snapshot capture: the existing
+    // Run_UnwiredCommand test relies on screenshot staying unwired here.
+    private IpcDispatcher NewDispatcher() => new(_canvas, _workspaces, _positions, _suspend,
+        windows: _wm, navigator: _navigator, api: _api, input: _input,
+        setForeground: h => _focused.Add(h), snapshotsDir: _tempDir);
 
     private static (string Stdout, string Stderr, int ExitCode) Run(string pipeName, params string[] args)
     {
@@ -210,5 +222,39 @@ public sealed class MsgClientTests : IDisposable
             Assert.Equal("", stdout);
             Assert.NotEqual("", stderr);
         }
+    }
+
+    // ==================== step-25 commands through the CLI ====================
+
+    [Fact]
+    public void Run_MoveWithValidArgs_ExitsZeroAndMovesTheWindow()
+    {
+        _canvas.SetView(0, 0, 1);
+        _canvas.SetWindow((IntPtr)41, 100, 100, 400, 300);
+        string pipe = "CWC_Msg_" + Guid.NewGuid().ToString("N");
+        using var server = new IpcServer(NewDispatcher(), pipe);
+
+        (string stdout, string stderr, int code) = Run(pipe, "--msg", "move",
+            "{\"hwnd\":41,\"x\":500,\"y\":250}");
+
+        Assert.Equal(0, code);
+        Assert.Contains("\"ok\":true", stdout);
+        Assert.Equal("", stderr);
+        Assert.Equal(500, _canvas.Windows[(IntPtr)41].X);
+        Assert.Equal(250, _canvas.Windows[(IntPtr)41].Y);
+    }
+
+    [Fact]
+    public void Run_NudgeWithBadDirection_PrintsServerErrorAndExitsOne()
+    {
+        string pipe = "CWC_Msg_" + Guid.NewGuid().ToString("N");
+        using var server = new IpcServer(NewDispatcher(), pipe);
+
+        (string stdout, string stderr, int code) = Run(pipe, "--msg", "nudge",
+            "{\"direction\":\"sideways\"}");
+
+        Assert.Equal(1, code);
+        Assert.Contains(IpcProtocol.BadRequest, stdout);
+        Assert.Equal("", stderr);
     }
 }

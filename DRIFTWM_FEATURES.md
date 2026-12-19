@@ -53,7 +53,7 @@
   геометрия, opacity, minimal-border, placement.
 - **Персистентность**: позиции окон, закладки, Home и anchors в
   `window_positions.json` (#16); возврат off-screen окон на мониторы при выходе (#17).
-- **IPC**: named pipe + CLI `--msg` (шаги 6.1–6.3, 7.x).
+- **IPC**: named pipe + CLI `--msg` (шаги 6.1–6.3, 7.x, 18, 25 — весь протокол).
 - **Прочее из фаз 9.1–9.2**: `UnfocusedOpacity`, `FocusFollowsMouse`,
   `borderMode: minimal`.
 
@@ -241,10 +241,11 @@ title-bar-рамку; Blender при первом обнаружении ста�
 левый-верхний угол размером 1600×900; диалог Preferences Blender становится
 fixed-widget, исключённым из навигации, и получает всю мышь/клавиатуру себе.
 
-**Горячей перезагрузки правил пока нет:** правила применяются при старте и в
-`DiscoverNewWindows`; `IInputRouter.ReloadWindowRules` существует, но не
-подключён к пайплайну, а `WindowManager.RefreshBorderModes()` — хук для
-будущей перезагрузки. IPC-команда `rules.reload` отвечает `not_implemented`.
+Правила применяются при старте и в `DiscoverNewWindows`. IPC-команда
+`rules.reload` (шаг 25) перечитывает `window_rules.json` на лету через
+`IInputRouter.ReloadWindowRules` → `WindowRulesStore.Load()`. Перезапуск уже
+примененных бордеров — `WindowManager.RefreshBorderModes()` остаётся хуком
+будущей полной горячей перезагрузки.
 
 ---
 
@@ -320,11 +321,13 @@ AHK v2 и таблица статусов по командам — в **`docs\i
 гейт `EnableIpc=true` (перезапуск для смены), CLI
 `CanvasDesktop.exe --msg <command> [jsonArgs]` (коды выхода 0/1/2).
 
-Реализовано: `ping`, `state`, `pan`, `bookmark.get/set/jump`, `suspend`,
-`restore`, `portal.add`, `portal.remove`. Остальные (`focus`, `move`,
-`resize`, `fit`, `fill`, `fullscreen`, `nudge`, `zoom`, `camera.set`,
-`bookmark.move`, `rules.reload`, `screenshot`) честно отвечают
-`not_implemented`.
+Реализовано (шаг 25 закрыл весь протокол): `ping`, `state`, `pan`,
+`bookmark.get/set/jump/move`, `focus`, `move`, `resize`, `fit`, `fill`,
+`nudge`, `zoom`, `camera.set`, `rules.reload`, `screenshot`, `suspend`,
+`restore`, `portal.add`, `portal.remove`. `fullscreen` — retired-алиас
+`fit` (pseudo-fullscreen удалён из приложения; команда оставлена на проводе
+для старых скриптов). Команды с целью принимают `hwnd` или `pid`; каждая
+гейтится на своих зависимостях и без них отвечает `not_implemented`.
 
 ---
 
