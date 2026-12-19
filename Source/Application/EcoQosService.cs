@@ -114,9 +114,20 @@ internal sealed class EcoQosService : IDisposable
     public bool ToggleEnabled()
     {
         bool next = !_config.EnableEcoQos;
-        _config.SetEnableEcoQos(next);
-        ApplyConfig();
+        SetEnabled(next);
         return next;
+    }
+
+    /// <summary>
+    /// Sets the flag (persisted through the config) and re-applies. The
+    /// automation "eco-qos" action funnels through here (step 23); Toggle
+    /// keeps the tray/launcher/IPC behaviour.
+    /// </summary>
+    public void SetEnabled(bool enabled)
+    {
+        if (_disposed || _config.EnableEcoQos == enabled) return;
+        _config.SetEnableEcoQos(enabled);
+        ApplyConfig();
     }
 
     /// <summary>One evaluation pass. Driven by the timer and directly by tests.</summary>

@@ -44,6 +44,7 @@ internal sealed class IpcDispatcher
     private readonly string? _snapshotsDir;
     private readonly EcoQosService? _eco;
     private readonly SceneService? _scenes;
+    private readonly AutomationService? _automation;
     private readonly SynchronizationContext? _uiContext;
 
     public IpcDispatcher(Canvas canvas, WorkspaceManager workspaces, WindowPositionStore positions,
@@ -51,7 +52,8 @@ internal sealed class IpcDispatcher
         WindowManager? windows = null, CanvasNavigator? navigator = null, IWindowApi? api = null,
         ISnapshotCapture? capture = null, IInputRouter? input = null,
         Action<IntPtr>? setForeground = null, string? snapshotsDir = null,
-        EcoQosService? eco = null, SceneService? scenes = null)
+        EcoQosService? eco = null, SceneService? scenes = null,
+        AutomationService? automation = null)
     {
         _canvas = canvas;
         _workspaces = workspaces;
@@ -67,6 +69,7 @@ internal sealed class IpcDispatcher
         _snapshotsDir = snapshotsDir;
         _eco = eco;
         _scenes = scenes;
+        _automation = automation;
         _uiContext = SynchronizationContext.Current;
     }
 
@@ -512,14 +515,18 @@ internal sealed class IpcDispatcher
         });
     }
 
-    /// <summary>'rules.reload': re-read window_rules.json through the input
-    /// router's store reload (the documented live hook).</summary>
+    /// <summary>
+    /// 'rules.reload': re-read window_rules.json through the input router's
+    /// store reload (the documented live hook) and, when the automation
+    /// service is wired, automation_rules.json too (step 23).
+    /// </summary>
     private IpcResponse RulesReload()
     {
         if (_input is null) return IpcProtocol.Fail(IpcProtocol.NotImplemented);
         return RunOnUi(() =>
         {
             _input!.ReloadWindowRules();
+            _automation?.Reload();
             return IpcProtocol.Ok();
         });
     }

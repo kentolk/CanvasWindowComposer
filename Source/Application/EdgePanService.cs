@@ -40,6 +40,7 @@ internal sealed class EdgePanService : IDisposable
     private bool _timerResolutionStarted;
     private bool _suspensionOwned;
     private bool _wasPanning;
+    private bool _paused;
     private bool _disposed;
 
     public EdgePanService(
@@ -74,6 +75,22 @@ internal sealed class EdgePanService : IDisposable
     /// <summary>True while the pan timer runs — gating visibility for tests.</summary>
     public bool IsTimerRunning => _timer.Enabled;
 
+    /// <summary>True while a game/focus-mode rule has the automatic pan paused.</summary>
+    public bool IsPaused => _paused;
+
+    /// <summary>
+    /// Pauses or resumes the AUTOMATIC edge pan (step 23 "pause-effects" /
+    /// "resume-effects" actions). User gestures keep working either way —
+    /// only the cursor-pan timer waits. FocusPulse gets the same hook when
+    /// step 19 lands; until then this gates the edge pan alone.
+    /// </summary>
+    public void SetPaused(bool paused)
+    {
+        if (_disposed || _paused == paused) return;
+        _paused = paused;
+        UpdateTimer();
+    }
+
     /// <summary>Re-reads the config and starts/stops the timer to match.</summary>
     public void ApplyConfig()
     {
@@ -87,7 +104,7 @@ internal sealed class EdgePanService : IDisposable
     {
         if (_disposed) return;
 
-        if (!_input.Enabled || (!_config.EnableCursorPan && !_gestures.IsGestureActive))
+        if (!_input.Enabled || ((_paused || !_config.EnableCursorPan) && !_gestures.IsGestureActive))
         {
             StopTimer();
             return;
@@ -144,7 +161,7 @@ internal sealed class EdgePanService : IDisposable
     private void UpdateTimer()
     {
         bool shouldRun = !_disposed && _input.Enabled &&
-            (_config.EnableCursorPan || _gestures.IsGestureActive);
+            ((!_paused && _config.EnableCursorPan) || _gestures.IsGestureActive);
 
         if (shouldRun && !_timer.Enabled)
         {

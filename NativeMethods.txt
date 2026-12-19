@@ -161,3 +161,7 @@ WM_SYSKEYDOWN
 WM_KEYUP
 WM_SYSKEYUP
 MSLLHOOKSTRUCT
+
+// User idle detection (step 23)
+GetLastInputInfo
+LASTINPUTINFO

@@ -39,6 +39,7 @@ internal sealed class TrayApp : ApplicationContext
     private readonly SceneStore _scenes;
     private readonly SceneService _sceneService;
     private readonly EcoQosService _eco;
+    private readonly AutomationService _automation;
     private readonly AudioSessionMonitor _audioMonitor;
     private readonly AudioHighlightService _audio;
     private readonly IpcServer? _ipc;
@@ -95,7 +96,7 @@ internal sealed class TrayApp : ApplicationContext
         // Scene switching (step 22): capture/replay the live canvas; the tray
         // menu, the launcher and the IPC dispatcher all share this instance.
         _sceneService = new SceneService(_scenes, _canvas, winApi, _workspaces, _suspend,
-            new ProcessLauncher(), _wm, windowMetadata, Log);
+            new ProcessLauncher(), _wm, Log);
         _launcher = new LauncherService(new WindowSearchService(_canvas, winApi), _suspend,
             positionsStore, scenes: _scenes);
         _focusFollow = new FocusFollowMouseService(
@@ -106,6 +107,12 @@ internal sealed class TrayApp : ApplicationContext
         // eco.toggle can reach it; the timer only runs while the flag is on.
         _eco = new EcoQosService(_canvas, winApi, _screens, _config,
             new Win32ProcessThrottleApi(), _clock, windowMetadata, rulesStore, _audioMonitor);
+        // Automation (step 23): rules fire engine actions on the live services;
+        // built before the IPC dispatcher so 'rules.reload' reaches it too.
+        _automation = new AutomationService(_canvas, winApi, _wm, _input, _screens, _config,
+            _workspaces, _sceneService, _suspend, _eco, _edgePan, new ProcessLauncher(),
+            virtualDesktops: _vds, audio: _audio, clock: _clock,
+            command: RunLauncherCommand, log: Log);
         _input.ToggleCursorPanHotkey += OnToggleCursorPan;
         _input.PortalHotkey += OnPortalHotkey;
         _input.PeekHotkey += OnPeekHotkey;
@@ -120,7 +127,8 @@ internal sealed class TrayApp : ApplicationContext
                 setForeground: hWnd => PInvoke.SetForegroundWindow((HWND)hWnd),
                 snapshotsDir: _suspend.SnapshotsDir,
                 eco: _eco,
-                scenes: _sceneService));
+                scenes: _sceneService,
+                automation: _automation));
 
         // Startup-gated (EnableInfiniteWallpaper): flipping the flag needs an
         // app restart, same as IPC. Failures log and leave the desktop alone.
@@ -475,6 +483,10 @@ internal sealed class TrayApp : ApplicationContext
         _bgTimer.Stop();
         _bgTimer.Dispose();
         _ipc?.Dispose();
+        // Automation first among the services: no rule may fire an action
+        // into the services disposed below, and Dispose hands back a dim
+        // override still held by a game-mode episode.
+        _automation.Dispose();
         _input.ToggleCursorPanHotkey -= OnToggleCursorPan;
         _input.PortalHotkey -= OnPortalHotkey;
         _input.PeekHotkey -= OnPeekHotkey;

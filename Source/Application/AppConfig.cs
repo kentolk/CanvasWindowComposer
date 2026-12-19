@@ -180,6 +180,13 @@ internal interface IAppConfig
     void SetEnableEcoQos(bool value);
 
     /// <summary>
+    /// Sets the unfocused dim live (clamped to [0.1, 1.0]), persists it and
+    /// fires <see cref="Changed"/> so the opacity sweep re-runs — the step-23
+    /// automation "unfocused-opacity" action funnels through here.
+    /// </summary>
+    void SetUnfocusedOpacity(double value);
+
+    /// <summary>
     /// Named-pipe IPC server: when on, the app listens for one-line JSON
     /// commands from external tools (the --msg CLI). Read at startup only —
     /// flipping it in config.ini needs an app restart. Default true;
@@ -551,6 +558,16 @@ internal sealed class AppConfig : IAppConfig, IDisposable
     {
         EnableEcoQos = value;
         WriteBool("EnableEcoQos", value);
+    }
+
+    public void SetUnfocusedOpacity(double value)
+    {
+        UnfocusedOpacity = Math.Clamp(value, 0.1, 1.0);
+        WriteValue("UnfocusedOpacity",
+            UnfocusedOpacity.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        // The opacity sweep (WindowManager) is Changed-driven, unlike the
+        // EcoQoS flag whose service re-applies itself.
+        Changed?.Invoke();
     }
 
 

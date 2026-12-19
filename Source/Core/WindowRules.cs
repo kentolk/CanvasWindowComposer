@@ -170,7 +170,9 @@ internal static class WindowRuleMatcher
         return p == pattern.Length;
     }
 
-    private static bool MatchPattern(string pattern, string input)
+    // Internal so the step-23 automation rules reuse the exact same
+    // wildcard/regex matching semantics as window rules.
+    internal static bool MatchPattern(string pattern, string input)
     {
         if (pattern.Any(c => c == '*' || c == '?'))
             return WildcardMatch(pattern, input);
@@ -178,7 +180,7 @@ internal static class WindowRuleMatcher
         return string.Equals(pattern, input, StringComparison.OrdinalIgnoreCase);
     }
 
-    private static bool MatchTitle(string pattern, string input)
+    internal static bool MatchTitle(string pattern, string input)
     {
         if (pattern.StartsWith("regex:", StringComparison.OrdinalIgnoreCase))
         {

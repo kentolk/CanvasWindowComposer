@@ -27,12 +27,11 @@ internal sealed class SceneService
     private readonly SuspendService _suspend;
     private readonly IProcessLauncher _launcher;
     private readonly WindowManager _wm;
-    private readonly TrackedWindowMetadata? _metadata;
     private readonly Action<string>? _log;
 
     public SceneService(SceneStore store, Canvas canvas, IWindowApi api,
         WorkspaceManager workspaces, SuspendService suspend, IProcessLauncher launcher,
-        WindowManager wm, TrackedWindowMetadata? metadata = null, Action<string>? log = null)
+        WindowManager wm, Action<string>? log = null)
     {
         _store = store;
         _canvas = canvas;
@@ -41,7 +40,6 @@ internal sealed class SceneService
         _suspend = suspend;
         _launcher = launcher;
         _wm = wm;
-        _metadata = metadata;
         _log = log;
     }
 
@@ -100,30 +98,14 @@ internal sealed class SceneService
 
     /// <summary>
     /// Closes every tracked window whose process sits on the scene's suspend
-    /// list. Pinned windows and fixed widgets stay — same screen furniture
-    /// rule SuspendTrackedWindows applies. The list is explicit: a window
-    /// that is not named here is never closed.
+    /// list. The matching, the pinned/fixed skip and the "the list IS the
+    /// flag" rule all live in <see cref="SuspendService.SuspendByProcessNames"/>
+    /// — the same funnel the step-23 automation suspend action uses.
     /// </summary>
     private void SuspendListed(WorkspaceScene scene)
     {
         if (scene.SuspendProcesses is null || scene.SuspendProcesses.Count == 0) return;
-
-        var wanted = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (string entry in scene.SuspendProcesses)
-            wanted.Add(SceneStore.NormalizeProcessName(entry));
-        wanted.Remove(string.Empty);
-        if (wanted.Count == 0) return;
-
-        foreach (var (hWnd, world) in _canvas.Windows.ToArray())
-        {
-            if (world.PinnedToScreen) continue;
-            if (_metadata?.GetWidgetMode(hWnd) == WidgetMode.Fixed) continue;
-
-            var (procName, _) = _api.GetProcessInfo(_api.GetWindowProcessId(hWnd));
-            if (!wanted.Contains(SceneStore.NormalizeProcessName(procName))) continue;
-
-            _suspend.SuspendWindow(hWnd);
-        }
+        _suspend.SuspendByProcessNames(scene.SuspendProcesses);
     }
 
     /// <summary>

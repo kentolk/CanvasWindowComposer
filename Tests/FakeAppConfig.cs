@@ -69,6 +69,12 @@ internal sealed class FakeAppConfig : IAppConfig
         RaiseChanged();
     }
 
+    public void SetUnfocusedOpacity(double value)
+    {
+        UnfocusedOpacity = Math.Clamp(value, 0.1, 1.0);
+        RaiseChanged();
+    }
+
     public event Action? Changed;
 
     /// <summary>Test helper: raise <see cref="Changed"/> after flipping flags.</summary>

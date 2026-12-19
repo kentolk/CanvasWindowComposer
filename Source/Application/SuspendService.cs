@@ -99,6 +99,42 @@ internal sealed class SuspendService
         }
     }
 
+    /// <summary>
+    /// Suspends every tracked window whose process name sits on
+    /// <paramref name="processNames"/> (".exe" stripped, case-insensitive —
+    /// the same normalization scenes and EcoQoS use). Pinned windows and
+    /// fixed widgets stay, the screen-furniture rule
+    /// <see cref="SuspendTrackedWindows"/> applies. The list is explicit:
+    /// a window that is not named here is never closed. Returns how many
+    /// windows were suspended. Step 23 automation and scene suspend lists
+    /// funnel through here.
+    /// </summary>
+    public int SuspendByProcessNames(IEnumerable<string> processNames)
+    {
+        ArgumentNullException.ThrowIfNull(processNames);
+
+        var wanted = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (string name in processNames)
+        {
+            string normalized = SceneStore.NormalizeProcessName(name);
+            if (normalized.Length > 0) wanted.Add(normalized);
+        }
+        if (wanted.Count == 0) return 0;
+
+        int suspended = 0;
+        foreach (var (hWnd, world) in _canvas.Windows.ToArray())
+        {
+            if (world.PinnedToScreen) continue;
+            if (_metadata?.GetWidgetMode(hWnd) == WidgetMode.Fixed) continue;
+
+            var (procName, _) = _api.GetProcessInfo(_api.GetWindowProcessId(hWnd));
+            if (!wanted.Contains(SceneStore.NormalizeProcessName(procName))) continue;
+
+            if (SuspendWindow(hWnd)) suspended++;
+        }
+        return suspended;
+    }
+
     // ==================== discovery-side restore ====================
 
     /// <summary>

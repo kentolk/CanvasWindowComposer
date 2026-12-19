@@ -60,6 +60,14 @@
   усыпления; переключение из меню трея, fuzzy-лаунчера (`Scene: <имя>`) и IPC
   `scene.save/load/list/delete`. Окна за пределами явного списка усыпления не
   закрываются никогда; отсутствующий exe спокойно пропускается с записью в лог.
+- **Автоматизация** (шаг 23): правила «событие → действия» в
+  `automation_rules.json` с горячей перезагрузкой (`FileSystemWatcher` +
+  IPC `rules.reload`). Триггеры: регистрация/фокус/уничтожение окна, смена
+  виртуального рабочего стола, вход/выход из полноэкранного режима, старт/стоп
+  звука, простой пользователя. Действия: перенос в рабочую зону или на
+  монитор, закладка, сцена, EcoQoS, временное отключение затемнения
+  неактивных окон, пауза edge-pan, запуск/усыпление приложения, внутренняя
+  команда. Защита от циклов: cooldown на правило и лимит глубины цепочки (3).
 - **Сессия** (шаги 7.1–7.3): усыпление окон при выходе, PNG-снимки,
   ghost-карточки, перезапуск (`RestoreWindowsMode`).
 - **Миникарт** (шаг 9.3): мониторы, закладки, Home, кластеры, призраки,
@@ -87,6 +95,7 @@
 | `window_rules.json` | Пер-оконные правила (см. раздел 3). |
 | `session.json` | Усыплённые окна (см. ниже). |
 | `scenes.json` | Сцены рабочего пространства (шаг 22): имя, камера, окна, списки запуска/усыпления. |
+| `automation_rules.json` | Правила автоматизации (шаг 23): триггеры, условия process/title, cooldown, действия. |
 | `snapshots\` | PNG-снимки усыплённых окон. |
 
 Лог `canvas_debug.log` лежит рядом с `.exe` (в `bin\...`), а не в каталоге
@@ -268,7 +277,9 @@ fixed-widget, исключённым из навигации, и получае�
 
 Правила применяются при старте и в `DiscoverNewWindows`. IPC-команда
 `rules.reload` (шаг 25) перечитывает `window_rules.json` на лету через
-`IInputRouter.ReloadWindowRules` → `WindowRulesStore.Load()`. Перезапуск уже
+`IInputRouter.ReloadWindowRules` → `WindowRulesStore.Load()`; шаг 23
+расширил её: при подключённом сервисе автоматизации перечитывается и
+`automation_rules.json` (`AutomationService.Reload()`). Перезапуск уже
 примененных бордеров — `WindowManager.RefreshBorderModes()` остаётся хуком
 будущей полной горячей перезагрузки.
 
@@ -475,6 +486,13 @@ Ctrl+Alt+F pseudo-fullscreen — фича REMOVED 2026-12-19, ID 25 retired;
   усыпления закрывает только названные процессы (pinned остаётся); битый
   exe в списке запуска пропускается с записью в `canvas_debug.log`;
   `scenes.json` переживает битый JSON (старые сцены целы).
+- [ ] **23** Автоматизация: положить в `%APPDATA%\CanvasWindowComposer\`
+  `automation_rules.json`, например `[{"name":"game","trigger":"fullscreen-entered","actions":[{"kind":"pause-effects"},{"kind":"eco-qos","enabled":false}]},{"name":"back","trigger":"fullscreen-exited","actions":[{"kind":"resume-effects"},{"kind":"eco-qos","enabled":true}]}]`;
+  запустить игру в полный экран → edge-pan не тянет, EcoQoS выключен; выйти →
+  всё вернулось. Проверить `--msg rules.reload` после правки файла, правило с
+  `process`/`title`-условием (и `regex:`-заголовком) срабатывает только на
+  своё окно, а Rapid-повторы одного правила гасятся cooldown'ом (1s по
+  умолчанию).
 - [ ] База: overview pan/zoom/inertia, D3D11 grid без flicker при DPI-смене;
   миникарт обновляется при движении/resize окон; хоткеи (сетка, WS
   teleport/move/save, Esc); middle-button block (WH_MOUSE_LL) включается/

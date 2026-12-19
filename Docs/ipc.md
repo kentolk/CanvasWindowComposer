@@ -97,7 +97,7 @@ pinned, minimized or untracked windows.
 | `nudge` | `direction` (`left`/`right`/`up`/`down`, case-insensitive), optional `hwnd`/`pid` | implemented | tracked-only; shifts the window 40 screen pixels; without a target the front-most tracked window is nudged (like the hotkey) |
 | `zoom` | `level` (double) | implemented | absolute zoom clamped to 0.05–1.0, anchored so the viewport centre stays fixed; a level within the zoom epsilon of the current one is a no-op |
 | `camera.set` | `x`, `y`, optional `zoom` | implemented | snaps the camera; `zoom` defaults to the current level; `x`/`y` are required (`bad_request` without them) |
-| `rules.reload` | — | implemented | re-reads `window_rules.json` through the live hook — no app restart |
+| `rules.reload` | — | implemented | re-reads `window_rules.json` through the live hook — no app restart; with the automation service wired it re-reads `automation_rules.json` too (step 23) |
 | `suspend` | — | implemented | suspends the **front-most tracked window**: snapshot PNG, `session.json` entry, polite `WM_CLOSE`; `not_found` when no tracked window is in the foreground |
 | `restore` | optional `pid` (int) | implemented | relaunches the suspended exe(s) and re-keys the entry to the new process; `data`: `restored` (count launched). With `pid`: `not_found` when no entry carries it; an entry whose exe is gone is dropped. Without `pid`: every entry |
 | `portal.add` | `pid` (int, required) | implemented | opens a live DWM PiP portal for that process's window — the canvas-tracked one with the highest Z-order, else its first manageable window. Idempotent: a portal already mirroring the chosen window answers `ok`. `bad_request` for a missing/non-positive/non-int `pid`; `not_found` when the process has no usable window |

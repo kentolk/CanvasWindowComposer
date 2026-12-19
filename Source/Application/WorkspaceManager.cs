@@ -399,29 +399,47 @@ internal sealed class WorkspaceManager : IDisposable
     /// </summary>
     public void MoveFocusedWindow(int slot)
     {
-        if (slot < 1 || slot > WorkingSpaces.SlotCount) return;
-
         IntPtr fg = _getForeground();
         if (fg == IntPtr.Zero) return;
-        if (!_canvas.Windows.TryGetValue(fg, out var world)) return;
-        if (world.PinnedToScreen) return;
+        MoveWindowToWorkspace(fg, slot);
+    }
+
+    /// <summary>
+    /// Moves one specific tracked window to the next free spot in zone
+    /// <paramref name="slot"/>. The step-23 automation "move-workspace"
+    /// action funnels through here; the workspace hotkeys use
+    /// <see cref="MoveFocusedWindow"/>. Pinned windows and unknown handles
+    /// are refused.
+    /// </summary>
+    public bool MoveWindowToWorkspace(IntPtr hWnd, int slot)
+    {
+        if (slot < 1 || slot > WorkingSpaces.SlotCount) return false;
+        if (!_canvas.Windows.TryGetValue(hWnd, out var world)) return false;
+        if (world.PinnedToScreen) return false;
 
         var zone = Zone(slot);
 
         // The next free slot in the row: past the right edge of every window
         // already in the zone, kept DefaultGapPx away.
         double x = zone.X;
-        foreach (var (hWnd, r) in _canvas.Windows)
+        foreach (var (other, r) in _canvas.Windows)
         {
-            if (hWnd == fg) continue;
+            if (other == hWnd) continue;
             if (!IntersectsZone(r, zone)) continue;
             x = Math.Max(x, r.X + r.W + WindowPlacementSolver.DefaultGapPx);
         }
 
         _wm.SuspendReconcile = true;
-        _canvas.SetWindow(fg, x, zone.Y, world.W, world.H);
-        _wm.ApplyLayout(only: fg);
-        _wm.SuspendReconcile = false;
+        try
+        {
+            _canvas.SetWindow(hWnd, x, zone.Y, world.W, world.H);
+        }
+        finally
+        {
+            _wm.ApplyLayout(only: hWnd);
+            _wm.SuspendReconcile = false;
+        }
+        return true;
     }
 
     private static bool IntersectsZone(WorldRect r, (double X, double Y, double W, double H) zone) =>
