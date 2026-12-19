@@ -43,6 +43,12 @@ internal sealed class FakeWindowApi : IWindowApi
     public int GetWindowStyle(IntPtr hWnd) =>
         Windows.TryGetValue(hWnd, out var w) ? w.Style : 0;
 
+    public void SetWindowStyle(IntPtr hWnd, int style)
+    {
+        if (Windows.TryGetValue(hWnd, out var w))
+            w.Style = style;
+    }
+
     public (int x, int y, int w, int h) GetWindowRect(IntPtr hWnd) =>
         Windows.TryGetValue(hWnd, out var w) ? (w.X, w.Y, w.W, w.H) : (0, 0, 0, 0);
 

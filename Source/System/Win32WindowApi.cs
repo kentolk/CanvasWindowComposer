@@ -49,6 +49,11 @@ internal sealed class Win32WindowApi : IWindowApi
         return PInvoke.GetWindowLong((HWND)hWnd, WINDOW_LONG_PTR_INDEX.GWL_STYLE);
     }
 
+    public void SetWindowStyle(IntPtr hWnd, int style)
+    {
+        _ = PInvoke.SetWindowLong((HWND)hWnd, WINDOW_LONG_PTR_INDEX.GWL_STYLE, style);
+    }
+
     public (int x, int y, int w, int h) GetWindowRect(IntPtr hWnd)
     {
         PInvoke.GetWindowRect((HWND)hWnd, out RECT rect);

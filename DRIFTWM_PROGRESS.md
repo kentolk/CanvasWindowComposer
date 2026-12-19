@@ -192,10 +192,14 @@ Branch: `feat/driftwm-parity` | Base commit: `ed41128` | Started: 2026-12-17
   - `IAppConfig`: `UnfocusedOpacity` (clamped [0.1, 1.0] on parse like a rule Opacity, garbage → 1.0) + `FocusFollowsMouse` (GetBool) + commented config.ini lines; `FakeAppConfig` properties.
   - Tests: +5 `Tests\UnfocusedAlphaPolicyTests.cs` (off/skip matrix, rounding, rule-range clamp, never-255), +7 `Tests\FocusFollowPolicyTests.cs` (eligibility matrix, dwell start/switch/zero/reset/custom duration), +12 `Tests\FocusFollowMouseServiceTests.cs` (timer gating, flag-off no-op, dwell activation, cursor-leave restart, foreground skip, empty canvas, overview/fixed/pass-mouse gates, other-rule still eligible, commit resets dwell, dispose stops timer), +11 `Tests\WindowManagerUnfocusedAlphaTests.cs` (dim on focus change, refocus restore, pinned/maximized/rule-opacity skips, removal/Reset/Dispose restore, default-off, config re-sweep, fresh-registration dim), +6 `Tests\AppConfigTests.cs` (defaults/override extended, clamp theory). Build succeeds; **842 passed**, 0 failed/skipped.
 
-- [ ] **9.2** — Opt-in minimal border mode with style restoration (`feat(polish): add opt-in minimal border mode with style restoration`)
+- [x] **9.2** — Opt-in minimal border mode with style restoration (`feat(polish): add opt-in minimal border mode with style restoration`) — COMMIT: this commit
   - Pure `BorderModeHelper` bit math + Win32 application ONLY for windows with explicit rule `BorderMode == "minimal"` (never global).
   - Save original `GWL_STYLE` per HWND, strip `WS_CAPTION` (keeping `WS_THICKFRAME` when present), call `SWP_FRAMECHANGED`, ALWAYS restore original style on `Dispose`/`Reset`/rule change/window removal.
   - Tests: xUnit tests for style bit math and restoration.
+  - Implementation: new `Source\Core\BorderModeHelper.cs` (pure): `IsMinimalRequest` (exact 'minimal', case-insensitive — 'default'/null/garbage never strip), `HasCaption`, `StripCaption` (`style & ~WS_CAPTION`, so WS_THICKFRAME and every other bit survive; idempotent; caption-less styles unchanged).
+  - `IWindowApi.SetWindowStyle(hWnd, style)` (GWL_STYLE wholesale; the caller owns save/restore) — `Win32WindowApi` via `SetWindowLong(GWL_STYLE)` (already in NativeMethods.txt), `FakeWindowApi` mutates its WindowInfo.
+  - `WindowManager`: `_minimalBorderStyles` (original GWL_STYLE per stripped HWND). `ApplyWindowRules` now also feeds `effective.BorderMode` to `ApplyBorderMode` — minimal + caption present → save original, strip, `Reframe` (SetWindowPos at the same rect with SWP_NOMOVE|NOSIZE|NOACTIVATE|NOZORDER|SWP_FRAMECHANGED); anything not minimal → `RestoreBorderMode` (hand back the saved original + reframe; no-op when the window was never stripped, so re-evaluation can't clobber the saved original). Rule-change entry: public `RefreshBorderModes()` re-evaluates BorderMode for every tracked window (`ResolveEffectiveRule` shared with `ApplyWindowRules`) — the app has no live window_rules.json reload pipeline yet (`IInputRouter.ReloadWindowRules` is dormant), so this is the hook a future reload calls. Hand-backs on `RemoveWindow`, `Reset`, `Dispose` beside the rule-opacity and unfocused restores.
+  - Tests: +13 `Tests\BorderModeHelperTests.cs` (strip keeps thickframe/sysmenu/visible, caption-less unchanged, idempotent, HasCaption, IsMinimalRequest theory incl. casing/null, constants mirror the generated enum), +10 `Tests\WindowManagerBorderModeTests.cs` (minimal rule strips + reframes at discovery, no-rule/default untouched, caption-less left alone, removal/Reset/Dispose restore, RefreshBorderModes rule-change restore/strip/still-minimal keeps saved original). Build succeeds; **865 passed**, 0 failed/skipped.
 
 - [ ] **9.3** — Enhanced interactive minimap (`feat(minimap): show monitors, bookmarks, clusters, and add interactive mode`)
   - Enhance existing minimap (`MinimapRenderer` / or compact opt-in `MinimapOverlay`) to draw windows, active cluster, monitor outlines, bookmarks, `Home` marker, and suspended placeholders.
@@ -270,6 +274,7 @@ Branch: `feat/driftwm-parity` | Base commit: `ed41128` | Started: 2026-12-17
 - xUnit tests (post-step-8.2, 2026-12-19): 786 passed, 0 failed, 0 skipped (+13 WallpaperSupportTests, +9 AppConfigTests wallpaper keys, +1 GridRendererTests).
 - xUnit tests (post-step-8.3, 2026-12-19): 801 passed, 0 failed, 0 skipped (+10 ZoomAnimationAnchorTests, +6 AppConfigTests ZoomClickThreshold/GetDouble).
 - xUnit tests (post-step-9.1, 2026-12-19): 842 passed, 0 failed, 0 skipped (+5 UnfocusedAlphaPolicyTests, +7 FocusFollowPolicyTests, +12 FocusFollowMouseServiceTests, +11 WindowManagerUnfocusedAlphaTests, +6 AppConfigTests).
+- xUnit tests (post-step-9.2, 2026-12-19): 865 passed, 0 failed, 0 skipped (+13 BorderModeHelperTests, +10 WindowManagerBorderModeTests).
 - Build: `dotnet build --nologo -v q` succeeded, 0 warnings, 0 errors.
 
 ## Whole-codebase audit
@@ -301,6 +306,7 @@ Branch: `feat/driftwm-parity` | Base commit: `ed41128` | Started: 2026-12-17
 - [ ] Step 8.2: with `EnableInfiniteWallpaper=true` in config.ini and the app restarted, the canvas renders behind the desktop icons on all monitors and pans/zooms with the camera. `WallpaperMode=tile` + `WallpaperImagePath` (absolute or relative to the config directory) tiles the image; `WallpaperMirrorTile=true` mirrors alternate tiles; `WallpaperMode=shader` + `WallpaperShaderPath` (HLSL, entry `PSMain`) replaces the background; a missing file or compile failure falls back to the dot grid with a log line in `canvas_debug.log`. After exiting via tray: desktop icons remain, the normal wallpaper is restored, no leftover window or WorkerW change.
 - [ ] Step 8.3: in the overview (Zooming), wheel zoom glides smoothly instead of stepping, and the point under the cursor stays put while zooming. A stationary left-click on a window while the camera is zoomed below `ZoomClickThreshold` (default 0.5) zooms to 1.0 centred on that window with the overview staying open; dragging a window still works at any zoom (no unwanted zoom), and a click at/above the threshold behaves as before (drag-only). `ZoomClickThreshold=0.25` in config.ini narrows the click-to-zoom zone.
 - [ ] Step 9.1: with `UnfocusedOpacity=0.85` in config.ini, every non-foreground window dims and refocusing a window restores it fully opaque (including its original border style); pinned/screen-fixed, maximized and rule-Opacity windows never dim; removing a window, tray exit and workspace Reset hand all windows back opaque. With `FocusFollowsMouse=true`, hovering a window for 100ms focuses it; hovering nothing / the already-focused window does nothing; Fixed-widget and pass_mouse-rule windows are never auto-focused; nothing activates while the overview is open, and after a pan/zoom the window under the cursor is rechecked from scratch.
+- [ ] Step 9.2: with a `window_rules.json` rule `{"processName":"app","borderMode":"minimal"}` matching a window, that window loses its title-bar border but keeps resize borders (thick-frame windows stay resizable) and re-frames immediately; windows without an explicit minimal rule never change. Removing the window, tray exit and workspace Reset hand the original border back; a rule edit plus `RefreshBorderModes()` switches windows both ways without losing their saved style.
 - [ ] Overview mode: pan/zoom/inertia, grid renders via D3D11 (no flicker on DPI change).
 - [ ] Minimap overlay renders and updates on window move/resize.
 - [ ] Hotkeys: Win+Arrow snap, Ctrl+Alt+G arrange, WS teleport/move/save (Shift+Ctrl+Alt+1-5), Esc.
@@ -309,3 +315,167 @@ Branch: `feat/driftwm-parity` | Base commit: `ed41128` | Started: 2026-12-17
 - [ ] Working spaces teleport/move persist to config.ini.
 - [ ] Search overlay cycling works.
 - [ ] Dispose: no leaked hooks/timers/threads on exit (check task manager thread count).
+
+## Post-10.2 Roadmap — Шаги 11–26
+
+Отдельные шаги после закрытия Фаз 9–10 (`9.1 → 9.2 → 9.3 → 10.1 → 10.2`). Общие правила: без новых NuGet-пакетов (`System.Text.Json`, `System.IO.Pipes`, Win32/COM), чистая логика в `Source\Core\`, сервисы в `Source\Application\`, покрытие xUnit на фейках, корректный `Dispose()`, новые ID для `MessageWindow` начинать с `60+`. Рекомендуемый порядок внедрения: `14 → 18 → 15 → 16 → 25 → 20 → 17 → 22 → 23 → 24 → 26`, затем опциональные/экспериментальные `11 → 19 → 12 → 13 → 21`.
+
+#### Phase 11 — Ручные группы и расширенное передвижение кластеров (Шаг 11)
+
+- [ ] **11** — Ручные группы и групповой перенос кластеров (`feat(clusters): add manual cluster groups and group transport`)
+  - Опора на готовую базу Фазы 4 (`SnapCluster.cs`, `WindowGestureCoordinator.cs`, `GridRenderer`): BFS-поиск соседей (`5px ± 4px`), `Shift+Alt+LMB`/`Shift+Alt+RMB`, фильтр `C` в Overview, `Ctrl+Shift+Arrow` и линии-гайды уже работают.
+  - Новый чистый `Source\Core\ClusterGroupStore.cs`: ручное объединение/разъединение окон в закреплённую группу (даже при зазоре больше `5px`) с атомарным сохранением рядом с `window_positions.json`.
+  - Групповой перенос всего кластера в Working Space (`Ctrl+Alt+1..5`) и к закладке (`Alt+1..9` с модификатором) с сохранением взаимных смещений.
+  - Опция перетаскивания созданной группы без удержания `Shift` (с откатом к одиночному окну при зажатом `Shift`).
+  - Исключать `PinnedToScreen`, `Minimized`, `Widget.Fixed`; сохранять корректный drag-along в `EdgePanService` для всей группы.
+  - Тесты: `Tests\ClusterGroupStoreTests.cs` (создание/удаление, мёртвые HWND, перенос группой, отрицательные координаты, JSON round-trip).
+
+#### Phase 12 — Опциональное антиперекрытие окон (Шаг 12)
+
+- [ ] **12** — Опциональное антиперекрытие после жестов (`feat(layout): add opt-in anti-overlap solver`)
+  - Флаги в `IAppConfig`: `EnableAntiOverlap=false`, `AntiOverlapGapPx=5` (обновить `AppConfig`, `FakeAppConfig`, `AppConfigTests`).
+  - Новый чистый `Source\Core\AntiOverlapSolver.cs` (опора на `WindowPlacementSolver.cs`, `WindowSnap.cs`): расчёт минимального вектора выталкивания по X или Y с зазором `5px` после отпускания `Alt+LMB`, `Alt+RMB`, `Alt+M` или появления окна в `DiscoverNewWindows`.
+  - По умолчанию — разовое мягкое выталкивание после завершения жеста (не во время движения, чтобы окна не разлетались хаотично).
+  - Игнорировать `PinnedToScreen`, `Widget.Fixed`, `Minimized`; ограничить каскад максимум на 2–3 соседа.
+  - Хранить один снимок `Dictionary<IntPtr, WorldRect>` до сдвига для отмены последнего расталкивания.
+  - Тесты: `Tests\AntiOverlapSolverTests.cs` (отсутствие перекрытий, выбор кратчайшей оси, каскад, игнор `Pinned`/`Fixed`/`Minimized`, отрицательные координаты, пустой список).
+
+#### Phase 13 — Стопки-вкладки (Шаг 13)
+
+- [ ] **13** — Стопки-вкладки окон (`feat(stacks): add opt-in window tab stacks`)
+  - Флаг в `IAppConfig`: `EnableTabStacks=false` (обновить `AppConfig`, `FakeAppConfig`, `AppConfigTests`).
+  - Новый чистый `Source\Core\TabStackStore.cs`: общий `WorldRect`, упорядоченный список HWND, активная вкладка, синхронное перетаскивание и ресайз всей стопки; автоочистка уничтоженных окон (`WindowDestroyed`) и распад при 1 оставшемся окне.
+  - Безопасное переключение без потери окон при краше: парковка неактивных окон за активным по Z-order (предпочтительно для живых превью Alt-Tab) либо `ShowWindow` с гарантированным восстановлением в `Dispose()`/`Reset()`.
+  - Компактный оверлей-полоска вкладок `TabStripOverlay : Form` (`WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE`) над активным окном: иконка, заголовок, кнопка «вытащить из стопки».
+  - Добавление в стопку перетаскиванием с модификатором (`Ctrl` при сбросе), переключение вкладок колесом над полоской или хоткеем (`MessageWindow` ID `60+`).
+  - Интеграция с `OverviewWindowList`, `WindowSearchService` и `WindowManager.SavePositions()`.
+  - Тесты: `Tests\TabStackStoreTests.cs` (создание, порядок вкладок, удаление активной вкладки, распад до 1 окна, общий ресайз/сдвиг).
+
+#### Phase 14 — Fuzzy Launcher (Шаг 14)
+
+- [ ] **14** — Единый Fuzzy Launcher на базе `Alt+S` (`feat(search): upgrade Alt+S overlay into unified fuzzy launcher`)
+  - Расширить существующие `Source\Core\WindowSearchService.cs` и `Source\Overlays\Search\SearchOverlay.cs` (без создания второго окна поиска); флаг `EnableFuzzyLauncher=true` + опциональный отдельный хоткей (`MessageWindow` ID `60+`).
+  - Новый чистый `Source\Core\LauncherIndex.cs` + интерфейс `ILauncherSource` с ранжированием:
+    - открытые окна (переиспользовать `WindowSearchService.ScoreMatch`);
+    - усыплённые ghost-окна из `SuspendService.Entries` (`Enter` → `Restore(pid)`);
+    - закладки, якоря и Working Spaces `1..5` из `WindowPositionStore` / `WorkspaceManager`;
+    - приложения из меню «Пуск» (`.lnk` и установленные приложения, фоновое асинхронное индексирование с кэшем без блокировки UI-потока);
+    - быстрые команды холста (`Arrange Grid`, `Refresh`, `Suspend Front`, `Toggle Edge Pan`, `Toggle EcoQoS`, переключение сцен, `Exit`).
+  - Фильтры-префиксы: `@` — окна, `:` — закладки/сцены, `>` — команды/запуск строки.
+  - UI: переиспользовать иконки (`IconSlotCache` / `GetProcessIconBgra`), пометки типа результата, мгновенная фильтрация, стрелки + `Enter`.
+  - Тесты: `Tests\LauncherIndexTests.cs` (нечёткое совпадение, приоритет открытых окон над ярлыками, префиксы, кириллица, пустой запрос, пустые источники).
+
+#### Phase 15 — «Зажать и нырнуть» / Hold-and-Dive (Шаг 15)
+
+- [ ] **15** — Навигация «Зажать и нырнуть» (`feat(nav): add hold-and-dive overview navigation`)
+  - Флаг и настройки в `IAppConfig`: `EnableHoldAndDive=false`, настройка клавиши/кнопки активации (например, боковая кнопка мыши или удержание `Alt+Q` дольше `180ms` с сохранением короткого тапа как обычного переключателя обзора).
+  - Новый чистый `Source\Core\HoldDiveController.cs`: конечный автомат `Idle → WaitingHold → Diving → Committing / Cancelled`, порог удержания `180ms`, игнорирование автоповтора клавиш Windows (`KeyDown` repeat).
+  - Выбор цели под курсором при отпускании: живое окно → ghost-карта (`Restore`) → закладка / Working Space → пустая точка (центрирование на `zoom = 1.0`).
+  - Интеграция в `OverviewManager` с переиспользованием `ZoomAnimationAnchor` для плавного отлёта и нырка; отмена по `Esc` возвращает исходные `(camX, camY, zoom)`.
+  - Защита от залипания состояния при потере фокуса, `Alt+Tab` и `Dispose()`.
+  - Тесты: `Tests\HoldDiveControllerTests.cs` (короткий тап, удержание, автоповтор, отмена `Esc`, цель окно / ghost / пустое место, сброс по потере фокуса/таймауту).
+
+#### Phase 16 — Hold-to-Peek (Шаг 16)
+
+- [ ] **16** — Временный взгляд Hold-to-Peek с автовозвратом (`feat(nav): add hold-to-peek camera preview with auto-return`)
+  - Флаги в `IAppConfig`: `EnableHoldToPeek=false`, `PeekHoldDelayMs=220`.
+  - Новый чистый `Source\Core\PeekController.cs`: сохраняет исходную камеру `(X, Y, Zoom)` и активный HWND; не меняет `ForegroundWindow`, не пишет в `PreviousBeforeHome` и не трогает историю MRU.
+  - Сценарии: удержание закладки `Alt+1..9` дольше порога → плавный просмотр до отпускания (короткое нажатие — обычный прыжок); отдельная клавиша/кнопка в `SearchOverlay` на выбранном окне без закрытия поиска и перехвата фокуса.
+  - Возможность превратить peek в постоянный переход при вмешательстве пользователя (колесо/панорамирование/клик) (`CommitPeek`); гарантированный возврат камеры на `Esc` и `Dispose()`.
+  - Тесты: `Tests\PeekControllerTests.cs` (сохранение/возврат камеры, вложенные нажатия, отмена, `CommitPeek`, короткое нажатие vs удержание).
+
+#### Phase 17 — Подсветка окна-источника звука (Шаг 17)
+
+- [ ] **17** — Подсветка окон со звуком без новых NuGet-пакетов (`feat(audio): highlight windows producing audio`)
+  - Флаги в `IAppConfig`: `EnableAudioHighlight=false`, `AudioPollIntervalMs=250`, `AudioPeakThreshold=0.02`.
+  - Новый тонкий COM-адаптер `Source\System\AudioSessionMonitor.cs` за интерфейсом `IAudioActivityProvider` (`GetActiveAudioPids()`), без NuGet: встроенные Win32 Core Audio интерфейсы (`IMMDeviceEnumerator`, `IAudioSessionManager2`, `IAudioSessionEnumerator`, `IAudioSessionControl2`, `IAudioMeterInformation`), освобождение через `Marshal.ReleaseComObject` в `Dispose()`.
+  - Новый чистый `Source\Core\AudioHighlightTracker.cs`: гистерезис `800–1200ms` против мигания на паузах, привязка PID → HWND (учёт многооконных браузеров).
+  - Реэкспорт набора «звучащих PID» для Шага 20 (`EcoQoS`), чтобы никогда не душить окна со звуком.
+  - Рендер: мягкая рамка/значок динамика в `GridRenderer` (Overview) и пульсирующая точка в `MinimapRenderer`; таймер работает только при включённой функции.
+  - Тесты: `Tests\AudioHighlightTrackerTests.cs` на фейковом `IAudioActivityProvider` (порог пика, гистерезис, многооконный PID, тишина, пустой список).
+
+#### Phase 18 — Живой мини-портал / DWM Live PiP Mirror (Шаг 18)
+
+- [ ] **18** — Живой мини-портал окна на DWM thumbnails (`feat(portal): add live DWM PiP window portals`)
+  - Переиспользовать уже подключённые в `NativeMethods.txt` вызовы `DwmRegisterThumbnail`, `DwmUpdateThumbnailProperties`, `DwmUnregisterThumbnail` (нативный FPS без копирования пикселей).
+  - Новый чистый `Source\Core\PortalLayout.cs`: модель `PortalSpec` (целевой HWND, экранный прямоугольник, опциональный кроп `RectSource`, прозрачность, флаг click-through), масштабирование с сохранением пропорций (aspect fit) и прилипание к углам монитора (`5px`).
+  - Новое окно `Source\Overlays\Portal\PortalOverlayForm.cs`: borderless `TopMost`, `WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE`, переключаемый `WS_EX_TRANSPARENT`. В интерактивном режиме: перетаскивание, ресайз за край, двойной клик → плавный перелёт камеры к реальному окну, кнопка/СКМ → закрыть только портал.
+  - Автозакрытие при `WindowDestroyed` источника; корректный `DwmUnregisterThumbnail` в `Dispose()`.
+  - Точки входа: хоткей (`MessageWindow` ID `60+`, напр. `Ctrl+Alt+P`), `Fuzzy Launcher` (Шаг 14) и IPC `portal.add` / `portal.remove`.
+  - Тесты: `Tests\PortalLayoutTests.cs` (пропорции, кроп, прилипание к краю, отрицательные координаты монитора, удаление уничтоженного HWND).
+
+#### Phase 19 — Мягкая вспышка фокуса / Soft Focus Pulse (Шаг 19)
+
+- [ ] **19** — Очень плавная opt-in подсветка при смене фокуса (`feat(polish): add soft non-intrusive focus pulse overlay`)
+  - Флаги в `IAppConfig`: `EnableFocusPulse=false`, `FocusPulseDurationMs=500` (плавный вход `160ms` + мягкий спад `340ms`), `FocusPulseMaxAlpha=0.25`, `FocusPulseColor=#8AB4F8`.
+  - Новый чистый `Source\Core\FocusPulseAnimator.cs`: кривая ease-in-out/sine без резких скачков, cooldown на один HWND (`~600ms`) против стробоскопа при быстром `Alt+Tab` и `FocusFollowsMouse` (шаг `9.1`).
+  - Пропускать: повторный фокус того же окна, `Minimized`, полноэкранные игры/видео и `PinnedToScreen`.
+  - Рендер: отдельный лёгкий click-through `Form` с полой рамкой `2px` (`WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE`), не меняющий стили чужого окна; полная отписка и закрытие в `Dispose()`.
+  - Тесты: `Tests\FocusPulseAnimatorTests.cs` (монотонность входа/выхода, ограничение `MaxAlpha`, cooldown, игнор того же окна / полного экрана / миниатюр).
+
+#### Phase 20 — Тихий экорежим / EcoQoS (Шаг 20)
+
+- [ ] **20** — Автоматический `EcoQoS` для скрытых за пределами экрана процессов (`feat(eco): add EcoQoS throttling for off-screen windows`)
+  - Флаги в `IAppConfig`: `EnableEcoQos=false`, `EcoQosDelaySec=15`, `EcoQosLowerPriority=false`, `EcoQosExcludeProcesses=...` + поддержка исключения в `window_rules.json`.
+  - Добавить в `NativeMethods.txt` при реализации: `OpenProcess`, `CloseHandle`, `SetProcessInformation` (`PROCESS_POWER_THROTTLING_EXECUTION_SPEED`), `GetPriorityClass`, `SetPriorityClass`; обернуть в интерфейс `IProcessThrottleApi` для тестов.
+  - Новый чистый `Source\Core\EcoQosPolicy.cs`: группировка строго по PID — переводить процесс в `EcoQoS`, только если **все** его отслеживаемые окна вне всех мониторов дольше `EcoQosDelaySec`.
+  - Защитные исключения: `Foreground`-окно, любые видимые окна, процессы со звуком (из Шага 17), `PinnedToScreen`, `Widget.Fixed`, критичные системные процессы (`explorer`, `dwm`, `csrss`, собственный процесс) и пользовательский белый список (Photoshop, Blender, `ffmpeg`, сборки).
+  - Новый `Source\Application\EcoQosService.cs`: хранение исходных флагов/приоритета, мгновенное снятие при возвращении на экран, фокусе, старте звука, а также **для всех PID без исключения** в `Dispose()` и `Reset()`. Обработка `AccessDenied` на повышенных процессах (однократный лог + пропуск).
+  - Тесты: `Tests\EcoQosPolicyTests.cs` (многооконный браузер, задержка grace period, аудио-защита, белый список, восстановление состояния).
+
+#### Phase 21 — Сворачивание в полоску / Window Shade (Шаг 21, эксперимент)
+
+- [ ] **21** — Экспериментальный Window Shade с защитой от багов (`feat(shade): add experimental opt-in window shade with safe restore`)
+  - Флаги в `IAppConfig`: `EnableWindowShade=false`, `ShadeStripHeightPx=34`.
+  - Честные риски: Electron/WinUI3/UWP/браузеры часто не сжимаются ниже минимума (`WM_GETMINMAXINFO`), а `SetWindowRgn` может конфликтовать с `GreedyDraw` (`DisableGreedyDraw=false`) и оставлять обрезанные окна при аварийном падении процесса.
+  - Основной подход: клиппинг через `SetWindowRgn` до верхней полоски `34px` без изменения реального размера окна + компактная накладная плашка с заголовком/иконкой/кнопкой «развернуть». Единый владелец региона в `WindowManager`, чтобы `GreedyDraw` и `WindowShade` не затирали друг друга.
+  - Пропускать `Maximized`, `Minimized`, `PinnedToScreen`, `Widget.Fixed`.
+  - Аварийная защита: авторазворачивание в `Dispose()` / `Reset()`, при `Maximized`, при `WindowDestroyed` и (опционально) при получении фокуса; пункт «Развернуть все полоски» в меню трея.
+  - Тесты: `Tests\WindowShadeStateTests.cs` (чистая модель: toggle, повторный вызов, отсутствие конфликта с `GreedyDraw`, игнор `Maximized`/`Pinned`, полный сброс).
+
+#### Phase 22 — Умная автоматизация: сцены и пресеты (Шаг 22)
+
+- [ ] **22** — Сохранение и переключение сцен рабочего пространства (`feat(automation): add workspace scenes store and switcher`)
+  - Отдельный файл `%APPDATA%\CanvasWindowComposer\scenes.json` (не ломает `window_positions.json` и `bookmarks.json`).
+  - Новый чистый `Source\Core\SceneStore.cs` (атомарная запись `.tmp` + `File.Move(..., overwrite: true)` по образцу `SessionStore`): имя, камера `(X, Y, Zoom)`, Working Spaces `1..5`, прямоугольники окон (`process|title` с fallback на `process`), опциональные списки запуска и мягкого усыпления через `SuspendService`.
+  - Переключение через меню трея, `Fuzzy Launcher` (Шаг 14) и IPC (`scene.save`, `scene.load`, `scene.list`, `scene.delete`).
+  - Не закрывать несохранённые окна без явного флага; отсутствующие `.exe` спокойно пропускать с записью в лог.
+  - Тесты: `Tests\SceneStoreTests.cs` (round-trip, битый JSON, атомарная запись, перезапись сцены, несуществующее имя).
+
+#### Phase 23 — Умная автоматизация: триггеры и Игровой/Фокус-режим (Шаг 23)
+
+- [ ] **23** — Движок правил «Событие → Действие» и автопауза в играх (`feat(automation): add event-driven automation engine and game mode`)
+  - Файл `%APPDATA%\CanvasWindowComposer\automation_rules.json` с горячей перезагрузкой по `FileSystemWatcher` и IPC `rules.reload`.
+  - Новый чистый `Source\Core\AutomationEngine.cs` (без Win32):
+    - триггеры: `WindowRegistered`, `WindowFocused`, `WindowDestroyed`, смена виртуального рабочего стола, `FullscreenDetected`, старт/стоп звука, простой пользователя (`N` минут);
+    - действия: перенос в Working Space / на монитор, переход к закладке/сцене, `EcoQoS` / временное отключение `UnfocusedOpacity` / пауза `EdgePan` и `FocusPulse` (автоматический Игровой/Фокус-режим), запуск/усыпление приложения, внутренняя команда.
+  - Защита от циклов: cooldown на правило (по умолчанию `1000ms`) и лимит глубины цепочки действий (`max 3`).
+  - Тесты: `Tests\AutomationEngineTests.cs` (процесс/заголовок/regex, AND-условия, защита от петель, cooldown, битый JSON, восстановление после выхода из полноэкранного режима).
+
+#### Phase 24 — Умная автоматизация: автопрофили топологии мониторов (Шаг 24)
+
+- [ ] **24** — Автопрофили камеры и раскладок под набор мониторов (`feat(automation): add display topology layout profiles`)
+  - Новый чистый `Source\Core\DisplayTopologyProfile.cs`: детерминированный ключ топологии из отсортированного списка `IScreens.AllBounds` + DPI; отдельные снимки камеры и `window_positions` на каждую топологию.
+  - Новый `Source\Application\TopologyProfileService.cs`: обработка `WM_DISPLAYCHANGE` с задержкой стабилизации `1000–1500ms` (защита от мигания при пробуждении монитора).
+  - При отключении монитора сохранять профиль и мягко подтягивать окна в видимую область; при возврате — восстанавливать прежнюю раскладку и камеру.
+  - Тесты: `Tests\DisplayTopologyProfileTests.cs` (стабильность ключа при разном порядке экранов, отрицательные координаты, смена DPI, переключение `1 ↔ 2` монитора).
+
+#### Phase 25 — Умная автоматизация: завершение IPC API (Шаг 25)
+
+- [ ] **25** — Подключение оставшихся 12 команд IPC (`feat(ipc): implement remaining protocol commands`)
+  - Закрыть пробел в `IpcDispatcher.cs` (сейчас работают `8` из `20`: `ping`, `state`, `pan`, `bookmark.get/set/jump`, `suspend`, `restore`):
+    - окна и раскладка: `focus`, `move`, `resize`, `fit`, `fill`, `nudge`;
+    - камера и конфиг: `zoom`, `camera.set`, `bookmark.move`, `rules.reload`;
+    - скриншот через готовый `WindowSnapshotCapture`: `screenshot`;
+    - обновить `Docs\ipc.md` (честно отметить удалённый `fullscreen` как retired/алиас `fit`).
+  - По мере готовности шагов 18/20/21/22 расширить IPC командами `portal.*`, `eco.*`, `shade.*`, `scene.*`.
+  - Сохранить проверку `ValueKind` до `TryGet*` и таймаут UI-потока `2000ms`.
+  - Тесты: расширение `Tests\IpcProtocolTests.cs`, `Tests\IpcServerTests.cs`, `Tests\MsgClientTests.cs` (живой пайп с уникальным именем на тест, валидные и битые аргументы).
+
+#### Phase 26 — Умная автоматизация: окна-компаньоны и авто-усыпление (Шаг 26)
+
+- [ ] **26** — Компаньонские связки окон и авто-усыпление простаивающих (`feat(automation): add companion window links and idle auto-suspend`)
+  - Окна-компаньоны: опциональные правила связок (например, открытие основного окна подтягивает/запускает окно референсов в соседний слот с зазором `5px`, не сдвигая основное) с переиспользованием `WindowPlacementSolver` и `WindowRules.cs`.
+  - Авто-усыпление простаивающих окон: флаг `AutoSuspendIdleMinutes=0` (`0` = выключено); раз в минуту проверять окна, которые одновременно не в фокусе, полностью вне всех мониторов, без звука, не `PinnedToScreen`, не `Widget.Fixed` и не в исключениях `window_rules.json`.
+  - Использовать существующий `SuspendService.SuspendWindow` (вежливый `WM_CLOSE` + PNG + `session.json`), чтобы окно всегда восстанавливалось через ghost-карту или `Fuzzy Launcher`.
+  - Тесты: `Tests\AutoSuspendPolicyTests.cs` (отсутствие срабатывания при `0`, аудио/фокус/видимость/исключения, срабатывание ровно после порога простоя).

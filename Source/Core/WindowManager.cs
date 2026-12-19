@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 
 namespace CanvasDesktop;
 
@@ -42,6 +43,10 @@ internal sealed class WindowManager : IDisposable
     // the alpha actually applied so a sweep never re-sends it. Disjoint from
     // _opacityApplied: rule-opacity windows are skipped by the policy.
     private readonly Dictionary<IntPtr, byte> _unfocusedAlpha = new();
+
+    // Minimal-border windows (step 9.2): the original GWL_STYLE per stripped
+    // HWND, handed back on rule change, removal, Reset or Dispose.
+    private readonly Dictionary<IntPtr, int> _minimalBorderStyles = new();
 
     // Track last projected screen positions to detect manual moves
     private readonly Dictionary<IntPtr, (int x, int y, int w, int h)> _lastScreen = new();
@@ -173,6 +178,7 @@ internal sealed class WindowManager : IDisposable
         _config.Changed -= OnUnfocusedConfigChanged;
         RestoreRuleOpacity();
         RestoreUnfocusedAlpha();
+        RestoreBorderModes();
         _projection?.Dispose();
     }
 
@@ -190,6 +196,87 @@ internal sealed class WindowManager : IDisposable
         foreach (var hWnd in _unfocusedAlpha.Keys)
             _win32.SetWindowOpacity(hWnd, 255);
         _unfocusedAlpha.Clear();
+    }
+
+    /// <summary>
+    /// Step 9.2 minimal border: only for windows whose rule explicitly asks
+    /// for it ('minimal'). Strips WS_CAPTION from GWL_STYLE (WS_THICKFRAME
+    /// survives when present) and re-frames with SWP_FRAMECHANGED. The
+    /// original style is saved per HWND; a non-minimal re-evaluation,
+    /// removal, Reset and Dispose all hand it back.
+    /// </summary>
+    private void ApplyBorderMode(IntPtr hWnd, string? borderMode)
+    {
+        if (BorderModeHelper.IsMinimalRequest(borderMode))
+        {
+            if (_minimalBorderStyles.ContainsKey(hWnd)) return;
+
+            int current = _win32.GetWindowStyle(hWnd);
+            if (!BorderModeHelper.HasCaption(current)) return;
+
+            _minimalBorderStyles[hWnd] = current;
+            _win32.SetWindowStyle(hWnd, BorderModeHelper.StripCaption(current));
+            Reframe(hWnd);
+        }
+        else
+        {
+            RestoreBorderMode(hWnd);
+        }
+    }
+
+    private void RestoreBorderMode(IntPtr hWnd)
+    {
+        if (!_minimalBorderStyles.TryGetValue(hWnd, out int original)) return;
+        _minimalBorderStyles.Remove(hWnd);
+        _win32.SetWindowStyle(hWnd, original);
+        Reframe(hWnd);
+    }
+
+    /// <summary>Re-frame at the same rect so the new style takes effect.</summary>
+    private void Reframe(IntPtr hWnd)
+    {
+        var (x, y, w, h) = _win32.GetWindowRect(hWnd);
+        const uint flags = (uint)(SET_WINDOW_POS_FLAGS.SWP_NOMOVE | SET_WINDOW_POS_FLAGS.SWP_NOSIZE
+            | SET_WINDOW_POS_FLAGS.SWP_NOACTIVATE | SET_WINDOW_POS_FLAGS.SWP_NOZORDER
+            | SET_WINDOW_POS_FLAGS.SWP_FRAMECHANGED);
+        _win32.SetWindowPosition(hWnd, x, y, w, h, flags);
+    }
+
+    /// <summary>The minimal border is transient: hand every window back its own style.</summary>
+    private void RestoreBorderModes()
+    {
+        foreach (var hWnd in _minimalBorderStyles.Keys.ToArray())
+            RestoreBorderMode(hWnd);
+    }
+
+    /// <summary>
+    /// Step 9.2 rule-change entry: re-evaluates BorderMode for every tracked
+    /// window against the current rules — a window whose rule no longer asks
+    /// for minimal gets its original style back, a newly minimal one is
+    /// stripped. (The app has no live window_rules.json reload pipeline yet —
+    /// ReloadWindowRules is dormant — so this is the hook a future reload
+    /// calls.)
+    /// </summary>
+    public void RefreshBorderModes()
+    {
+        foreach (var hWnd in _canvas.Windows.Keys)
+            ApplyBorderMode(hWnd, ResolveBorderMode(hWnd));
+    }
+
+    private string? ResolveBorderMode(IntPtr hWnd)
+    {
+        if (_rules is null || _rules.Rules.Count == 0) return null;
+        return ResolveEffectiveRule(hWnd)?.BorderMode;
+    }
+
+    private WindowRule? ResolveEffectiveRule(IntPtr hWnd)
+    {
+        if (_rules is null) return null;
+
+        uint pid = _win32.GetWindowProcessId(hWnd);
+        var (procName, exe) = _win32.GetProcessInfo(pid);
+        string title = _win32.GetWindowTitle(hWnd);
+        return WindowRuleMatcher.ResolveEffective(_rules.Rules, procName, exe, title);
     }
 
     /// <summary>
@@ -615,6 +702,7 @@ internal sealed class WindowManager : IDisposable
         _opacityApplied.Remove(hWnd);
         if (_unfocusedAlpha.Remove(hWnd))
             _win32.SetWindowOpacity(hWnd, 255);
+        RestoreBorderMode(hWnd);
     }
 
     /// <summary>Restore regions on all clipped windows (for overview thumbnails).</summary>
@@ -791,6 +879,7 @@ internal sealed class WindowManager : IDisposable
         _lastScreen.Clear();
         RestoreRuleOpacity();
         RestoreUnfocusedAlpha();
+        RestoreBorderModes();
     }
 
     // ==================== PRIVATE ====================
@@ -897,10 +986,7 @@ internal sealed class WindowManager : IDisposable
         if (_rules is null) return;
         if (_rules.Rules.Count == 0) return;
 
-        uint pid = _win32.GetWindowProcessId(hWnd);
-        var (procName, exe) = _win32.GetProcessInfo(pid);
-        string title = _win32.GetWindowTitle(hWnd);
-        var effective = WindowRuleMatcher.ResolveEffective(_rules.Rules, procName, exe, title);
+        var effective = ResolveEffectiveRule(hWnd);
         if (effective is null) return;
 
         ApplyGeometryRules(hWnd, effective);
@@ -924,6 +1010,8 @@ internal sealed class WindowManager : IDisposable
             // the rule alpha back to 255.
             _unfocusedAlpha.Remove(hWnd);
         }
+
+        ApplyBorderMode(hWnd, effective.BorderMode);
     }
 
     private void ApplyGeometryRules(IntPtr hWnd, WindowRule effective)

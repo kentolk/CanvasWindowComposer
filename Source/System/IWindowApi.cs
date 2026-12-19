@@ -16,6 +16,12 @@ internal interface IWindowApi
     // Query
     bool IsWindowVisible(IntPtr hWnd);
     int GetWindowStyle(IntPtr hWnd);
+
+    /// <summary>
+    /// Sets GWL_STYLE wholesale (step 9.2 minimal border); the caller owns
+    /// saving the original style and restoring it.
+    /// </summary>
+    void SetWindowStyle(IntPtr hWnd, int style);
     (int x, int y, int w, int h) GetWindowRect(IntPtr hWnd);
     (int left, int top, int right, int bottom) GetFrameInset(IntPtr hWnd);
     uint GetWindowProcessId(IntPtr hWnd);
