@@ -44,7 +44,8 @@ internal static class IpcProtocol
         "ping", "state", "focus", "move", "resize", "fit", "fill", "fullscreen",
         "nudge", "pan", "zoom", "camera.set",
         "bookmark.get", "bookmark.set", "bookmark.jump", "bookmark.move",
-        "rules.reload", "suspend", "restore", "screenshot",
+        "rules.reload", "suspend", "restore",
+        "portal.add", "portal.remove", "screenshot",
     };
 
     private static readonly HashSet<string> CommandSet = new(Commands, StringComparer.Ordinal);

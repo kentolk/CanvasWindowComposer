@@ -190,6 +190,23 @@ public sealed class IpcServerTests : IDisposable
     }
 
     [Fact]
+    public async Task PortalCommands_WithoutAManager_ReturnNotImplemented()
+    {
+        // portal.add/portal.remove are wired (step 18), but only when the
+        // dispatcher was handed a PortalManager — the 4-arg construction in
+        // NewDispatcher() leaves it null.
+        string pipe = NewPipeName();
+        using var server = new IpcServer(NewDispatcher(), pipe);
+
+        string[] responses = await ExchangeAsync(pipe,
+            "{\"command\":\"portal.add\",\"args\":{\"pid\":1}}",
+            "{\"command\":\"portal.remove\"}");
+
+        Assert.Equal(IpcProtocol.NotImplemented, ErrorOf(responses[0]));
+        Assert.Equal(IpcProtocol.NotImplemented, ErrorOf(responses[1]));
+    }
+
+    [Fact]
     public async Task MalformedLine_ReturnsBadRequestAndTheConnectionSurvives()
     {
         string pipe = NewPipeName();

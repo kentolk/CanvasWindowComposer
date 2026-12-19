@@ -15,8 +15,10 @@ namespace CanvasDesktop;
 /// connection or crashing the process. Without a captured context (tests,
 /// headless runs) actions execute inline on the caller's thread.
 ///
-/// Wired commands: ping, state, pan, bookmark.get/set/jump, suspend, restore.
-/// Every other protocol command answers <see cref="IpcProtocol.NotImplemented"/>.
+/// Wired commands: ping, state, pan, bookmark.get/set/jump, suspend, restore,
+/// portal.add/portal.remove (the latter two only when a <see cref="PortalManager"/>
+/// was supplied — without one they answer <see cref="IpcProtocol.NotImplemented"/>,
+/// same as every other unwired command).
 /// </summary>
 internal sealed class IpcDispatcher
 {
@@ -26,15 +28,17 @@ internal sealed class IpcDispatcher
     private readonly WorkspaceManager _workspaces;
     private readonly WindowPositionStore _positions;
     private readonly SuspendService _suspend;
+    private readonly PortalManager? _portals;
     private readonly SynchronizationContext? _uiContext;
 
     public IpcDispatcher(Canvas canvas, WorkspaceManager workspaces, WindowPositionStore positions,
-        SuspendService suspend)
+        SuspendService suspend, PortalManager? portals = null)
     {
         _canvas = canvas;
         _workspaces = workspaces;
         _positions = positions;
         _suspend = suspend;
+        _portals = portals;
         _uiContext = SynchronizationContext.Current;
     }
 
@@ -67,6 +71,12 @@ internal sealed class IpcDispatcher
 
             case "restore":
                 return Restore(request);
+
+            case "portal.add":
+                return PortalAdd(request);
+
+            case "portal.remove":
+                return PortalRemove(request);
 
             default:
                 return IpcProtocol.Fail(IpcProtocol.NotImplemented);
@@ -189,6 +199,49 @@ internal sealed class IpcDispatcher
         {
             int restored = _suspend.RestoreAll();
             return IpcProtocol.Ok(CloneElement(JsonSerializer.Serialize(new { restored })));
+        });
+    }
+
+    /// <summary>
+    /// 'portal.add': opens a live DWM PiP portal for the given 'pid' (int,
+    /// required) — the canvas-tracked window of that process with the highest
+    /// Z-order, else its first manageable window. Idempotent: when a portal
+    /// already mirrors the chosen window the answer is 'ok'; 'not_found'
+    /// covers a pid with no usable window.
+    /// </summary>
+    private IpcResponse PortalAdd(IpcRequest request)
+    {
+        if (_portals is null) return IpcProtocol.Fail(IpcProtocol.NotImplemented);
+        if (!TryGetIntArg(request, "pid", out int pid) || pid <= 0)
+            return IpcProtocol.Fail(IpcProtocol.BadRequest);
+
+        return RunOnUi(() =>
+            _portals.AddPortalForPid(pid)
+                ? IpcProtocol.Ok()
+                : IpcProtocol.Fail(IpcProtocol.NotFound));
+    }
+
+    /// <summary>
+    /// 'portal.remove': with an int 'pid', removes every portal mirroring that
+    /// process ('not_found' when none); without arguments, removes all portals.
+    /// Data carries the number actually removed.
+    /// </summary>
+    private IpcResponse PortalRemove(IpcRequest request)
+    {
+        if (_portals is null) return IpcProtocol.Fail(IpcProtocol.NotImplemented);
+
+        bool all = !TryGetArg(request, "pid", out JsonElement pidElement);
+        int pid = 0;
+        if (!all && (pidElement.ValueKind != JsonValueKind.Number ||
+                     !pidElement.TryGetInt32(out pid) || pid <= 0))
+            return IpcProtocol.Fail(IpcProtocol.BadRequest);
+
+        return RunOnUi(() =>
+        {
+            int removed = all ? _portals.RemoveAllPortals() : _portals.RemovePortalsForPid(pid);
+            if (!all && removed == 0)
+                return IpcProtocol.Fail(IpcProtocol.NotFound);
+            return IpcProtocol.Ok(CloneElement(JsonSerializer.Serialize(new { removed })));
         });
     }
 

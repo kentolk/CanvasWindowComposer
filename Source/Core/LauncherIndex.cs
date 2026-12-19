@@ -70,6 +70,7 @@ internal static class LauncherCommands
     public const string Refresh = "refresh";
     public const string SuspendFront = "suspend-front";
     public const string ToggleEdgePan = "toggle-edge-pan";
+    public const string PortalAdd = "portal-add";
     public const string Exit = "exit";
 
     public static IReadOnlyList<(string Id, string Display)> All { get; } =
@@ -79,6 +80,7 @@ internal static class LauncherCommands
             (Refresh, "Refresh Windows"),
             (SuspendFront, "Suspend Front Window"),
             (ToggleEdgePan, "Toggle Edge Pan"),
+            (PortalAdd, "Add Portal (Window Under Cursor)"),
             (Exit, "Exit"),
         };
 }

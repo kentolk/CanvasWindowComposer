@@ -93,6 +93,8 @@ in that same file; there is no separate `bookmarks.json`.
 | `rules.reload` | — | `not_implemented` | planned |
 | `suspend` | — | implemented | suspends the **front-most tracked window**: snapshot PNG, `session.json` entry, polite `WM_CLOSE`; `not_found` when no tracked window is in the foreground |
 | `restore` | optional `pid` (int) | implemented | relaunches the suspended exe(s) and re-keys the entry to the new process; `data`: `restored` (count launched). With `pid`: `not_found` when no entry carries it; an entry whose exe is gone is dropped. Without `pid`: every entry |
+| `portal.add` | `pid` (int, required) | implemented | opens a live DWM PiP portal for that process's window — the canvas-tracked one with the highest Z-order, else its first manageable window. Idempotent: a portal already mirroring the chosen window answers `ok`. `bad_request` for a missing/non-positive/non-int `pid`; `not_found` when the process has no usable window |
+| `portal.remove` | optional `pid` (int) | implemented | removes every portal mirroring that process; without `pid`, all portals. `data`: `removed` (count actually removed). `not_found` when nothing was removed; `bad_request` for a malformed `pid` |
 | `screenshot` | — | `not_implemented` | planned |
 
 ## Examples
@@ -109,6 +111,8 @@ CanvasDesktop.exe --msg bookmark.set "{\"slot\":1,\"name\":\"Docs\",\"x\":800,\"
 CanvasDesktop.exe --msg bookmark.jump "{\"slot\":1}"
 CanvasDesktop.exe --msg suspend
 CanvasDesktop.exe --msg restore "{\"pid\":1234}"
+CanvasDesktop.exe --msg portal.add "{\"pid\":1234}"
+CanvasDesktop.exe --msg portal.remove "{\"pid\":1234}"
 echo %ERRORLEVEL%
 ```
 

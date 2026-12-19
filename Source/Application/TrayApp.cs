@@ -32,6 +32,7 @@ internal sealed class TrayApp : ApplicationContext
     private readonly WorkspaceManager _workspaces;
     private readonly WindowGestureCoordinator _gestures;
     private readonly LauncherService _launcher;
+    private readonly PortalManager _portal;
     private readonly EdgePanService _edgePan;
     private readonly FocusFollowMouseService _focusFollow;
     private readonly SuspendService _suspend;
@@ -72,6 +73,9 @@ internal sealed class TrayApp : ApplicationContext
         _desktops = new DesktopStateCache(_canvas, _wm, _overview, _vds);
         _navigator = new CanvasNavigator(
             _canvas, _wm, _input, winApi, _screens, _config, _clock, windowMetadata, positionsStore);
+        // Portals fly the camera through the navigator and die with their source
+        // window, so they are constructed right after it.
+        _portal = new PortalManager(_canvas, _wm, winApi, _screens, _input, _navigator);
         _gestures = new WindowGestureCoordinator(_canvas, _wm, _input, windowMetadata, rulesStore, winApi, _screens);
         _workspaces = new WorkspaceManager(_canvas, _wm, _input, _screens, _config,
             positions: positionsStore, moveDraggedWindow: _gestures.MoveDraggedWindowWithCamera);
@@ -82,9 +86,10 @@ internal sealed class TrayApp : ApplicationContext
             () => _overview.CurrentMode == OverviewMode.Hidden,
             windowMetadata, rulesStore);
         _input.ToggleCursorPanHotkey += OnToggleCursorPan;
+        _input.PortalHotkey += OnPortalHotkey;
         // Startup-gated (EnableIpc): flipping the flag needs an app restart.
         if (_config.EnableIpc)
-            _ipc = new IpcServer(new IpcDispatcher(_canvas, _workspaces, positionsStore, _suspend));
+            _ipc = new IpcServer(new IpcDispatcher(_canvas, _workspaces, positionsStore, _suspend, _portal));
 
         // Startup-gated (EnableInfiniteWallpaper): flipping the flag needs an
         // app restart, same as IPC. Failures log and leave the desktop alone.
@@ -268,6 +273,16 @@ internal sealed class TrayApp : ApplicationContext
     }
 
     /// <summary>
+    /// Ctrl+Alt+P: open a live DWM PiP portal for the window under the
+    /// cursor (step 18). The manager falls back to the front-most tracked
+    /// window when the cursor is over nothing manageable.
+    /// </summary>
+    private void OnPortalHotkey()
+    {
+        _portal.AddPortalAtCursor();
+    }
+
+    /// <summary>
     /// Activate a non-window launcher item (step 14). Window rows are handled
     /// inside SearchOverlay; everything else routes to the service that
     /// already owns the feature.
@@ -305,6 +320,7 @@ internal sealed class TrayApp : ApplicationContext
             case LauncherCommands.Refresh: OnRefresh(null, EventArgs.Empty); break;
             case LauncherCommands.SuspendFront: _suspend.SuspendFrontWindow(); break;
             case LauncherCommands.ToggleEdgePan: OnToggleCursorPan(); break;
+            case LauncherCommands.PortalAdd: _portal.AddPortalAtCursor(); break;
             case LauncherCommands.Exit: OnExit(null, EventArgs.Empty); break;
         }
     }
@@ -342,8 +358,12 @@ internal sealed class TrayApp : ApplicationContext
         _bgTimer.Dispose();
         _ipc?.Dispose();
         _input.ToggleCursorPanHotkey -= OnToggleCursorPan;
+        _input.PortalHotkey -= OnPortalHotkey;
         _edgePan.Dispose();
         _focusFollow.Dispose();
+        // Portals close their DWM thumbnails before the navigator they fly
+        // through is disposed.
+        _portal.Dispose();
         _gestures.Dispose();
         _foreground.Dispose();
         _input.Dispose();

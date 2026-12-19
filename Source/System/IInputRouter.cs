@@ -60,6 +60,9 @@ internal interface IInputRouter
     /// <summary>Ctrl+Alt+L: open the unified fuzzy launcher (step 14).</summary>
     event Action? LauncherHotkey;
 
+    /// <summary>Ctrl+Alt+P: live portal for the window under the cursor (step 18).</summary>
+    event Action? PortalHotkey;
+
     /// <summary>Shift+Ctrl+Alt+Arrow: nudge the front-most tracked window.</summary>
     event Action<NavDirection>? NudgeRequested;
 

@@ -452,6 +452,25 @@ internal sealed class CanvasNavigator : IDisposable
 
     }
 
+    /// <summary>
+    /// Glide the camera to centre a specific tracked window (portal
+    /// double-click, step 18). Same flight machinery as <see cref="Navigate"/>,
+    /// including the reconcile suspension. Pinned windows are skipped — they
+    /// do not travel with the camera, so centring on one would drag everything
+    /// else across the view.
+    /// </summary>
+    public void FlyToWindow(IntPtr hWnd)
+    {
+        if (!_canvas.Windows.TryGetValue(hWnd, out var world)) return;
+        if (world.PinnedToScreen) return;
+
+        (double destX, double destY) = CanvasNavigation.CameraToCenterOn(_canvas, _screens, world);
+
+        _wm.SuspendReconcile = true;
+        _animator.AnimateTo(destX, destY);
+        _frameTimer.Start();
+    }
+
     private void OnFrame(object? sender, EventArgs e)
     {
         bool running = _animator.Tick();

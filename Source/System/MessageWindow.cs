@@ -26,6 +26,9 @@ internal sealed class MessageWindow : NativeWindow, IDisposable
     // Ctrl+Alt+L opens the unified fuzzy launcher (step 14). Id 60 is the
     // first id of the post-10.2 roadmap range; lower ids stay reserved.
     private const int HOTKEY_LAUNCHER = 60;
+    // Ctrl+Alt+P opens a live DWM portal for the window under the cursor
+    // (step 18). Id 61: the roadmap range continues after the launcher.
+    private const int HOTKEY_PORTAL = 61;
 
     // Working spaces, three families of five (slots 1-5), ids contiguous:
     // Shift+Alt+1-5 teleport the camera, Ctrl+Alt+1-5 moves the focused
@@ -63,6 +66,7 @@ internal sealed class MessageWindow : NativeWindow, IDisposable
     private const uint VK_M = 0x4D;
     private const uint VK_E = 0x45;
     private const uint VK_L = 0x4C;
+    private const uint VK_P = 0x50;
     private const uint VK_ESCAPE = 0x1B;
     private const uint VK_LEFT = 0x25;
     private const uint VK_UP = 0x26;
@@ -109,6 +113,9 @@ internal sealed class MessageWindow : NativeWindow, IDisposable
 
     private Action? _onLauncherHotkey;
     private bool _launcherRegistered;
+
+    private Action? _onPortalHotkey;
+    private bool _portalRegistered;
 
     private Action<NavDirection>? _onNudge;
     private bool _nudgeRegistered;
@@ -198,6 +205,19 @@ internal sealed class MessageWindow : NativeWindow, IDisposable
         const HOT_KEY_MODIFIERS modifiers =
             HOT_KEY_MODIFIERS.MOD_CONTROL | HOT_KEY_MODIFIERS.MOD_ALT | HOT_KEY_MODIFIERS.MOD_NOREPEAT;
         _launcherRegistered = ApplyHotkey(_launcherRegistered, onLauncherHotkey != null, HOTKEY_LAUNCHER, modifiers, VK_L);
+    }
+
+    /// <summary>
+    /// Point the Ctrl+Alt+P portal hotkey at the given callback. A null
+    /// callback releases it. Registered unconditionally like the edge-pan
+    /// toggle: the feature has no config flag, so the binding always exists.
+    /// </summary>
+    public void RegisterPortalHandler(Action? onPortalHotkey)
+    {
+        _onPortalHotkey = onPortalHotkey;
+        const HOT_KEY_MODIFIERS modifiers =
+            HOT_KEY_MODIFIERS.MOD_CONTROL | HOT_KEY_MODIFIERS.MOD_ALT | HOT_KEY_MODIFIERS.MOD_NOREPEAT;
+        _portalRegistered = ApplyHotkey(_portalRegistered, onPortalHotkey != null, HOTKEY_PORTAL, modifiers, VK_P);
     }
 
     /// <summary>
@@ -481,6 +501,9 @@ internal sealed class MessageWindow : NativeWindow, IDisposable
                 case HOTKEY_LAUNCHER:
                     _onLauncherHotkey?.Invoke();
                     return;
+                case HOTKEY_PORTAL:
+                    _onPortalHotkey?.Invoke();
+                    return;
                 case HOTKEY_NUDGE_LEFT:
                     _onNudge?.Invoke(NavDirection.Left);
                     return;
@@ -548,6 +571,8 @@ internal sealed class MessageWindow : NativeWindow, IDisposable
             PInvoke.UnregisterHotKey((HWND)Handle, HOTKEY_TOGGLE_CURSOR_PAN);
         if (_launcherRegistered)
             PInvoke.UnregisterHotKey((HWND)Handle, HOTKEY_LAUNCHER);
+        if (_portalRegistered)
+            PInvoke.UnregisterHotKey((HWND)Handle, HOTKEY_PORTAL);
         if (_nudgeRegistered)
             RegisterNudgeHandlers(null);
         RegisterBookmarkHandlers(null, null, null);

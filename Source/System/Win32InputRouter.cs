@@ -63,6 +63,7 @@ internal sealed class Win32InputRouter : IInputRouter, IDisposable
     public event Action? ToggleCursorPanHotkey;
     public event Action<NavDirection>? NudgeRequested;
     public event Action? LauncherHotkey;
+    public event Action? PortalHotkey;
 
     public event Action<int>? WorkspaceTeleport;
     public event Action<int>? WorkspaceMoveWindow;
@@ -134,6 +135,8 @@ internal sealed class Win32InputRouter : IInputRouter, IDisposable
         // Edge-pan toggle is registered unconditionally, like F15 close: the
         // hotkey must exist even while the feature is off so it can be turned on.
         _msgWindow.RegisterCursorPanHandler(() => ToggleCursorPanHotkey?.Invoke());
+        // Portal hotkey is unconditional too: the feature has no config flag.
+        _msgWindow.RegisterPortalHandler(() => PortalHotkey?.Invoke());
         _msgWindow.RegisterNudgeHandlers(direction => NudgeRequested?.Invoke(direction));
         ApplyHotkeyConfig();
 
