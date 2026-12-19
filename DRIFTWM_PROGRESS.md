@@ -364,6 +364,8 @@ Branch: `feat/driftwm-parity` | Base commit: `ed41128` | Started: 2026-12-17
 
 #### Phase 12 — Опциональное антиперекрытие окон (Шаг 12)
 
+> **REMOVED (2026-12-19, подтверждено пользователем):** вся фича удалена — `AntiOverlapService`, `AntiOverlapSolver`, `Tests\AntiOverlapSolverTests.cs`, конфиг-ключи `EnableAntiOverlap`/`AntiOverlapGapPx`, проводка TrayApp и Shift-плуг в `WindowGestureCoordinator`. COMMIT удаления: `20b4d5e`; детали — в `changes.md` (пакет №4). Запись фазы ниже — историческая.
+
 - [x] **12** — Опциональное антиперекрытие после жестов (`feat(layout): add opt-in anti-overlap solver`) — COMMIT: 3115cdd
   - Флаги в `IAppConfig`: `EnableAntiOverlap=false`, `AntiOverlapGapPx=5` (обновить `AppConfig`, `FakeAppConfig`, `AppConfigTests`).
   - Новый чистый `Source\Core\AntiOverlapSolver.cs` (опора на `WindowPlacementSolver.cs`, `WindowSnap.cs`): расчёт минимального вектора выталкивания по X или Y с зазором `5px` после отпускания `Alt+LMB`, `Alt+RMB`, `Alt+M` или появления окна в `DiscoverNewWindows`.
