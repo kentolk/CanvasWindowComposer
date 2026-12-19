@@ -803,8 +803,9 @@ internal sealed class AppConfig : IAppConfig, IDisposable
         Directory.CreateDirectory(ConfigDir);
         File.WriteAllText(ConfigPath,
 @"[CanvasWindowComposer]
-; All flags below are commented out and set to their default values.
-; Uncomment a line and flip to true to opt out of the feature.
+; All parameters below are listed with their default value, commented out.
+; Uncomment a line and change the value to override the default; the value
+; shown after '=' is exactly what the app uses when the line is commented.
 
 ; Disable Alt+S window search
 ;DisableSearch=false
@@ -902,7 +903,8 @@ internal sealed class AppConfig : IAppConfig, IDisposable
 
 ; Minimap fade: seconds the minimap stays fully opaque after the last canvas
 ; change before it fades out (0-60). A pinned minimap (Ctrl+Alt+RMB settings
-; popup) ignores the fade entirely; Ctrl+Alt+L toggles its visibility.
+; popup) ignores the fade entirely; Ctrl+Alt+left-click toggles its
+; visibility, Ctrl+Alt+right-click opens the settings popup.
 ;MinimapHoldSeconds=2
 
 ; Auto-suspend (step 26): when > 0, once a minute every window that stays
@@ -1023,8 +1025,12 @@ internal sealed class AppConfig : IAppConfig, IDisposable
 ; Default layout is an X: 1=center, 2=top-left, 3=top-right,
 ; 4=bottom-left, 5=bottom-right.
 ; Unset slots use the default layout, so these lines are written only after
-; a reassignment.
+; a reassignment. The values shown are the default X-layout positions.
 ;Workspace1=0,0
+;Workspace2=-5960,-1280
+;Workspace3=5960,-1280
+;Workspace4=-5960,1280
+;Workspace5=5960,1280
 ");
     }
 
