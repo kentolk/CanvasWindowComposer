@@ -212,8 +212,19 @@ internal sealed class TrayApp : ApplicationContext
         _input.MinimapHitTest = (x, y) => _minimap.Visible && _minimap.IsOver(new Point(x, y));
         _input.MinimapLeftPressed += OnMinimapLeftPressed;
         _input.MinimapSettingsRequested += (_, _) => ToggleMinimapSettings();
-        _input.MinimapDragMoved += (x, y) => _minimap.DragScreenTo(new Point(x, y));
-        _input.MinimapDragEnded += () => _minimap.EndScreenDrag();
+        // One grab is either the map move or a window drag; each target
+        // ignores the call when its drag is not the active one.
+        _input.MinimapDragMoved += (x, y) =>
+        {
+            var point = new Point(x, y);
+            _minimap.DragScreenTo(point);
+            _minimap.DragWindowTo(point);
+        };
+        _input.MinimapDragEnded += () =>
+        {
+            _minimap.EndScreenDrag();
+            _minimap.EndWindowDrag();
+        };
         _input.CtrlAltHoldChanged += held => _minimap.SetInteractive(held);
         _search = new SearchOverlay(_canvas, _wm, winApi, _input, _screens, _launcher, _config, ActivateLauncherItem);
 
@@ -428,17 +439,35 @@ internal sealed class TrayApp : ApplicationContext
     }
 
     /// <summary>
-    /// Ctrl+Alt+LMB: over an unpinned minimap this grabs the map for a
-    /// move-drag; anywhere else (or over a pinned map) it toggles the
-    /// map's visibility.
+    /// Ctrl+Alt+LMB: over the map, a window rect under the cursor drags that
+    /// window; Shift-held (or an empty map area) drags the map itself,
+    /// pinned or not. Anywhere else it toggles the map's visibility — for a
+    /// pinned map an empty-area click is the hide gesture. The hook consumed
+    /// the click before the form saw it; this is the only routing.
     /// </summary>
     private void OnMinimapLeftPressed(int x, int y)
     {
         var point = new Point(x, y);
-        if (_minimap.Visible && !_minimap.Pinned && _minimap.IsOver(point))
-            _minimap.BeginScreenDrag(point);
-        else
-            _minimap.ToggleVisible();
+        if (_minimap.Visible && _minimap.IsOver(point))
+        {
+            bool shift = (PInvoke.GetAsyncKeyState(0x10) & 0x8000) != 0;
+            if (shift)
+            {
+                _minimap.BeginScreenDrag(point);
+                return;
+            }
+
+            IntPtr hWnd = _minimap.HitTestAtScreen(point);
+            if (hWnd != IntPtr.Zero && _minimap.BeginWindowDragAt(hWnd, point))
+                return;
+
+            if (!_minimap.Pinned)
+            {
+                _minimap.BeginScreenDrag(point);
+                return;
+            }
+        }
+        _minimap.ToggleVisible();
     }
 
     /// <summary>

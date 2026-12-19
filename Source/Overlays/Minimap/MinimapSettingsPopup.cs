@@ -26,6 +26,10 @@ internal sealed class MinimapSettingsPopup : Form
         StartPosition = FormStartPosition.Manual;
         MaximizeBox = false;
         MinimizeBox = false;
+        // The minimap itself is topmost; without this the popup opened
+        // underneath every canvas window (user report: Ctrl+Alt+RMB popup
+        // "appears below all windows").
+        TopMost = true;
         Text = "Minimap";
 
         var layout = new TableLayoutPanel

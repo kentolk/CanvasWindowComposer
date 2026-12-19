@@ -79,9 +79,12 @@ internal sealed class MinimapOverlay : Form
     private bool _hasTransform;
 
     // Interactive mode, gated on the Ctrl+Alt hold: the map takes mouse
-    // input instead of being click-through. Alt+LMB drag moves a window;
-    // middle-button on the map is the camera-pan gesture owned by the
-    // input layer (the router blocks its normal-queue delivery).
+    // input instead of being click-through. The low-level hook consumes the
+    // clicks before the form ever sees them and routes them through the
+    // public screen-point API: LMB over a window rect drags that window,
+    // LMB over the empty map (or Shift-held) moves the map, middle-button
+    // on the map is the camera-pan gesture owned by the input layer (the
+    // router blocks its normal-queue delivery).
     private bool _interactive;
     private IntPtr _dragHWnd;
     private double _dragStartMapX, _dragStartMapY;
@@ -93,6 +96,10 @@ internal sealed class MinimapOverlay : Form
     private bool _pinned;
     private bool _screenDragging;
     private Point _screenDragOffset;
+    // Set once the user dragged the map somewhere: the re-show placement
+    // then keeps the user's spot instead of snapping back to the corner
+    // (hide/show cycles must not lose the position).
+    private bool _userPlaced;
 
     public bool Pinned => _pinned;
 
@@ -177,8 +184,9 @@ internal sealed class MinimapOverlay : Form
             // every input frame during a pan — and PositionOnScreen reaches
             // Screen.PrimaryScreen, which re-enumerates monitors each call. The
             // minimap fades out and comes back constantly, so placement still
-            // tracks display changes without paying for it per frame.
-            PositionOnScreen();
+            // tracks display changes without paying for it per frame. A map
+            // the user dragged keeps its own spot.
+            if (!_userPlaced) PositionOnScreen();
             Opacity = MinimapOpacity;
             _lastAppliedOpacity = MinimapOpacity;
             Show();
@@ -277,6 +285,7 @@ internal sealed class MinimapOverlay : Form
         {
             _screenDragOffset = new Point(Location.X - screenPoint.X, Location.Y - screenPoint.Y);
             _screenDragging = true;
+            _userPlaced = true;
         }
     }
 
@@ -309,30 +318,42 @@ internal sealed class MinimapOverlay : Form
             | SET_WINDOW_POS_FLAGS.SWP_FRAMECHANGED);
     }
 
-    protected override void OnMouseDown(MouseEventArgs e)
+    /// <summary>
+    /// The topmost tracked window whose map rect contains the screen point,
+    /// or zero. The Ctrl+Alt+LMB hook consumes the click before the form
+    /// ever sees it, so the router hit-tests through this.
+    /// </summary>
+    public IntPtr HitTestAtScreen(Point screenPoint)
     {
-        base.OnMouseDown(e);
-        if (!_interactive) return;
-
-        // Middle-button over the map never arrives here: the router's hook
-        // consumes it for the camera-pan drag before normal delivery.
-        if (e.Button != MouseButtons.Left) return;
-        IntPtr hWnd = HitTestWindow(e.X, e.Y);
-        if (hWnd == IntPtr.Zero || !_canvas.Windows.TryGetValue(hWnd, out var world)) return;
-        // Pinned windows do not move with the canvas; dragging their map rect
-        // would only desync it from the screen.
-        if (world.PinnedToScreen) return;
-
-        _dragHWnd = hWnd;
-        (_dragStartMapX, _dragStartMapY) = (e.X - InnerPadding, e.Y - InnerPadding);
-        _dragOrigX = world.X;
-        _dragOrigY = world.Y;
-        Capture = true;
+        if (!Visible) return IntPtr.Zero;
+        return HitTestWindow(screenPoint.X - Location.X, screenPoint.Y - Location.Y);
     }
 
-    protected override void OnMouseMove(MouseEventArgs e)
+    /// <summary>
+    /// Starts dragging a window's map rect from the screen point. False when
+    /// the window is untracked, pinned to the screen, or the map has no
+    /// usable transform yet.
+    /// </summary>
+    public bool BeginWindowDragAt(IntPtr hWnd, Point screenPoint)
     {
-        base.OnMouseMove(e);
+        if (!Visible || !_hasTransform || _transform.Scale <= 0) return false;
+        if (!_canvas.Windows.TryGetValue(hWnd, out var world)) return false;
+        // Pinned windows do not move with the canvas; dragging their map rect
+        // would only desync it from the screen.
+        if (world.PinnedToScreen) return false;
+
+        _dragHWnd = hWnd;
+        (_dragStartMapX, _dragStartMapY) =
+            (screenPoint.X - Location.X - InnerPadding,
+             screenPoint.Y - Location.Y - InnerPadding);
+        _dragOrigX = world.X;
+        _dragOrigY = world.Y;
+        return true;
+    }
+
+    /// <summary>Moves the dragged window while a Ctrl+Alt+LMB grab is active.</summary>
+    public void DragWindowTo(Point screenPoint)
+    {
         if (_dragHWnd == IntPtr.Zero) return;
         if (!_canvas.Windows.TryGetValue(_dragHWnd, out var world) || !_hasTransform)
         {
@@ -342,24 +363,19 @@ internal sealed class MinimapOverlay : Form
 
         // Map pixels are uniform-scale world deltas; mirror the overview's
         // "screen delta / zoom" move math in map space.
-        double dx = (e.X - InnerPadding - _dragStartMapX) / _transform.Scale;
-        double dy = (e.Y - InnerPadding - _dragStartMapY) / _transform.Scale;
+        double dx = (screenPoint.X - Location.X - InnerPadding - _dragStartMapX) / _transform.Scale;
+        double dy = (screenPoint.Y - Location.Y - InnerPadding - _dragStartMapY) / _transform.Scale;
         _canvas.SetWindow(_dragHWnd, _dragOrigX + dx, _dragOrigY + dy, world.W, world.H);
         _wm?.ReprojectWindow(_dragHWnd);
         NotifyCanvasChanged();
     }
 
-    protected override void OnMouseUp(MouseEventArgs e)
+    public void EndWindowDrag()
     {
-        base.OnMouseUp(e);
         if (_dragHWnd != IntPtr.Zero) EndDrag();
     }
 
-    private void EndDrag()
-    {
-        _dragHWnd = IntPtr.Zero;
-        Capture = false;
-    }
+    private void EndDrag() => _dragHWnd = IntPtr.Zero;
 
     /// <summary>
     /// Topmost window under a client point, resolved through the last drawn
