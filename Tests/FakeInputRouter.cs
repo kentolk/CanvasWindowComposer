@@ -121,6 +121,8 @@ internal sealed class FakeInputRouter : IInputRouter
     public event Action<int, int>? MinimapDragMoved;
     public event Action? MinimapDragEnded;
 
+    public Func<int, int, bool>? MinimapHitTest { get; set; }
+
     public void RaiseMinimapLeftPressed(int x, int y)
     {
         MinimapLeftPressed?.Invoke(x, y);

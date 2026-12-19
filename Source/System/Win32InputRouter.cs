@@ -98,6 +98,8 @@ internal sealed class Win32InputRouter : IInputRouter, IDisposable
     public event Action<int, int>? MinimapDragMoved;
     public event Action? MinimapDragEnded;
 
+    public Func<int, int, bool>? MinimapHitTest { get; set; }
+
     // Which gesture button is held; only ever touched on the UI thread (the
     // hook callback runs in the context of the thread that installed it).
     private byte _gestureButton;
@@ -430,10 +432,23 @@ internal sealed class Win32InputRouter : IInputRouter, IDisposable
         switch (msg)
         {
             case PInvoke.WM_LBUTTONDOWN:
-                // Ctrl+Alt+LMB is the minimap gesture (toggle / move-drag) and
-                // takes precedence over the Alt window gesture.
+                // Ctrl+Alt+LMB belongs to the minimap only while the cursor is
+                // over the visible map; over a window it stays the ordinary
+                // Alt gesture with Ctrl (single-window drag, Ctrl-drop stack),
+                // and over neither it toggles the map's visibility.
                 if (IsCtrlAltDown())
                 {
+                    if (MinimapHitTest?.Invoke(CursorX(), CursorY()) == true)
+                    {
+                        MinimapLeftPressed?.Invoke(CursorX(), CursorY());
+                        _gestureButton = GestureMinimapLeft;
+                        return true;
+                    }
+                    if (IsAltDown() && AltLeftDownFilter?.Invoke(CursorX(), CursorY()) == true)
+                    {
+                        _gestureButton = GestureLeft;
+                        return true;
+                    }
                     MinimapLeftPressed?.Invoke(CursorX(), CursorY());
                     _gestureButton = GestureMinimapLeft;
                     return true;

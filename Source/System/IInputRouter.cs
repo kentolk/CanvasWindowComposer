@@ -138,6 +138,15 @@ internal interface IInputRouter
     event Action? WindowGestureEnded;
 
     /// <summary>
+    /// Set by the app: true when the cursor is over a minimap that should
+    /// receive the Ctrl+Alt+LMB gesture. Over the map the combination drives
+    /// the map (drag/toggle); over a window it stays the ordinary Alt window
+    /// gesture with Ctrl (single-window drag, Ctrl-drop stack); over neither
+    /// it falls back to the visibility toggle.
+    /// </summary>
+    Func<int, int, bool>? MinimapHitTest { get; set; }
+
+    /// <summary>
     /// Ctrl+Alt+LMB at a screen position. The consumer decides: over an
     /// unpinned minimap this starts a move-the-map drag, anywhere else it
     /// toggles the minimap's visibility.

@@ -73,6 +73,10 @@ internal sealed class AntiOverlapService : IDisposable
         _lastSnapshot = null;
         if (snapshot is null) return;
 
+        // Save/restore instead of a bare false: a plow push can run while a
+        // gesture owns the suspension, and clearing it would let the drag's
+        // own LOCATIONCHANGE feedback leak into reconcile mid-drag.
+        bool priorSuspend = _wm.SuspendReconcile;
         _wm.SuspendReconcile = true;
         try
         {
@@ -87,7 +91,7 @@ internal sealed class AntiOverlapService : IDisposable
         }
         finally
         {
-            _wm.SuspendReconcile = false;
+            _wm.SuspendReconcile = priorSuspend;
         }
     }
 
@@ -111,6 +115,9 @@ internal sealed class AntiOverlapService : IDisposable
                 snapshot[hWnd] = before;
         _lastSnapshot = snapshot;
 
+        // Save/restore the prior suspension (see UndoLastPush): the live plow
+        // hook fires mid-drag, when the gesture already owns SuspendReconcile.
+        bool priorSuspend = _wm.SuspendReconcile;
         _wm.SuspendReconcile = true;
         try
         {
@@ -125,7 +132,7 @@ internal sealed class AntiOverlapService : IDisposable
         }
         finally
         {
-            _wm.SuspendReconcile = false;
+            _wm.SuspendReconcile = priorSuspend;
         }
     }
 

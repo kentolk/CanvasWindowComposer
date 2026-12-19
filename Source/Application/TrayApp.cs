@@ -137,7 +137,6 @@ internal sealed class TrayApp : ApplicationContext
         _gestures.GestureCompleted += _tabStack.OnWindowLanded;
         _navigator.FitApplied += _tabStack.OnWindowLanded;
         _gestures.StackDropRequested += _tabStack.OnStackDropRequested;
-        _input.TabCycleHotkey += () => _tabStack.CycleStack(1);
         _workspaces = new WorkspaceManager(_canvas, _wm, _input, _screens, _config,
             positions: positionsStore, moveDraggedWindow: _gestures.MoveDraggedWindowWithCamera,
             groups: _clusterGroups);
@@ -213,7 +212,10 @@ internal sealed class TrayApp : ApplicationContext
             _wm, positionsStore, _suspend, _audio);
         _minimap.FadeHoldMs = _config.MinimapHoldSeconds * 1000L;
         // Ctrl+Alt minimap suite: LMB toggles visibility (or grabs the map
-        // while it is unpinned), RMB opens the settings popup.
+        // while it is unpinned), RMB opens the settings popup. The hit test
+        // lets the router keep Ctrl+Alt+LMB over a window for the Alt window
+        // gesture instead (Ctrl = single-window drag / Ctrl-drop stack).
+        _input.MinimapHitTest = (x, y) => _minimap.Visible && _minimap.IsOver(new Point(x, y));
         _input.MinimapLeftPressed += OnMinimapLeftPressed;
         _input.MinimapSettingsRequested += (_, _) => ToggleMinimapSettings();
         _input.MinimapDragMoved += (x, y) => _minimap.DragScreenTo(new Point(x, y));
@@ -246,6 +248,10 @@ internal sealed class TrayApp : ApplicationContext
         };
         var interactiveMinimapItem = new ToolStripMenuItem(
             "Interactive Minimap", null, OnToggleInteractiveMinimap);
+        // SetPinned flips interactivity on its own, so the checkmark is
+        // re-synced from the overlay every time the menu opens.
+        interactiveMinimapItem.DropDown.Opening += (_, _) =>
+            interactiveMinimapItem.Checked = _minimap.Interactive;
         var ecoQosItem = new ToolStripMenuItem(
             "EcoQoS (throttle off-screen windows)", null, (_, _) => OnToggleEcoQos());
         // The flag also flips through IPC/launcher, so re-sync the checkmark
@@ -433,7 +439,7 @@ internal sealed class TrayApp : ApplicationContext
     private void OnMinimapLeftPressed(int x, int y)
     {
         var point = new Point(x, y);
-        if (!_minimap.Pinned && _minimap.IsOver(point))
+        if (_minimap.Visible && !_minimap.Pinned && _minimap.IsOver(point))
             _minimap.BeginScreenDrag(point);
         else
             _minimap.ToggleVisible();

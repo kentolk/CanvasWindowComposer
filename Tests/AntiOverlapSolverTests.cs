@@ -309,6 +309,29 @@ public sealed class AntiOverlapServiceTests : IDisposable
     }
 
     [Fact]
+    public void Push_DuringASuspendedGesture_KeepsTheSuspensionArmed()
+    {
+        IntPtr root = AddWindow(0, 0, 100, 100);
+        IntPtr neighbour = AddWindow(50, 0, 100, 100);
+        _canvas.SetWindow(root, 0, 0, 100, 100);
+        _canvas.SetWindow(neighbour, 50, 0, 100, 100);
+
+        // The live Shift-plow hook fires mid-drag, when the gesture owns the
+        // suspension; the push (and its undo) must not disarm it, or the
+        // drag's own LOCATIONCHANGE feedback leaks into reconcile.
+        _wm.SuspendReconcile = true;
+        _service.NotifyLanded(root);
+
+        Assert.Equal(105, _canvas.Windows[neighbour].X, 6);
+        Assert.True(_wm.SuspendReconcile);
+
+        _service.UndoLastPush();
+
+        Assert.Equal(50, _canvas.Windows[neighbour].X, 6);
+        Assert.True(_wm.SuspendReconcile);
+    }
+
+    [Fact]
     public void PinnedNeighbour_IsNotPushed()
     {
         IntPtr root = AddWindow(0, 0, 100, 100);
