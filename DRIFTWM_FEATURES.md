@@ -23,12 +23,14 @@
   закрытием overview: окно берёт foreground, camera приземляется на цель.
   Стартовый zoom-out при входе — только в режиме Zooming и по месту
   (мировая точка под центром основного монитора остаётся на месте).
-- **Zoom**: плавный колесный zoom с якорем под курсором (шаг 8.3),
-  click-to-zoom (`ZoomClickThreshold`).
+  Быстрый клик по окну — выбор окна (foreground) и закрытие overview;
+  перетаскивание окна в overview включается после удержания ЛКМ ≥100ms.
+- **Zoom**: плавный колесный zoom с якорем под курсором (шаг 8.3).
 - **Жесты окон**: Alt+ЛКМ-драг с live-snap, Alt+ПКМ-resize, Shift+Alt-кластеры,
   nudge, snap-stop, направленная навигация (Ctrl+Alt+стрелки/WASD), MRU-цикл.
 - **Закладки, Home, anchors** (шаг 3.1), **Working Spaces** (5 зон,
-  Shift+Alt+1–5, конфиг `Workspace1..5`), **сеточное размещение** (Ctrl+Alt+G,
+  Shift+Alt+1–5 — переход к зоне очень быстрый полёт камеры 100ms,
+  конфиг `Workspace1..5`), **сеточное размещение** (Ctrl+Alt+G,
   `AutoGridNewWindows`), **hold-to-peek** (шаг 16): удержание клавиши
   перемещения к пространству (Shift+Alt+1–5) дольше `PeekHoldDelayMs` плавно
   показывает позицию зоны и автоматически возвращается при отпускании (короткий
@@ -249,7 +251,7 @@
 | `ShowScreenFixedWindowsDuringPan` | `true`       | Показывать pinned/maximized/screen-fixed панели во время панорамирования.                                                                                                                                                                                                                                                            |
 | `DisableMouseCurve`               | `false`      | `true` = сырые HID-дельты панорамирования без кривой ускорения Windows.                                                                                                                                                                                                                                                              |
 | `DisableZoomHotkey`               | `false`      | Отключает Alt+Q (overview остаётся доступен через панорамирование).                                                                                                                                                                                                                                                                  |
-| `EnableHoldAndDive`               | `false`      | Hold-and-dive (шаг 15): удержание Alt+Q дольше 180ms ныряет в цель под курсором; короткий тап — обычный toggle. Требует Alt+Q (`DisableZoomHotkey=false`). Hot reload.                                                                                                                                                               |
+| `EnableHoldAndDive`               | `false`      | Hold-and-dive (шаг 15): удержание Alt+Q дольше 300ms ныряет в цель под курсором; короткий тап — обычный toggle. Требует Alt+Q (`DisableZoomHotkey=false`). Hot reload.                                                                                                                                                               |
 | `EnableHoldToPeek`                | `true`       | Hold-to-peek (шаг 16): удержание Shift+Alt+1–5 дольше порога — превью позиции зоны с автовозвратом при отпускании; короткий тап — обычный телепорт. `Ctrl+Alt+O` — превью выбранного окна в поиске. Колесо/пан/клик во время peek делают его постоянным; Esc — возврат. Hot reload.                                                    |
 | `PeekHoldDelayMs`                 | `220`        | Порог удержания для hold-to-peek, мс. Кламп 50–2000. Читается только при `EnableHoldToPeek=true`.                                                                                                                                                                                                                                    |
 | `GridColumns`                     | `3`          | Колонки сетки для Ctrl+Alt+G. Кламп 1–32. Каждая ячейка — рабочая область одного монитора.                                                                                                                                                                                                                                           |
@@ -270,7 +272,7 @@
 | `WallpaperImagePath`              | (пусто)      | Картинка для `tile`: абсолютная или относительная к каталогу конфигов. Нет файла → dot-grid fallback (лог).                                                                                                                                                                                                                          |
 | `WallpaperMirrorTile`             | `false`      | Зеркалить чередующиеся плитки (`tile`).                                                                                                                                                                                                                                                                                              |
 | `WallpaperShaderPath`             | (пусто)      | HLSL для `shader`, точка входа `PSMain`. Ошибка компиляции → dot-grid fallback (лог).                                                                                                                                                                                                                                                |
-| `ZoomClickThreshold`              | `0.5`        | Неподвижный клик по окну в overview при zoom ниже порога → zoom к 1.0 с центрированием на окне. Нераспознанное значение → 0.5.                                                                                                                                                                                                       |
+| `ZoomClickThreshold`              | `0.5`        | Зарезервирован: click-to-zoom заменён на клик-выбор (foreground + закрытие overview). Ключ по-прежнему парсится; нераспознанное значение → 0.5.                                                                                                                                                                                                       |
 | `UnfocusedOpacity`                | `1.0`        | Альфа не-foreground окон; `1.0` = выкл. Кламп [0.1, 1.0]. Pinned/screen-fixed, maximized и rule-opacity окна пропускаются.                                                                                                                                                                                                           |
 | `FocusFollowsMouse`               | `false`      | Фокус окна после 100 мс задержки курсора. Пропускает overview, Fixed-widgets и pass_mouse-окна.                                                                                                                                                                                                                                      |
 | `EnableEcoQos`                    | `false`      | EcoQoS-троттлинг (шаг 20): процесс с ВСЕМИ off-screen дольше `EcoQosDelaySec` секунд уходит в экономию. Защиты: foreground, pinned, `Fixed`-виджеты, `ecoQosExclude`-правила, системные процессы (explorer/dwm/csrss + свой pid), белый список. Входы: лаунчер «Toggle EcoQoS», IPC `eco.toggle`. Hot reload.                        |
@@ -380,11 +382,11 @@ fixed-widget, исключённым из навигации, и получае�
 | Комбинация | ID | Действие |
 |---|---|---|
 | Alt+S | 1 | Поиск окон (`DisableSearch`); при `EnableFuzzyLauncher=true` — единый fuzzy-лаунчер (шаг 14) |
-| Alt+Q | 2 | Overview / zoom (`DisableZoomHotkey`); также Alt+колесо над рабочим столом/таскбаром. Удержание >180ms — hold-and-dive (шаг 15, `EnableHoldAndDive`): короткое нажатие — обычный toggle |
+| Alt+Q | 2 | Overview / zoom (`DisableZoomHotkey`); также Alt+колесо над рабочим столом/таскбаром. Удержание >300ms — hold-and-dive (шаг 15, `EnableHoldAndDive`): короткое нажатие — обычный toggle |
 | Esc | 3 | Отмена жеста / закрытие overview и поиска |
 | Ctrl+Alt+стрелки | 4–7 | Направленная навигация: сдвиг камеры на 40 px в сторону нажатия |
 | Ctrl+Alt+G | 8 | Разложить сеткой (`GridColumns`) |
-| Shift+Alt+1–5 | 9–13 | Телепорт камеры в Working Space N; удержание дольше `PeekHoldDelayMs` — hold-to-peek зоны (`EnableHoldToPeek`) |
+| Shift+Alt+1–5 | 9–13 | Очень быстрый полёт камеры (100ms) в Working Space N; удержание дольше `PeekHoldDelayMs` — hold-to-peek зоны (`EnableHoldToPeek`) |
 | Ctrl+Alt+1–5 | 14–18 | Перенести фокусное окно в зону N (AD-HOC: раскладывается СПРАВА от уже стоящих в зоне и не стекуется в её начале) |
 | Shift+Ctrl+Alt+1–5 | 19–23 | Переназначить зону N на текущую позицию камеры + запись в `config.ini` |
 | Alt+M | 24 | Fit окна в рабочую область его монитора; повторное нажатие — восстановление (`DisableFitHotkey`) |
@@ -436,8 +438,9 @@ fixed-widget, исключённым из навигации, и получае�
 - Стрелки — навигация по окнам; `C` — фильтр «только кластер» для выбранного
   (или верхнего) окна; Esc — выход; F15 — close target.
 - Shift+ЛКМ / Shift+ПКМ — двигает/ресайзит кластер.
-- Колесо — плавный zoom с якорем под курсором (8.3); неподвижный клик по окну
-  при zoom ниже `ZoomClickThreshold` — zoom к 1.0 с центрированием.
+- Колесо — плавный zoom с якорем под курсором (8.3); быстрый клик по окну —
+  выбор окна (foreground) и закрытие overview; перетаскивание окна включается
+  только после удержания ЛКМ ≥100ms (быстрый отпуск = клик-выбор).
 
 ---
 
@@ -548,9 +551,9 @@ Ctrl+Alt+F pseudo-fullscreen — фича REMOVED 2026-12-19, ID 25 retired;
   `WallpaperShaderPath` (PSMain); отсутствие файла/ошибка компиляции →
   dot-grid + лог в `canvas_debug.log`; после выхода — иконки и обычные обои
   целы.
-- [ ] **8.3** Плавный wheel zoom с якорем под курсором; click-to-zoom ниже
-  `ZoomClickThreshold` (0.5); драг работает на любом zoom;
-  `ZoomClickThreshold=0.25` сужает зону клика.
+- [ ] **8.3** Плавный wheel zoom с якорем под курсором; быстрый клик по окну —
+  выбор окна (foreground) и закрытие overview; перетаскивание окна — после
+  удержания ЛКМ ≥100ms; драг работает на любом zoom.
 - [ ] **9.1** `UnfocusedOpacity=0.85` затемняет не-foreground окна, фокус
   возвращает непрозрачность; pinned/maximized/rule-opacity не затемняются;
   удаление/выход/Reset возвращают все окна непрозрачными;
