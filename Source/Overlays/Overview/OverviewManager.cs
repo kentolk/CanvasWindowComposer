@@ -934,6 +934,7 @@ internal sealed class OverviewManager : IDisposable, IOverviewController
                 return;
             }
 
+            CancelCameraFlight();
             _panning = true;
             _panStartVx = vx;
             _panStartVy = vy;
@@ -946,6 +947,7 @@ internal sealed class OverviewManager : IDisposable, IOverviewController
                 return;
             }
 
+            CancelCameraFlight();
             _panning = true;
             _panStartVx = vx;
             _panStartVy = vy;
@@ -1206,6 +1208,21 @@ internal sealed class OverviewManager : IDisposable, IOverviewController
         _zoomAnchor.Start(_camera.Zoom, target, wx, wy, vx, vy,
             OverviewCamera.ZoomMin, OverviewCamera.ZoomMax, WheelZoomDurationMs);
         _zoomAnimTimer.Start();
+    }
+
+    /// <summary>
+    /// A camera flight (entry zoom-out, dive anticipation/landing, wheel zoom)
+    /// rewrites the camera every tick, so a pan drag started mid-flight would
+    /// be overwritten — the drag reads as dead input. A grabbed camera wins:
+    /// cancel the running flight and keep the overview open where it landed.
+    /// </summary>
+    private void CancelCameraFlight()
+    {
+        if (!_zoomAnchor.IsAnimating) return;
+        _zoomAnchor.Cancel();
+        _zoomAnimTimer.Stop();
+        _zoomWheelTarget = null;
+        _closeAfterDiveZoom = false;
     }
 
     private void OnZoomAnimTick(object? sender, EventArgs e)
