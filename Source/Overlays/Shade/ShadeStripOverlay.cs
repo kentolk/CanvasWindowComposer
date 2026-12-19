@@ -35,7 +35,10 @@ internal sealed class ShadeStripOverlay : Form
         StartPosition = FormStartPosition.Manual;
         ShowInTaskbar = false;
         TopMost = true;
-        BackColor = Color.FromArgb(248, 32, 32, 36);
+        // WinForms rejects an alpha-carrying BackColor on sight; the slightly
+        // translucent plate look comes from Form.Opacity instead.
+        BackColor = Color.FromArgb(32, 32, 36);
+        Opacity = 248d / 255d;
         Height = 34; // placeholder; PositionOn sets the configured strip height
 
         _iconBox.SizeMode = PictureBoxSizeMode.CenterImage;
