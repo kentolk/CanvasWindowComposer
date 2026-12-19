@@ -110,10 +110,13 @@ public class WindowGestureCoordinatorTests : IDisposable
     }
 
     [Fact]
-    public void PlainAltLeftDrag_SnappedNeighbourTravelsAlong()
+    public void PlainAltLeftDrag_SnappedNeighbourStaysBehind()
     {
-        // Snap-to-neighbour IS the cluster of two (step 11 rework): no Shift
-        // and no manual group — the 5px-gap neighbour simply rides along.
+        // Plain Alt grabs ONE window (user report: dragging the whole
+        // snapped cluster was wrong): no Shift and no manual group — the
+        // 5px-gap neighbour stays where it is. The drag goes vertically
+        // away from the neighbour so the horizontal edge-snap does not
+        // hold the gap against the movement.
         IntPtr root = AddTrackedWindow(100, 100, 200, 100);
         IntPtr member = (IntPtr)43;
         _api.AddWindow(member, 305, 100, 200, 100, 1, ThickFrame);
@@ -121,11 +124,12 @@ public class WindowGestureCoordinatorTests : IDisposable
         _api.HitTest = (_, _) => root;
 
         Assert.True(_input.AltLeftDownFilter!(150, 150));
-        _input.RaiseWindowGestureMoved(160, 150);
+        _input.RaiseWindowGestureMoved(150, 110);
         _input.RaiseWindowGestureEnded();
 
-        Assert.Equal(110, _api.Windows[root].X);
-        Assert.Equal(315, _api.Windows[member].X);
+        Assert.Equal(60, _api.Windows[root].Y);
+        Assert.Equal(305, _api.Windows[member].X);
+        Assert.Equal(100, _api.Windows[member].Y);
     }
 
     [Fact]

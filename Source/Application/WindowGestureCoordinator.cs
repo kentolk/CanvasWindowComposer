@@ -93,8 +93,7 @@ internal sealed class WindowGestureCoordinator : IDisposable
 
     /// <summary>
     /// Raised after a gesture ends normally (Esc-cancel excluded) with the
-    /// window it acted on — the step-12 anti-overlap push listens here.
-    /// UI thread.
+    /// window it acted on. UI thread.
     /// </summary>
     public event Action<IntPtr>? GestureCompleted;
 
@@ -152,13 +151,14 @@ internal sealed class WindowGestureCoordinator : IDisposable
             foreach (IntPtr member in SnapCluster.FindCluster(_gestureWindows, hWnd))
                 _clusterHwnds.Add(member);
         }
-        else if (!TryAddManualGroup(hWnd))
+        else
         {
-            // No manual group: windows snapped to this one travel with it —
-            // snap-to-neighbour IS the cluster of two (user report step 11).
-            // Moved apart, the pair is no longer a cluster.
-            foreach (IntPtr member in SnapCluster.FindCluster(_gestureWindows, hWnd))
-                _clusterHwnds.Add(member);
+            // Plain Alt grabs ONE window: only an explicit manual group
+            // travels with its members. The step-11 default ("snap-to-
+            // neighbour IS the cluster") dragged every touching neighbour
+            // along on both Alt+LMB and Alt+RMB; the user report is
+            // explicit — a single window is the expectation.
+            TryAddManualGroup(hWnd);
         }
         if (_clusterHwnds.Count == 0)
             _clusterHwnds.Add(hWnd);
@@ -438,10 +438,9 @@ internal sealed class WindowGestureCoordinator : IDisposable
         }
 
         FinishGesture();
-        // Resolve the Ctrl-drop BEFORE the landing announcement: the stack must
-        // already exist so anti-overlap skips its members (an identical-scale
-        // drop is a full overlap otherwise) and the landing sync applies the
-        // shared rect to the fresh stack.
+        // Resolve the Ctrl-drop BEFORE the landing announcement: the stack
+        // must already exist so the landing sync applies the shared rect to
+        // the fresh stack.
         if (singleWindowDrag && !wasResizing && _isCtrlPressed())
             TryRaiseStackDrop(target);
         GestureCompleted?.Invoke(target);
