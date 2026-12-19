@@ -120,8 +120,14 @@ internal sealed class FakeInputRouter : IInputRouter
     public event Action<int, int>? MinimapSettingsRequested;
     public event Action<int, int>? MinimapDragMoved;
     public event Action? MinimapDragEnded;
+    public event Action<bool>? CtrlAltHoldChanged;
 
     public Func<int, int, bool>? MinimapHitTest { get; set; }
+
+    public void RaiseCtrlAltHoldChanged(bool held)
+    {
+        CtrlAltHoldChanged?.Invoke(held);
+    }
 
     public void RaiseMinimapLeftPressed(int x, int y)
     {

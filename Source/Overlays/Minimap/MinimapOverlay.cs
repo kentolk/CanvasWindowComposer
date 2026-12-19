@@ -46,7 +46,6 @@ internal sealed class MinimapOverlay : Form
     private readonly IInputRouter _input;
     private readonly DesktopStateCache _desktops;
     private readonly IScreens _screens;
-    private readonly IWindowApi _win32;
     private readonly WindowManager? _wm;
     private readonly WindowPositionStore? _positions;
     private readonly SuspendService? _suspend;
@@ -79,8 +78,10 @@ internal sealed class MinimapOverlay : Form
     private MinimapMapTransform _transform;
     private bool _hasTransform;
 
-    // Interactive mode: the map takes mouse input instead of being
-    // click-through. LMB drag moves a window, MMB closes one.
+    // Interactive mode, gated on the Ctrl+Alt hold: the map takes mouse
+    // input instead of being click-through. Alt+LMB drag moves a window;
+    // middle-button on the map is the camera-pan gesture owned by the
+    // input layer (the router blocks its normal-queue delivery).
     private bool _interactive;
     private IntPtr _dragHWnd;
     private double _dragStartMapX, _dragStartMapY;
@@ -125,7 +126,6 @@ internal sealed class MinimapOverlay : Form
         _input = input;
         _desktops = desktops;
         _workspaces = workspaces;
-        _win32 = win32;
         _wm = wm;
         _positions = positions;
         _suspend = suspend;
@@ -199,11 +199,12 @@ internal sealed class MinimapOverlay : Form
 
     // ==================== INTERACTIVE MODE ====================
 
-    /// <summary>True while the map takes mouse input instead of being click-through.</summary>
-    public bool Interactive => _interactive;
-
-    public void ToggleInteractive() => SetInteractive(!_interactive);
-
+    /// <summary>
+    /// Gate interactivity on the Ctrl+Alt hold (the router announces the
+    /// hold state): held — the map wakes up and takes the mouse; released —
+    /// it goes back to being a click-through HUD that retires on the fade
+    /// clock.
+    /// </summary>
     public void SetInteractive(bool interactive)
     {
         if (_interactive == interactive) return;
@@ -214,7 +215,7 @@ internal sealed class MinimapOverlay : Form
         {
             // First: NotifyCanvasChanged forces the HWND into existence, so the
             // style toggle below has a window to act on. Also never sit hidden
-            // while interactive — the user just asked to click it.
+            // while interactive — the combo is being held.
             NotifyCanvasChanged();
             ApplyClickThroughStyle();
             if (Opacity != MinimapOpacity)
@@ -232,16 +233,15 @@ internal sealed class MinimapOverlay : Form
     }
 
     /// <summary>
-    /// Pinning state (Ctrl+Alt+RMB settings). Pinned: the map never fades and
-    /// interactivity is on. Unpinned: the fade clock resumes and
-    /// interactivity goes off — the map is then only movable via the
-    /// Ctrl+Alt+LMB grab.
+    /// Pinning state (Ctrl+Alt+RMB settings). Pinned: the map never fades
+    /// and stays where the user dragged it; unpinned: the fade clock
+    /// resumes. Interactivity is separate — it follows the Ctrl+Alt hold
+    /// (see <see cref="SetInteractive"/>) whether the map is pinned or not.
     /// </summary>
     public void SetPinned(bool pinned)
     {
         if (_pinned == pinned) return;
         _pinned = pinned;
-        SetInteractive(pinned);
 
         if (pinned)
         {
@@ -314,13 +314,8 @@ internal sealed class MinimapOverlay : Form
         base.OnMouseDown(e);
         if (!_interactive) return;
 
-        if (e.Button == MouseButtons.Middle)
-        {
-            IntPtr hit = HitTestWindow(e.X, e.Y);
-            if (hit != IntPtr.Zero) _win32.CloseWindow(hit);
-            return;
-        }
-
+        // Middle-button over the map never arrives here: the router's hook
+        // consumes it for the camera-pan drag before normal delivery.
         if (e.Button != MouseButtons.Left) return;
         IntPtr hWnd = HitTestWindow(e.X, e.Y);
         if (hWnd == IntPtr.Zero || !_canvas.Windows.TryGetValue(hWnd, out var world)) return;

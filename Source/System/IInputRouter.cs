@@ -164,4 +164,10 @@ internal interface IInputRouter
 
     /// <summary>The Ctrl+Alt+LMB minimap drag was released.</summary>
     event Action? MinimapDragEnded;
+
+    /// <summary>
+    /// Ctrl+Alt hold state: true once both keys are down, false as soon as
+    /// either is released. The minimap's interactivity is gated on this.
+    /// </summary>
+    event Action<bool>? CtrlAltHoldChanged;
 }

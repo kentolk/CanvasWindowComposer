@@ -98,7 +98,27 @@ internal sealed class Win32InputRouter : IInputRouter, IDisposable
     public event Action<int, int>? MinimapDragMoved;
     public event Action? MinimapDragEnded;
 
-    public Func<int, int, bool>? MinimapHitTest { get; set; }
+    /// <summary>
+    /// Ctrl+Alt hold state: true once both keys are down, false as soon as
+    /// either is released. The minimap goes interactive only while held.
+    /// </summary>
+    public event Action<bool>? CtrlAltHoldChanged;
+
+    private bool _ctrlAltHeld;
+
+    private Func<int, int, bool>? _minimapHitTest;
+
+    /// <summary>
+    /// Geometry hit test for the minimap (set by TrayApp). Used here for
+    /// Ctrl+Alt routing and the middle-button block, and forwarded to
+    /// <see cref="RawMouseInput"/>, which turns a middle-button down over
+    /// the map into a camera-pan drag.
+    /// </summary>
+    public Func<int, int, bool>? MinimapHitTest
+    {
+        get => _minimapHitTest;
+        set { _minimapHitTest = value; _mouse.MinimapHitTest = value; }
+    }
 
     // Which gesture button is held; only ever touched on the UI thread (the
     // hook callback runs in the context of the thread that installed it).
@@ -342,6 +362,10 @@ internal sealed class Win32InputRouter : IInputRouter, IDisposable
 
     private void InstallRuleHooks()
     {
+        // Sync the hold tracker with whatever is already pressed at install,
+        // so the first edge event after startup compares against reality.
+        _ctrlAltHeld = IsModifierDown(VK_CONTROL) && IsModifierDown(VK_MENU);
+
         _ruleMouseProc = RuleMouseHookCallback;
         _ruleMouseHandle = PInvoke.SetWindowsHookEx(
             WINDOWS_HOOK_ID.WH_MOUSE_LL,
@@ -400,6 +424,14 @@ internal sealed class Win32InputRouter : IInputRouter, IDisposable
             {
                 uint msg = (uint)wParam.Value;
                 if (HandleGestureMessage(msg))
+                    return (LRESULT)1;
+
+                // A middle-button down over the minimap is the camera-pan
+                // gesture: RawMouseInput picks it up from the raw stream (raw
+                // input is independent of this hook), so block the normal-
+                // queue delivery — the app under the map must not see it.
+                if (msg == PInvoke.WM_MBUTTONDOWN &&
+                    MinimapHitTest?.Invoke(CursorX(), CursorY()) == true)
                     return (LRESULT)1;
 
                 if (_rulesStore.Rules.Count > 0 && IsMouseButtonDown(msg))
@@ -532,14 +564,19 @@ internal sealed class Win32InputRouter : IInputRouter, IDisposable
     {
         try
         {
-            if (nCode >= 0 && _rulesStore.Rules.Count > 0 &&
-                IsKeyMessage((uint)wParam.Value))
+            if (nCode >= 0)
             {
-                string combo = ComboName(KeyName((uint)wParam.Value));
-                WindowFacts facts = ForegroundWindowFacts();
-                if (!InputPassPolicy.ShouldPassKeys(
-                        _rulesStore.Rules, facts.ProcessName, facts.ExePath, facts.Title, combo))
-                    return (LRESULT)1;
+                TapCtrlAltHold((uint)wParam.Value, lParam);
+
+                if (_rulesStore.Rules.Count > 0 &&
+                    IsKeyMessage((uint)wParam.Value))
+                {
+                    string combo = ComboName(KeyName((uint)wParam.Value));
+                    WindowFacts facts = ForegroundWindowFacts();
+                    if (!InputPassPolicy.ShouldPassKeys(
+                            _rulesStore.Rules, facts.ProcessName, facts.ExePath, facts.Title, combo))
+                        return (LRESULT)1;
+                }
             }
         }
         catch
@@ -547,6 +584,24 @@ internal sealed class Win32InputRouter : IInputRouter, IDisposable
             // Never let a hook callback throw: fall open and pass through.
         }
         return PInvoke.CallNextHookEx(HHOOK.Null, nCode, wParam, lParam);
+    }
+
+    /// <summary>
+    /// Passive tap on every Ctrl/Alt key edge: re-evaluate the hold state and
+    /// announce changes only. Runs before the rule filtering so the combo is
+    /// tracked even when no window rules are configured.
+    /// </summary>
+    private void TapCtrlAltHold(uint msg, IntPtr lParam)
+    {
+        if (!IsKeyMessage(msg)) return;
+        // KBDLLHOOKSTRUCT's first field is the virtual key code.
+        uint vkCode = (uint)Marshal.ReadInt32(lParam);
+        if (vkCode != VK_CONTROL && vkCode != VK_MENU) return;
+
+        bool held = IsModifierDown(VK_CONTROL) && IsModifierDown(VK_MENU);
+        if (held == _ctrlAltHeld) return;
+        _ctrlAltHeld = held;
+        CtrlAltHoldChanged?.Invoke(held);
     }
 
     private static bool IsMouseButtonDown(uint msg) =>

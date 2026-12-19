@@ -47,6 +47,16 @@ internal sealed class RawMouseInput : IDisposable
         _extraPanSurfaces = new HashSet<IntPtr>();
     }
 
+    // Set by the router on the UI thread, read on the polling thread — a
+    // reference swap needs no lock. True when the screen point is over the
+    // visible minimap; a middle-button down there starts a camera pan.
+    private volatile Func<int, int, bool>? _minimapHitTest;
+    public Func<int, int, bool>? MinimapHitTest
+    {
+        get => _minimapHitTest;
+        set => _minimapHitTest = value;
+    }
+
     // Flipped by the tray "Enabled" item on the UI thread, read on the polling
     // thread — volatile so the toggle is picked up on the next event rather than
     // whenever the JIT decides to re-read it.
@@ -69,7 +79,6 @@ internal sealed class RawMouseInput : IDisposable
 
     // Drag state — polling thread only
     private bool _dragging;
-    private bool _altDrag;
 
     // Timestamp of the previous raw motion event in this drag, used to estimate
     // how many native HID polls a coalesced event represents.
@@ -390,6 +399,19 @@ internal sealed class RawMouseInput : IDisposable
     {
         Point pt = GetCursor();
 
+        // Middle-button over the minimap pans the camera — bare and under
+        // Ctrl+Alt alike: on the map the deliberate pan wins over the centre
+        // request that Ctrl+Alt+MMB means everywhere else. The router's hook
+        // blocks the normal-queue delivery, so the app under the map never
+        // sees this click either.
+        if (_minimapHitTest?.Invoke(pt.X, pt.Y) == true)
+        {
+            _dragging = true;
+            Events.TryEnqueue(new MouseEvent(MouseEventType.DragStarted, timestamp: ts));
+            _lastMotionTicks = ts;
+            return;
+        }
+
         // Ctrl+Alt+middle asks to centre the window under the cursor. Checked
         // before the pan test and returns without setting _dragging, so it never
         // starts a drag and never announces one.
@@ -415,7 +437,6 @@ internal sealed class RawMouseInput : IDisposable
         if (alt || IsDesktopOrTaskbarAt(pt))
         {
             _dragging = true;
-            _altDrag = alt;
             Events.TryEnqueue(new MouseEvent(MouseEventType.DragStarted, timestamp: ts));
             // Seed gap so the first motion event computes chunks=1, not a huge
             // value derived from the time since the previous drag.

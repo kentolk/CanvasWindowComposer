@@ -212,14 +212,19 @@ internal sealed class TrayApp : ApplicationContext
             _wm, positionsStore, _suspend, _audio);
         _minimap.FadeHoldMs = _config.MinimapHoldSeconds * 1000L;
         // Ctrl+Alt minimap suite: LMB toggles visibility (or grabs the map
-        // while it is unpinned), RMB opens the settings popup. The hit test
-        // lets the router keep Ctrl+Alt+LMB over a window for the Alt window
-        // gesture instead (Ctrl = single-window drag / Ctrl-drop stack).
+        // while it is unpinned), RMB opens the settings popup, MMB pans the
+        // camera (the raw-input side reads the same hit test). Interactivity
+        // is gated on the Ctrl+Alt hold: held -> the map wakes up and takes
+        // the mouse, released -> it goes back to being a click-through HUD.
+        // The hit test lets the router keep Ctrl+Alt+LMB over a window for
+        // the Alt window gesture instead (Ctrl = single-window drag /
+        // Ctrl-drop stack).
         _input.MinimapHitTest = (x, y) => _minimap.Visible && _minimap.IsOver(new Point(x, y));
         _input.MinimapLeftPressed += OnMinimapLeftPressed;
         _input.MinimapSettingsRequested += (_, _) => ToggleMinimapSettings();
         _input.MinimapDragMoved += (x, y) => _minimap.DragScreenTo(new Point(x, y));
         _input.MinimapDragEnded += () => _minimap.EndScreenDrag();
+        _input.CtrlAltHoldChanged += held => _minimap.SetInteractive(held);
         _search = new SearchOverlay(_canvas, _wm, winApi, _input, _screens, _launcher, _config, ActivateLauncherItem);
 
         _bgTimer = new Timer { Interval = ReconcileTimerIntervalMs };
@@ -246,12 +251,6 @@ internal sealed class TrayApp : ApplicationContext
         {
             Checked = _config.FollowFocusedWindows
         };
-        var interactiveMinimapItem = new ToolStripMenuItem(
-            "Interactive Minimap", null, OnToggleInteractiveMinimap);
-        // SetPinned flips interactivity on its own, so the checkmark is
-        // re-synced from the overlay every time the menu opens.
-        interactiveMinimapItem.DropDown.Opening += (_, _) =>
-            interactiveMinimapItem.Checked = _minimap.Interactive;
         var ecoQosItem = new ToolStripMenuItem(
             "EcoQoS (throttle off-screen windows)", null, (_, _) => OnToggleEcoQos());
         // The flag also flips through IPC/launcher, so re-sync the checkmark
@@ -291,7 +290,6 @@ internal sealed class TrayApp : ApplicationContext
         menu.Items.Add(arrangeGridItem);
         menu.Items.Add(autoGridItem);
         menu.Items.Add(followFocusItem);
-        menu.Items.Add(interactiveMinimapItem);
         menu.Items.Add(audioHighlightItem);
         menu.Items.Add(ecoQosItem);
         menu.Items.Add(tabStacksItem);
@@ -421,14 +419,6 @@ internal sealed class TrayApp : ApplicationContext
 
         if (sender is ToolStripMenuItem item)
             item.Checked = enabled;
-    }
-
-    private void OnToggleInteractiveMinimap(object? sender, EventArgs e)
-    {
-        _minimap.ToggleInteractive();
-
-        if (sender is ToolStripMenuItem item)
-            item.Checked = _minimap.Interactive;
     }
 
     /// <summary>
