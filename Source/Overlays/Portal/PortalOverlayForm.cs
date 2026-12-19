@@ -115,6 +115,8 @@ internal sealed class PortalOverlayForm : Form
             _thumbRegistered = false;
         }
         base.Dispose(disposing);
+        if (disposing)
+            _closeChip.Font?.Dispose(); // the form owns the font it assigned
     }
 
     protected override void OnResize(EventArgs e)

@@ -856,7 +856,8 @@ internal sealed class AppConfig : IAppConfig, IDisposable
 ; unfocused, fully off all monitors, silent, unpinned, not a fixed widget
 ; and not rule-excluded (ecoQosExclude in window_rules.json) for this many
 ; minutes is politely suspended (WM_CLOSE + PNG snapshot) — it always comes
-; back through its ghost card or the fuzzy launcher. 0 disables (default).
+; back through its ghost card or the fuzzy launcher. 0 disables (default);
+; the commented value below is one suggested setting, not the default.
 ; Hot reload applies — no restart needed.
 ;AutoSuspendIdleMinutes=30
 
@@ -865,7 +866,7 @@ internal sealed class AppConfig : IAppConfig, IDisposable
 ; default. Duration is the whole pulse (160ms rise + the rest fall, clamped
 ; 200-5000); MaxAlpha the frame's peak opacity (0.05-1.0); Color is #RRGGBB
 ; (anything unparseable falls back to #8AB4F8). Hot reload applies.
-;EnableFocusPulse=true
+;EnableFocusPulse=false
 ;FocusPulseDurationMs=500
 ;FocusPulseMaxAlpha=0.25
 ;FocusPulseColor=#8AB4F8
@@ -875,7 +876,7 @@ internal sealed class AppConfig : IAppConfig, IDisposable
 ; pushes the overlapping neighbours aside along the shortest axis. Gap is
 ; the clearance kept, in screen pixels (0-50, default 5). Off by default.
 ; Hot reload applies.
-;EnableAntiOverlap=true
+;EnableAntiOverlap=false
 ;AntiOverlapGapPx=5
 
 ; Tab stacks (step 13): while on, Ctrl-dropping one window onto another
@@ -883,14 +884,14 @@ internal sealed class AppConfig : IAppConfig, IDisposable
 ; (wheel over it, Ctrl+Alt+PageDown, or the detach button) and every member
 ; shares one rect — moving or resizing the active tab moves them all.
 ; Off by default. Hot reload applies.
-;EnableTabStacks=true
+;EnableTabStacks=false
 
 ; Window Shade (step 21, experimental): while on, a window can be clipped
 ; to a thin top strip of ShadeStripHeightPx pixels without being resized,
 ; with a compact title/icon plate floating over the strip. Some apps
 ; (Electron, WinUI3, browsers) refuse to paint below their own minimum.
 ; Off by default. Hot reload applies.
-;EnableWindowShade=true
+;EnableWindowShade=false
 ;ShadeStripHeightPx=34
 
 ; IPC server: while on, the app listens on the CanvasDesktop named pipe for

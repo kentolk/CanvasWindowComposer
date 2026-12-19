@@ -389,10 +389,15 @@ internal sealed class AutomationService : IDisposable
         if (monitor < 0 || monitor >= monitors.Count) return;
         if (!_canvas.Windows.TryGetValue(hWnd, out var world)) return;
 
+        // The clamp lives in world units: convert the monitor bounds through
+        // the camera first — screen pixels and world units diverge at zoom≠1.
         ScreenRect m = monitors[monitor];
-        double x = Math.Clamp(world.X, m.X, Math.Max(m.X, m.X + m.Width - world.W));
-        double y = Math.Clamp(world.Y, m.Y, Math.Max(m.Y, m.Y + m.Height - world.H));
+        var (wxMin, wyMin) = _canvas.ScreenToWorld(m.X, m.Y);
+        var (wxMax, wyMax) = _canvas.ScreenToWorld(m.X + m.Width, m.Y + m.Height);
+        double x = Math.Clamp(world.X, wxMin, Math.Max(wxMin, wxMax - world.W));
+        double y = Math.Clamp(world.Y, wyMin, Math.Max(wyMin, wyMax - world.H));
 
+        bool wasSuspendingReconcile = _wm.SuspendReconcile;
         _wm.SuspendReconcile = true;
         try
         {
@@ -401,7 +406,7 @@ internal sealed class AutomationService : IDisposable
         finally
         {
             _wm.ApplyLayout(only: hWnd);
-            _wm.SuspendReconcile = false;
+            _wm.SuspendReconcile = wasSuspendingReconcile;
         }
     }
 

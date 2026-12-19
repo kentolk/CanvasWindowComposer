@@ -1,4 +1,5 @@
 using System;
+using System.Diagnostics;
 using System.Drawing;
 using System.IO;
 using System.Linq;
@@ -607,61 +608,85 @@ internal sealed class TrayApp : ApplicationContext
     private void OnExit(object? sender, EventArgs e)
     {
         _bgTimer.Stop();
-        _bgTimer.Dispose();
-        _ipc?.Dispose();
+        SafeShutdown("timer", () => _bgTimer.Dispose());
+        SafeShutdown("ipc", () => _ipc?.Dispose());
         // Automation first among the services: no rule may fire an action
         // into the services disposed below, and Dispose hands back a dim
         // override still held by a game-mode episode.
-        _automation.Dispose();
-        _focusPulse.Dispose();
-        _topology.Dispose();
-        _autoSuspend.Dispose();
-        _companion.Dispose();
+        SafeShutdown("automation", () => _automation.Dispose());
+        SafeShutdown("focusPulse", () => _focusPulse.Dispose());
+        SafeShutdown("topology", () => _topology.Dispose());
+        SafeShutdown("autoSuspend", () => _autoSuspend.Dispose());
+        SafeShutdown("companion", () => _companion.Dispose());
         _input.ToggleCursorPanHotkey -= OnToggleCursorPan;
         _input.PortalHotkey -= OnPortalHotkey;
         _input.PeekHotkey -= OnPeekHotkey;
-        _edgePan.Dispose();
-        _focusFollow.Dispose();
+        SafeShutdown("edgePan", () => _edgePan.Dispose());
+        SafeShutdown("focusFollow", () => _focusFollow.Dispose());
         // EcoQoS restore must happen while the Win32 api is untouched: every
         // throttled process leaves EcoQoS on shutdown, no exclusions.
-        _eco.Dispose();
+        SafeShutdown("eco", () => _eco.Dispose());
         // Portals close their DWM thumbnails before the navigator they fly
         // through is disposed.
-        _portal.Dispose();
-        _tabStack.Dispose();
-        _tabStrip.Dispose();
+        SafeShutdown("portal", () => _portal.Dispose());
+        SafeShutdown("tabStack", () => _tabStack.Dispose());
+        SafeShutdown("tabStrip", () => _tabStrip.Dispose());
         // Shade dies next: its guaranteed ExpandAll still needs the window
         // manager alive to clear the regions.
-        _shade.Dispose();
-        _antiOverlap.Dispose();
-        _gestures.Dispose();
-        _foreground.Dispose();
-        _input.Dispose();
+        SafeShutdown("shade", () => _shade.Dispose());
+        SafeShutdown("antiOverlap", () => _antiOverlap.Dispose());
+        SafeShutdown("gestures", () => _gestures.Dispose());
+        SafeShutdown("foreground", () => _foreground.Dispose());
+        SafeShutdown("input", () => _input.Dispose());
         // Workspaces dispose first: a peek still in flight restores its camera
         // through WindowManager, which Reset/Dispose below would tear down.
-        _workspaces.Dispose();
+        SafeShutdown("workspaces", () => _workspaces.Dispose());
         // SuspendOnClose: record (and politely close) the tracked windows
         // BEFORE Reset hands them back to the monitors.
-        if (_config.SuspendOnClose)
-            _suspend.SuspendTrackedWindows();
-        _wm.SavePositions();
-        _wm.Reset();
-        _wm.Dispose();
-        _navigator.Dispose();
-        _overview.Dispose();
-        _desktops.Dispose();
-        _search.Dispose();
-        _minimap.Dispose();
+        SafeShutdown("suspend", () =>
+        {
+            if (_config.SuspendOnClose)
+                _suspend.SuspendTrackedWindows();
+        });
+        SafeShutdown("savePositions", () => _wm.SavePositions());
+        SafeShutdown("reset", () => _wm.Reset());
+        SafeShutdown("windowManager", () => _wm.Dispose());
+        SafeShutdown("navigator", () => _navigator.Dispose());
+        SafeShutdown("overview", () => _overview.Dispose());
+        SafeShutdown("desktops", () => _desktops.Dispose());
+        SafeShutdown("search", () => _search.Dispose());
+        SafeShutdown("minimap", () => _minimap.Dispose());
         // Audio highlight dies with its consumers (overview grid, minimap):
         // the service stops its timer first, then the COM enumerator releases.
-        _audio.Dispose();
-        _audioMonitor.Dispose();
-        _wallpaper?.Dispose();
-        _vds.Dispose();
-        _config.Dispose();
+        SafeShutdown("audio", () => _audio.Dispose());
+        SafeShutdown("audioMonitor", () => _audioMonitor.Dispose());
+        SafeShutdown("wallpaper", () => _wallpaper?.Dispose());
+        SafeShutdown("vds", () => _vds.Dispose());
+        SafeShutdown("config", () => _config.Dispose());
         _trayIcon.Visible = false;
-        _trayIcon.Dispose();
+        SafeShutdown("trayIcon", () =>
+        {
+            // NotifyIcon.Dispose disposes its ContextMenuStrip.
+            _trayIcon.Dispose();
+        });
         Application.Exit();
+    }
+
+    /// <summary>
+    /// Shutdown steps are isolated: a failing teardown must not skip the
+    /// remaining ones — above all the state-restoring steps (eco restore,
+    /// shade expand, position save) and the final Application.Exit.
+    /// </summary>
+    private static void SafeShutdown(string what, Action step)
+    {
+        try
+        {
+            step();
+        }
+        catch (Exception ex)
+        {
+            Debug.WriteLine($"TrayApp shutdown step '{what}' failed: {ex}");
+        }
     }
 
     private static Icon CreateIcon()

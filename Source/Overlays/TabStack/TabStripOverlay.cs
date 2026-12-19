@@ -84,6 +84,19 @@ internal sealed class TabStripOverlay : Form
 
     protected override bool ShowWithoutActivation => true;
 
+    protected override void Dispose(bool disposing)
+    {
+        base.Dispose(disposing);
+        if (disposing)
+        {
+            // The fonts assigned to the children are owned by this form —
+            // dispose them once the HWND is gone.
+            _titleLabel.Font?.Dispose();
+            _positionLabel.Font?.Dispose();
+            _detachButton.Font?.Dispose();
+        }
+    }
+
     /// <summary>
     /// Wheel is caught at the form level so it cycles tabs even when the
     /// cursor is over a child control (labels do not consume it; the small

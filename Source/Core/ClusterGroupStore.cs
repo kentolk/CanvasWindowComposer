@@ -179,7 +179,9 @@ internal sealed class ClusterGroupStore
             var usedIds = new HashSet<int>();
             foreach (var dto in loaded.Where(d => d is not null))
             {
-                var members = dto!.Members
+                // Explicit "Members": null in the JSON overwrites the array
+                // default with null — coalesce or the whole file kills startup.
+                var members = (dto!.Members ?? Array.Empty<long>())
                     .Select(raw => (IntPtr)raw)
                     .Where(h => h != IntPtr.Zero && seen.Add(h))
                     .ToList();

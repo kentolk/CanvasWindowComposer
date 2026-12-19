@@ -120,6 +120,10 @@ internal sealed class OverviewManager : IDisposable, IOverviewController
     private bool _draggingWindow;
     private int _dragIndex = -1;
     private int _dragStartVx, _dragStartVy;
+    // Where the press began: _dragStart* is clobbered by every incremental
+    // move (the drag translates by deltas), so the stationary-click slop
+    // test must compare the release against THIS, not the last move.
+    private int _pressStartVx, _pressStartVy;
     private readonly HashSet<IntPtr> _dragClusterHwnds = new();
     private bool _draggingCluster;
 
@@ -813,6 +817,8 @@ internal sealed class OverviewManager : IDisposable, IOverviewController
                 PublishClusterVisuals(_dragClusterHwnds);
                 _dragStartVx = vx;
                 _dragStartVy = vy;
+                _pressStartVx = vx;
+                _pressStartVy = vy;
                 return;
             }
 
@@ -978,8 +984,8 @@ internal sealed class OverviewManager : IDisposable, IOverviewController
             int vy = e.Y + pass.OriginY;
             int clickedIndex = _dragIndex;
             bool stationaryClick = !_draggingCluster
-                && Math.Abs(vx - _dragStartVx) <= ClickSlopPx
-                && Math.Abs(vy - _dragStartVy) <= ClickSlopPx;
+                && Math.Abs(vx - _pressStartVx) <= ClickSlopPx
+                && Math.Abs(vy - _pressStartVy) <= ClickSlopPx;
 
             _wm.Reproject(true);
             _draggingWindow = false;
@@ -1012,7 +1018,9 @@ internal sealed class OverviewManager : IDisposable, IOverviewController
         // zoom 1.0 with the window centred on the monitor.
         _zoomAnchor.Start(_camera.Zoom, 1.0,
             world.X + world.W / 2.0, world.Y + world.H / 2.0,
-            pass.Width / 2, pass.Height / 2,
+            // Virtual-screen coords like every other anchor call site —
+            // pass-local Width/2 lands on the wrong monitor when OriginX != 0.
+            pass.OriginX + pass.Width / 2, pass.OriginY + pass.Height / 2,
             OverviewCamera.ZoomMin, OverviewCamera.ZoomMax);
         _zoomAnimTimer.Start();
     }
@@ -1545,7 +1553,7 @@ internal sealed class OverviewManager : IDisposable, IOverviewController
         if (pass is null) return;
 
         _zoomAnchor.Start(_camera.Zoom, targetZoom, anchorWorldX, anchorWorldY,
-            pass.Width / 2, pass.Height / 2,
+            pass.OriginX + pass.Width / 2, pass.OriginY + pass.Height / 2,
             OverviewCamera.ZoomMin, OverviewCamera.ZoomMax);
         _zoomAnimTimer.Start();
     }

@@ -516,7 +516,7 @@ Branch: `feat/driftwm-parity` | Base commit: `ed41128` | Started: 2026-12-17
 
 #### Phase 21 — Сворачивание в полоску / Window Shade (Шаг 21, эксперимент)
 
-- [x] **21** — Экспериментальный Window Shade с защитой от багов (`feat(shade): add experimental opt-in window shade with safe restore`) — COMMIT: this commit
+- [x] **21** — Экспериментальный Window Shade с защитой от багов (`feat(shade): add experimental opt-in window shade with safe restore`) — a879068
   - Флаги в `IAppConfig`: `EnableWindowShade=false`, `ShadeStripHeightPx=34`.
   - Честные риски: Electron/WinUI3/UWP/браузеры часто не сжимаются ниже минимума (`WM_GETMINMAXINFO`), а `SetWindowRgn` может конфликтовать с `GreedyDraw` (`DisableGreedyDraw=false`) и оставлять обрезанные окна при аварийном падении процесса.
   - Основной подход: клиппинг через `SetWindowRgn` до верхней полоски `34px` без изменения реального размера окна + компактная накладная плашка с заголовком/иконкой/кнопкой «развернуть». Единый владелец региона в `WindowManager`, чтобы `GreedyDraw` и `WindowShade` не затирали друг друга.

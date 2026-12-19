@@ -73,6 +73,19 @@ internal sealed class ShadeStripOverlay : Form
 
     protected override bool ShowWithoutActivation => true;
 
+    protected override void Dispose(bool disposing)
+    {
+        base.Dispose(disposing);
+        if (disposing)
+        {
+            // The fonts assigned to the children are owned by this form; a
+            // strip lives and dies per shade/expand cycle, so the HFONTs
+            // would otherwise leak with every toggle.
+            _titleLabel.Font?.Dispose();
+            _expandButton.Font?.Dispose();
+        }
+    }
+
     /// <summary>Shows the plate content for one shaded window. The caller owns <paramref name="icon"/>.</summary>
     public void SetContent(string title, Image? icon)
     {

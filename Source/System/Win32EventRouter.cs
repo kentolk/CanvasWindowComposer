@@ -59,6 +59,19 @@ internal sealed class Win32EventRouter : IDisposable
     private void OnWinEvent(HWINEVENTHOOK hWinEventHook, uint eventType, HWND hwnd,
         int idObject, int idChild, uint dwEventThread, uint dwmsEventTime)
     {
+        try
+        {
+            DispatchWinEvent(eventType, idObject, hwnd);
+        }
+        catch
+        {
+            // Never let a win-event callback throw back into the native
+            // dispatcher; same rule as the low-level hooks.
+        }
+    }
+
+    private void DispatchWinEvent(uint eventType, int idObject, HWND hwnd)
+    {
         switch (eventType)
         {
             case PInvoke.EVENT_SYSTEM_MINIMIZESTART:

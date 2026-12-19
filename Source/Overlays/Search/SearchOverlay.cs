@@ -216,6 +216,14 @@ internal sealed class SearchOverlay : Form
             _altReleaseWatch.Dispose();
         }
         base.Dispose(disposing);
+        if (disposing)
+        {
+            // The fonts assigned to the children are owned by this form —
+            // dispose them once the HWND is gone.
+            _searchBox.Font?.Dispose();
+            _hintLabel.Font?.Dispose();
+            _resultsList.Font?.Dispose();
+        }
     }
 
     private void ApplyRoundedRegion()

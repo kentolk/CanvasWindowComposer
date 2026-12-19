@@ -723,8 +723,13 @@ internal sealed class WindowManager : IDisposable
         _shadedWindows.Remove(hWnd);
         _shadedRegionWidth.Remove(hWnd);
         _metadata?.Remove(hWnd);
-        _opacityApplied.Remove(hWnd);
-        if (_unfocusedAlpha.Remove(hWnd))
+        // Hand the window back its own style if we touched it: rule-opacity
+        // windows used to be dropped from _opacityApplied without the 255
+        // call, stranding the saved ex-style in Win32WindowApi forever (and
+        // corrupting a reused HWND). Both removals must run — no || shortcut.
+        bool ruleOpacity = _opacityApplied.Remove(hWnd);
+        bool unfocused = _unfocusedAlpha.Remove(hWnd);
+        if (ruleOpacity || unfocused)
             _win32.SetWindowOpacity(hWnd, 255);
         RestoreBorderMode(hWnd);
     }

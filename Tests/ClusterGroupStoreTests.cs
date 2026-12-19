@@ -227,6 +227,25 @@ public class ClusterGroupStoreTests : IDisposable
         Assert.Equal(new[] { H(1), H(2) }, _store.Groups[0].Members);
     }
 
+    // Bug-hunt regression: an explicit "Members": null in the JSON overwrites
+    // the array default — Load used to throw an NRE and kill startup.
+    [Fact]
+    public void Load_ExplicitNullMembers_SkipsTheGroupInsteadOfThrowing()
+    {
+        File.WriteAllText(_store.FilePath,
+            """
+            [
+              { "Id": 0, "Members": null },
+              { "Id": 1, "Members": [4, 5] }
+            ]
+            """);
+
+        _store.Load();
+
+        Assert.Single(_store.Groups);
+        Assert.Equal(new[] { H(4), H(5) }, _store.Groups[0].Members);
+    }
+
     [Fact]
     public void Load_RebuildsTheOneGroupPerHandleInvariantFromFile()
     {

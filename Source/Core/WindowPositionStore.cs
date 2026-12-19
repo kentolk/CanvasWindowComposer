@@ -117,7 +117,14 @@ internal sealed class WindowPositionStore
             PreviousBeforeHome = _previousBeforeHome,
             Anchors = new List<CanvasAnchor>(_anchors)
         };
-        File.WriteAllText(_filePath, JsonSerializer.Serialize(data, SerializerOptions));
+
+        // Atomic replace (SceneStore pattern): a crash mid-write used to leave
+        // a truncated window_positions.json — bookmarks, anchors and Home are
+        // unrecoverable across restarts, unlike the in-memory "last valid"
+        // fallback of a process that no longer exists.
+        string tempPath = _filePath + ".tmp";
+        File.WriteAllText(tempPath, JsonSerializer.Serialize(data, SerializerOptions));
+        File.Move(tempPath, _filePath, overwrite: true);
     }
 
     public void SaveBookmark(string key, string name, double x, double y, double zoom)

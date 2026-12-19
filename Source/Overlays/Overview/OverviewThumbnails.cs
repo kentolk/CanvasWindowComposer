@@ -455,6 +455,21 @@ internal sealed class OverviewThumbnails
     /// </summary>
     private void ComputeTarget()
     {
+        // Retired passes (display-settings change) must not keep their list —
+        // and through it the disposed form — pinned for the process lifetime.
+        List<OverviewOverlay>? stale = null;
+        foreach (OverviewOverlay pass in _scratchTargetByPass.Keys)
+        {
+            bool alive = false;
+            foreach (OverviewOverlay p in _passes)
+                if (ReferenceEquals(p, pass)) { alive = true; break; }
+            if (!alive)
+                (stale ??= new List<OverviewOverlay>()).Add(pass);
+        }
+        if (stale is not null)
+            foreach (OverviewOverlay pass in stale)
+                _scratchTargetByPass.Remove(pass);
+
         foreach (var kv in _scratchTargetByPass)
             kv.Value.Clear();
 

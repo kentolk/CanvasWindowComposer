@@ -99,12 +99,15 @@ internal sealed class DesktopWallpaperHost : IDisposable
 
             ApplyMode(grid);
 
+            // Fields assigned BEFORE the fallible Start/Show: an exception in
+            // either lands in the catch below, whose Dispose must see them —
+            // otherwise the form HWND, the renderer (device + thread + atlas)
+            // and the canvas subscription all leak.
+            _window = form;
+            _grid = grid;
             _canvas.CameraChanged += OnCanvasCameraChanged;
             grid.Start(_canvas.CamX, _canvas.CamY, _canvas.Zoom);
             form.Show();
-
-            _window = form;
-            _grid = grid;
             return true;
         }
         catch (Exception ex)

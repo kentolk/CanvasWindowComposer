@@ -219,14 +219,19 @@ internal sealed class TopologyProfileService : IDisposable
 
     private void Land(IntPtr hWnd, int x, int y, int w, int h)
     {
+        // Save/restore like every other suspend site: a bare `= true` here
+        // would leave reconcile permanently off after the first profile
+        // restore, silently freezing canvas-vs-window sync for the session.
+        bool wasSuspendingReconcile = _wm.SuspendReconcile;
         _wm.SuspendReconcile = true;
         try
         {
             _canvas.SetWindow(hWnd, x, y, w, h);
+            _wm.ApplyLayout(only: hWnd);
         }
         finally
         {
-            _wm.ApplyLayout(only: hWnd);
+            _wm.SuspendReconcile = wasSuspendingReconcile;
         }
     }
 

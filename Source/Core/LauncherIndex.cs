@@ -165,7 +165,9 @@ internal static class LauncherIndex
             scored.Add(new LauncherItem(candidate, score));
         }
 
-        scored.Sort(static (a, b) => b.Score.CompareTo(a.Score));
+        // OrderByDescending is a stable sort: equal scores keep the input
+        // order the docstring promises (List.Sort is unstable).
+        scored = scored.OrderByDescending(static x => x.Score).ToList();
 
         var result = scored.Take(MaxResults).ToList();
 

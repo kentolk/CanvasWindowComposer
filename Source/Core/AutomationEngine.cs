@@ -334,5 +334,10 @@ internal sealed class AutomationRulesStore
         {
             // Malformed JSON: keep the last valid rules, do not crash.
         }
+        catch (IOException)
+        {
+            // A transient file error must not take down startup or a hot
+            // reload — same contract as the sibling stores.
+        }
     }
 }

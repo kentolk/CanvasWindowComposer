@@ -280,6 +280,12 @@ internal sealed class WindowRulesStore
         {
             // Malformed JSON: keep the last valid rules, do not crash.
         }
+        catch (IOException)
+        {
+            // A transient file error (AV scan, sync client holding the file)
+            // must not take down startup or a hot reload — same contract as
+            // the sibling stores.
+        }
     }
 
     public void Save()

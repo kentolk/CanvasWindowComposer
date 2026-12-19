@@ -295,7 +295,13 @@ internal sealed class Win32WindowApi : IWindowApi
 
     {
         HRGN rgn = PInvoke.CreateRectRgn(0, 0, 0, 0);
-        _ = PInvoke.SetWindowRgn((HWND)hWnd, rgn, true);
+        // SetWindowRgn consumes the region only on SUCCESS; on failure (the
+        // sweep runs over windows mid-destruction) the handle stays ours.
+        // A NULL CreateRectRgn must not reach SetWindowRgn either — a NULL
+        // hRgn would unclip instead of clipping to nothing.
+        if (rgn == (HRGN)IntPtr.Zero) return;
+        if (PInvoke.SetWindowRgn((HWND)hWnd, rgn, true) == 0)
+            PInvoke.DeleteObject((HGDIOBJ)rgn.Value);
     }
 
     public void UnclipWindow(IntPtr hWnd)
@@ -305,10 +311,13 @@ internal sealed class Win32WindowApi : IWindowApi
 
     public void ClipToTopStrip(IntPtr hWnd, int width, int height)
     {
-        // SetWindowRgn consumes the region handle; the empty-region trick of
-        // ClipWindow stays the "invisible" case, this one keeps a top band.
+        // SetWindowRgn consumes the region handle on success; the empty-region
+        // trick of ClipWindow stays the "invisible" case, this one keeps a top
+        // band. On failure the handle stays ours (same as ClipWindow).
         HRGN rgn = PInvoke.CreateRectRgn(0, 0, Math.Max(1, width), Math.Max(1, height));
-        _ = PInvoke.SetWindowRgn((HWND)hWnd, rgn, true);
+        if (rgn == (HRGN)IntPtr.Zero) return;
+        if (PInvoke.SetWindowRgn((HWND)hWnd, rgn, true) == 0)
+            PInvoke.DeleteObject((HGDIOBJ)rgn.Value);
     }
 
     // Original GWL_EXSTYLE per window, saved the first time opacity is applied

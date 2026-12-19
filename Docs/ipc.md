@@ -112,8 +112,9 @@ pinned, minimized or untracked windows.
 
 Every command above answers `not_implemented` when the running build does not
 carry its wiring (e.g. an `EnableIpc=false` restart never reaches the server at
-all). The `scene.*` commands arrived with roadmap step 22; `shade.*` will
-arrive with step 21 — it is not part of this protocol revision yet.
+all). The `scene.*` commands arrived with roadmap step 22; window shade (roadmap
+step 21) shipped without IPC commands of its own — there is no `shade.*` in
+this protocol revision.
 
 ## Examples
 

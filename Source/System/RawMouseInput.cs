@@ -90,6 +90,9 @@ internal sealed class RawMouseInput : IDisposable
     private NativeWindow? _sink;
     private readonly ManualResetEvent _shutdown = new(false);
     private readonly ManualResetEventSlim _started = new(false);
+    // Set by the polling thread when RegisterRawInputDevices fails, so
+    // Install reports the failure instead of pretending startup succeeded.
+    private int _registrationFailed;
 
     /// <param name="config">App config (DisableAltPan, DisableMouseCurve).</param>
     /// <param name="onFrame">Invoked on the UI thread once per drain burst.</param>
@@ -150,6 +153,8 @@ internal sealed class RawMouseInput : IDisposable
         _thread.Start();
         if (!_started.Wait(TimeSpan.FromSeconds(2)))
             throw new InvalidOperationException("Raw input thread failed to start.");
+        if (Volatile.Read(ref _registrationFailed) != 0)
+            throw new InvalidOperationException("Raw input device registration failed.");
     }
 
     public void Dispose()
@@ -193,6 +198,8 @@ internal sealed class RawMouseInput : IDisposable
     private unsafe void ThreadProc()
     {
         bool registered = CreateSinkAndRegister();
+        if (!registered)
+            Volatile.Write(ref _registrationFailed, 1);
         _started.Set();
         if (!registered) return;
 

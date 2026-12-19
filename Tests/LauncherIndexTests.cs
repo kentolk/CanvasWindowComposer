@@ -189,6 +189,21 @@ public class LauncherIndexTests
         Assert.Equal(LauncherItemKind.Command, results[0].Kind);
     }
 
+    // Bug-hunt regression: ranking must stay a stable sort — tied scores keep
+    // the input order the docstring promises ("input order preserved").
+    [Fact]
+    public void Query_TiedScoresPreserveInputOrder()
+    {
+        var candidates = Enumerable.Range(0, 20)
+            .Select(i => App($"App{i:00}"))
+            .ToList();
+
+        var results = LauncherIndex.Query(candidates, "");
+
+        Assert.Equal(Enumerable.Range(0, 20).Select(i => $"App{i:00}"),
+            results.Select(r => r.Display));
+    }
+
     [Fact]
     public void Query_EmptyText_DoesNotAppendRunEntry()
     {

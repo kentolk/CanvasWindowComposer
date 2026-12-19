@@ -185,15 +185,19 @@ internal sealed class TabStackService : IDisposable
         IntPtr active = stack.Active;
         if (!Store.RemoveMember(active)) return;
 
-        var remaining = Store.StackOf(active);
-        if (remaining is null)
+        // Decide on the captured stack object, not Store.StackOf(active):
+        // the removed tab is no longer a member, so StackOf(active) is always
+        // null — on a 3+ stack that wrongly took the disband branch and left
+        // the survivors with a hidden strip and stale parking.
+        if (stack.Members.Count < 2)
         {
             // Two-member stack: detaching disbands it, both windows stay free.
             if (ReferenceEquals(_stripStack, stack)) _stripStack = null;
             UpdateStrip();
             return;
         }
-        ActivateTab(remaining.Active);
+        // RemoveMember re-keyed Active to the first remaining member.
+        ActivateTab(stack.Active);
     }
 
     private void OnWindowDestroyed(IntPtr hWnd)

@@ -166,4 +166,19 @@ internal sealed class OverviewOverlay : Form
         Grid?.Dispose();
         Grid = null;
     }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+        {
+            // Form.Close() is cancelled by OnFormClosing(UserClosing), so
+            // retiring a pass (display-settings change, shutdown) destroys
+            // the HWND without ever reaching that disposal — the GridRenderer
+            // (device, swap chain, ghost atlas, render thread) must die here.
+            // Same pattern as MinimapOverlay.
+            Grid?.Dispose();
+            Grid = null;
+        }
+        base.Dispose(disposing);
+    }
 }

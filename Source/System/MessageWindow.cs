@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using System.Windows.Forms;
 
 namespace CanvasDesktop;
@@ -307,6 +308,25 @@ internal sealed class MessageWindow : NativeWindow, IDisposable
         return PInvoke.RegisterHotKey((HWND)Handle, id, modifiers, vk);
     }
 
+    /// <summary>
+    /// Registers a family of hotkeys sharing one modifier set as
+    /// all-or-nothing: any failure rolls the whole family back, so the
+    /// registered flag never lies about hotkeys that never arrived and a
+    /// later toggle retries cleanly.
+    /// </summary>
+    private bool RegisterHotkeyFamily(int[] ids, uint[] vks, HOT_KEY_MODIFIERS modifiers)
+    {
+        bool ok = true;
+        for (int i = 0; i < ids.Length; i++)
+            ok &= PInvoke.RegisterHotKey((HWND)Handle, ids[i], modifiers, vks[i]);
+
+        if (!ok)
+            foreach (int id in ids)
+                PInvoke.UnregisterHotKey((HWND)Handle, id);
+
+        return ok;
+    }
+
 
     /// <summary>
     /// Register the canvas navigation hotkeys: Ctrl+Alt+Arrow or WASD to step
@@ -343,14 +363,11 @@ internal sealed class MessageWindow : NativeWindow, IDisposable
             return;
         }
 
-        PInvoke.RegisterHotKey((HWND)Handle, HOTKEY_NAV_LEFT, modifiers, VK_LEFT);
-        PInvoke.RegisterHotKey((HWND)Handle, HOTKEY_NAV_RIGHT, modifiers, VK_RIGHT);
-        PInvoke.RegisterHotKey((HWND)Handle, HOTKEY_NAV_UP, modifiers, VK_UP);
-        PInvoke.RegisterHotKey((HWND)Handle, HOTKEY_NAV_DOWN, modifiers, VK_DOWN);
-        foreach (var hotkey in WasdNavigationHotkeys)
-            PInvoke.RegisterHotKey((HWND)Handle, hotkey.Id, modifiers, hotkey.Key);
-        PInvoke.RegisterHotKey((HWND)Handle, HOTKEY_ARRANGE_GRID, modifiers, VK_G);
-        _navRegistered = true;
+        int[] ids = [HOTKEY_NAV_LEFT, HOTKEY_NAV_RIGHT, HOTKEY_NAV_UP, HOTKEY_NAV_DOWN,
+            .. WasdNavigationHotkeys.Select(h => h.Id), HOTKEY_ARRANGE_GRID];
+        uint[] vks = [VK_LEFT, VK_RIGHT, VK_UP, VK_DOWN,
+            .. WasdNavigationHotkeys.Select(h => h.Key), VK_G];
+        _navRegistered = RegisterHotkeyFamily(ids, vks, modifiers);
     }
 
     internal static bool TryGetWasdNavigationDirection(int hotkeyId, out NavDirection direction)
@@ -404,14 +421,21 @@ internal sealed class MessageWindow : NativeWindow, IDisposable
             HOT_KEY_MODIFIERS.MOD_CONTROL | HOT_KEY_MODIFIERS.MOD_SHIFT
             | HOT_KEY_MODIFIERS.MOD_ALT | HOT_KEY_MODIFIERS.MOD_NOREPEAT;
 
-        for (int slot = 1; slot <= WorkingSpaces.SlotCount; slot++)
+        int count = WorkingSpaces.SlotCount;
+        int[] slots = new int[count];
+        uint[] vks = new uint[count];
+        for (int i = 0; i < count; i++)
         {
-            uint vk = VK_D1 + (uint)(slot - 1);
-            PInvoke.RegisterHotKey((HWND)Handle, HOTKEY_WS_TELEPORT + slot - 1, teleportMods, vk);
-            PInvoke.RegisterHotKey((HWND)Handle, HOTKEY_WS_MOVE + slot - 1, moveMods, vk);
-            PInvoke.RegisterHotKey((HWND)Handle, HOTKEY_WS_SAVE + slot - 1, saveMods, vk);
+            slots[i] = HOTKEY_WS_TELEPORT + i;
+            vks[i] = VK_D1 + (uint)i;
         }
-        _wsRegistered = true;
+
+        bool ok = RegisterHotkeyFamily(slots, vks, teleportMods);
+        for (int i = 0; i < count; i++) slots[i] = HOTKEY_WS_MOVE + i;
+        ok &= RegisterHotkeyFamily(slots, vks, moveMods);
+        for (int i = 0; i < count; i++) slots[i] = HOTKEY_WS_SAVE + i;
+        ok &= RegisterHotkeyFamily(slots, vks, saveMods);
+        _wsRegistered = ok;
     }
 
     public void RegisterBookmarkHandlers(Action<int>? onJump, Action<int>? onSave, Action? onHome)
@@ -463,11 +487,9 @@ internal sealed class MessageWindow : NativeWindow, IDisposable
             return;
         }
 
-        PInvoke.RegisterHotKey((HWND)Handle, HOTKEY_SNAP_STOP_LEFT, modifiers, VK_LEFT);
-        PInvoke.RegisterHotKey((HWND)Handle, HOTKEY_SNAP_STOP_RIGHT, modifiers, VK_RIGHT);
-        PInvoke.RegisterHotKey((HWND)Handle, HOTKEY_SNAP_STOP_UP, modifiers, VK_UP);
-        PInvoke.RegisterHotKey((HWND)Handle, HOTKEY_SNAP_STOP_DOWN, modifiers, VK_DOWN);
-        _snapStopRegistered = true;
+        int[] ids = [HOTKEY_SNAP_STOP_LEFT, HOTKEY_SNAP_STOP_RIGHT, HOTKEY_SNAP_STOP_UP, HOTKEY_SNAP_STOP_DOWN];
+        uint[] vks = [VK_LEFT, VK_RIGHT, VK_UP, VK_DOWN];
+        _snapStopRegistered = RegisterHotkeyFamily(ids, vks, modifiers);
     }
 
     /// <summary>

@@ -240,10 +240,12 @@ public class WindowManagerRuleTests
         wm.RemoveWindow((IntPtr)1);
 
         Assert.Equal(WidgetMode.None, metadata.GetWidgetMode((IntPtr)1));
-        // Opacity tracking dropped: a later Reset no longer restores this
-        // window, so its applied alpha stays recorded.
+        // Bug-hunt retarget (was: alpha stays recorded at 128): removal now
+        // hands the window back its own style — the saved ex-style entry in
+        // Win32WindowApi cannot be stranded for HWND reuse — so a later Reset
+        // finds nothing to restore and the opacity record is gone.
         wm.Reset();
-        Assert.Equal((byte)128, api.Opacities[(IntPtr)1]);
+        Assert.False(api.Opacities.ContainsKey((IntPtr)1));
     }
 
     // ==================== OverviewWindowList Fixed widgets ====================

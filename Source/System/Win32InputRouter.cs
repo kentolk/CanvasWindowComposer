@@ -548,7 +548,9 @@ internal sealed class Win32InputRouter : IInputRouter, IDisposable
     {
         if (vk is >= 0x41 and <= 0x5A) return ((char)vk).ToString().ToLowerInvariant();
         if (vk is >= 0x30 and <= 0x39) return ((char)vk).ToString();
-        if (vk is >= 0x60 and <= 0x6F) return "numpad" + (char)('0' + (vk - 0x60));
+        // 0x60-0x69 are the numpad digits; 0x6A-0x6F are the operator keys
+        // and fall through to the generic vk_ name instead.
+        if (vk is >= 0x60 and <= 0x69) return "numpad" + (char)('0' + (vk - 0x60));
         if (vk is >= 0x70 and <= 0x87) return "f" + (vk - 0x6F);
 
         return vk switch
