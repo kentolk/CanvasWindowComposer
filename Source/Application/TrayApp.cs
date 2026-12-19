@@ -51,6 +51,7 @@ internal sealed class TrayApp : ApplicationContext
     private readonly AntiOverlapService _antiOverlap;
     private readonly TabStackService _tabStack;
     private readonly TabStripOverlay _tabStrip;
+    private readonly WindowShadeService _shade;
     private readonly IpcServer? _ipc;
     private readonly DesktopWallpaperHost? _wallpaper;
     private bool _enabled = true;
@@ -92,6 +93,9 @@ internal sealed class TrayApp : ApplicationContext
         _tabStrip = new TabStripOverlay();
         _tabStack = new TabStackService(_canvas, _wm, winApi, _input, _config,
             strip: _tabStrip, activate: hWnd => PInvoke.SetForegroundWindow((HWND)hWnd));
+        // Window Shade (step 21, experimental): regions stay owned by the
+        // window manager, so the shade strip and greedy draw never fight.
+        _shade = new WindowShadeService(_canvas, _wm, winApi, _input, _config, windowMetadata);
         // Anti-overlap (step 12): pushed neighbours aside after a window lands;
         // built next to the window manager it commits through.
         _antiOverlap = new AntiOverlapService(_canvas, _wm, _config, windowMetadata,
@@ -240,6 +244,9 @@ internal sealed class TrayApp : ApplicationContext
         var clustersItem = new ToolStripMenuItem("Clusters");
         clustersItem.DropDownItems.Add(new ToolStripMenuItem("Group Windows Around Focus", null, OnGroupCluster));
         clustersItem.DropDownItems.Add(new ToolStripMenuItem("Ungroup Focused Window", null, OnUngroupFocused));
+        var shadeItem = new ToolStripMenuItem("Window Shade");
+        shadeItem.DropDownItems.Add(new ToolStripMenuItem("Shade Focused Window", null, OnShadeFocusedWindow));
+        shadeItem.DropDownItems.Add(new ToolStripMenuItem("Expand All Strips", null, OnExpandAllStrips));
         var refreshItem = new ToolStripMenuItem("Refresh", null, OnRefresh);
         var openConfigItem = new ToolStripMenuItem("Open Config Directory", null,
             (_, _) => OpenConfigDirectory());
@@ -256,6 +263,7 @@ internal sealed class TrayApp : ApplicationContext
         menu.Items.Add(interactiveMinimapItem);
         menu.Items.Add(scenesItem);
         menu.Items.Add(clustersItem);
+        menu.Items.Add(shadeItem);
         menu.Items.Add(refreshItem);
         menu.Items.Add(openConfigItem);
         menu.Items.Add(new ToolStripSeparator());
@@ -310,7 +318,27 @@ internal sealed class TrayApp : ApplicationContext
 
     private void OnRefresh(object? sender, EventArgs e)
     {
+        // Refresh clears every region system-wide (the escape hatch for a
+        // crashed process that left a shade strip behind), so expand the
+        // bookkeeping too — otherwise a revived window keeps a phantom strip.
+        _shade.ExpandAll();
         _wm.RefreshAllWindows();
+    }
+
+    private void OnShadeFocusedWindow(object? sender, EventArgs e)
+    {
+        if (!_config.EnableWindowShade)
+        {
+            Log("shade: EnableWindowShade is off in config.ini");
+            return;
+        }
+        _shade.ToggleShadeFocused();
+    }
+
+    private void OnExpandAllStrips(object? sender, EventArgs e)
+    {
+        _shade.ExpandAll();
+        Log("shade: all strips expanded");
     }
 
     /// <summary>
@@ -602,6 +630,9 @@ internal sealed class TrayApp : ApplicationContext
         _portal.Dispose();
         _tabStack.Dispose();
         _tabStrip.Dispose();
+        // Shade dies next: its guaranteed ExpandAll still needs the window
+        // manager alive to clear the regions.
+        _shade.Dispose();
         _antiOverlap.Dispose();
         _gestures.Dispose();
         _foreground.Dispose();

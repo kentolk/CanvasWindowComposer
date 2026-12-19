@@ -378,7 +378,7 @@ Branch: `feat/driftwm-parity` | Base commit: `ed41128` | Started: 2026-12-17
 
 #### Phase 13 — Стопки-вкладки (Шаг 13)
 
-- [x] **13** — Стопки-вкладки окон (`feat(stacks): add opt-in window tab stacks`) — COMMIT: this commit
+- [x] **13** — Стопки-вкладки окон (`feat(stacks): add opt-in window tab stacks`) — COMMIT: b5a2ad8
   - Флаг в `IAppConfig`: `EnableTabStacks=false` (обновить `AppConfig`, `FakeAppConfig`, `AppConfigTests`).
   - Новый чистый `Source\Core\TabStackStore.cs`: общий `WorldRect`, упорядоченный список HWND, активная вкладка, синхронное перетаскивание и ресайз всей стопки; автоочистка уничтоженных окон (`WindowDestroyed`) и распад при 1 оставшемся окне.
   - Безопасное переключение без потери окон при краше: парковка неактивных окон за активным по Z-order (предпочтительно для живых превью Alt-Tab) либо `ShowWindow` с гарантированным восстановлением в `Dispose()`/`Reset()`.
@@ -516,13 +516,19 @@ Branch: `feat/driftwm-parity` | Base commit: `ed41128` | Started: 2026-12-17
 
 #### Phase 21 — Сворачивание в полоску / Window Shade (Шаг 21, эксперимент)
 
-- [ ] **21** — Экспериментальный Window Shade с защитой от багов (`feat(shade): add experimental opt-in window shade with safe restore`)
+- [x] **21** — Экспериментальный Window Shade с защитой от багов (`feat(shade): add experimental opt-in window shade with safe restore`) — COMMIT: this commit
   - Флаги в `IAppConfig`: `EnableWindowShade=false`, `ShadeStripHeightPx=34`.
   - Честные риски: Electron/WinUI3/UWP/браузеры часто не сжимаются ниже минимума (`WM_GETMINMAXINFO`), а `SetWindowRgn` может конфликтовать с `GreedyDraw` (`DisableGreedyDraw=false`) и оставлять обрезанные окна при аварийном падении процесса.
   - Основной подход: клиппинг через `SetWindowRgn` до верхней полоски `34px` без изменения реального размера окна + компактная накладная плашка с заголовком/иконкой/кнопкой «развернуть». Единый владелец региона в `WindowManager`, чтобы `GreedyDraw` и `WindowShade` не затирали друг друга.
   - Пропускать `Maximized`, `Minimized`, `PinnedToScreen`, `Widget.Fixed`.
   - Аварийная защита: авторазворачивание в `Dispose()` / `Reset()`, при `Maximized`, при `WindowDestroyed` и (опционально) при получении фокуса; пункт «Развернуть все полоски» в меню трея.
   - Тесты: `Tests\WindowShadeStateTests.cs` (чистая модель: toggle, повторный вызов, отсутствие конфликта с `GreedyDraw`, игнор `Maximized`/`Pinned`, полный сброс).
+  - Реализация (2026-12-19): единый владелец региона — `WindowManager`: `_shadedWindows` (hWnd → высота полоски) + `_shadedRegionWidth` (детект дрейфа ширины — sweep не спамит `SetWindowRgn` при неизменном окне); новый `IWindowApi.ClipToTopStrip(hWnd, w, h)` (регион (0,0,w,h) в координатах окна; `FakeWindowApi` пишет вызовы в `ShadeRegionCalls`). Greedy draw побеждает вне экрана: sweep вешает пустой клип, при возвращении shaded-окну полоска перенавешивается force-режимом; `UnshadeWindow` на off-screen окно регион не трогает (greedy держит его до sweep — без вспышки). `Reset` разворачивает все затенённые окна.
+  - Чистый `Source\Core\WindowShadeState.cs`: `ShadeRegionOwner` (None/GreedyClip/ShadeStrip) + `WindowShadePolicy.ResolveRegionOwner` (off-screen+greedy → GreedyClip; shaded → ShadeStrip; иначе None) и `IsEligible` (Normal, не `PinnedToScreen`, не `Widget.Fixed`, размер > 0); реестр `WindowShadeState` — `ToggleShade` (повторные вызовы безопасны в обе стороны), `Shade` (идемпотентен), `Unshade`, `ExpandAll` (возвращает очищенные handles), `PruneDead` (предикат alive, collect-then-remove).
+  - `Source\Application\WindowShadeService.cs`: подписки `WindowDestroyed`/`WindowFocused`/`MaximizeChanged`/`PinnedChanged` (только при pin)/`CameraChanged`/`config.Changed`; `ToggleShadeFocused` через `GetForegroundWindow`. Аварийные защиты: максимизация, pin, фокус, уничтожение окна (PruneDead без syscalls — у мёртвого окна региона уже нет), флаг off, `Dispose()` (гарантированный expand до отписки). Headless-шов `createStrip` (тесты передают `_ => null` — Forms в xUnit не создаются, тот же приём, что strip:null у TabStack): тесты покрывают учёт регионов, плашка — manual check. Кэш иконок per-pid (16px, LockBits по сканлайниям, bitmaps принадлежат сервису). Тесты поймали 3 бага прямо в ходе реализации: `Expand` не чистил реестр сервиса, `Dispose` звал `ExpandAll` уже после установки `_disposed` (гард глотал вызов), `OnWindowDestroyed` передавал `PruneDead` инвертированный предикат.
+  - `Source\Overlays\Shade\ShadeStripOverlay.cs`: компактная плашка `WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE` — иконка 16px, заголовок (обрезка вручную на 60 символах), кнопка «expand» + двойной клик по плашке; `PositionOn` следует за окном через `WorldToScreen` и заданную высоту полоски.
+  - Конфиг: `EnableWindowShade=false`, `ShadeStripHeightPx=34` (кламп 0..200; 0 — политика отказывает каждому shade) во всех реализациях `IAppConfig` + шаблон. TrayApp: `_shade` строится после `_tabStack`; подменю трея «Window Shade» → «Shade Focused Window»/«Expand All Strips»; `OnRefresh` сначала зовёт `_shade.ExpandAll()` (Refresh чистит регионы у ВСЕХ окон системы — escape hatch от полосок, оставшихся после краша процесса); disposing после `_tabStrip.Dispose()`, до `_antiOverlap.Dispose()` (ExpandAll ещё требует живого `_wm`).
+  - Тесты: +17 чистых `WindowShadePolicyTests`/`WindowShadeStateTests` (таблица владельцев региона, гейт `IsEligible`, toggle/повторные вызовы, отказы zero-handle/неeligible/нулевая высота, идемпотентность, ExpandAll/PruneDead) + 12 сервисных на фейках (клип полоски без ресайза окна, повторный toggle возвращает регион, флаг off, нулевая высота, отказ Maximized, авторазворачивание при максимизации/pin/фокусе, WindowDestroyed, config-off, Dispose, ToggleShadeFocused) + 1 кламп-тест и 2 набора assertion'ов в `AppConfigTests`. Build 0/0; **1326 passed**, 0 failed/skipped.
 
 #### Phase 22 — Умная автоматизация: сцены и пресеты (Шаг 22)
 

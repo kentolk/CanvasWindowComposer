@@ -143,6 +143,8 @@ public class AppConfigTests
         Assert.False(config.EnableAntiOverlap);
         Assert.Equal(5, config.AntiOverlapGapPx);
         Assert.False(config.EnableTabStacks);
+        Assert.False(config.EnableWindowShade);
+        Assert.Equal(34, config.ShadeStripHeightPx);
     }
 
     [Fact]
@@ -190,7 +192,9 @@ public class AppConfigTests
             "FocusPulseColor=#FF0000",
             "EnableAntiOverlap=true",
             "AntiOverlapGapPx=12",
-            "EnableTabStacks=true"));
+            "EnableTabStacks=true",
+            "EnableWindowShade=true",
+            "ShadeStripHeightPx=48"));
 
         Assert.True(config.DisableSearch);
         Assert.True(config.DisableAltPan);
@@ -233,6 +237,20 @@ public class AppConfigTests
         Assert.True(config.EnableAntiOverlap);
         Assert.Equal(12, config.AntiOverlapGapPx);
         Assert.True(config.EnableTabStacks);
+        Assert.True(config.EnableWindowShade);
+        Assert.Equal(48, config.ShadeStripHeightPx);
+    }
+
+    [Fact]
+    public void ApplyValues_ShadeStripHeightPx_ClampsToDocumentedRange()
+    {
+        var high = new AppConfig();
+        high.ApplyValues(Parse("ShadeStripHeightPx=99999"));
+        Assert.Equal(200, high.ShadeStripHeightPx);
+
+        var negative = new AppConfig();
+        negative.ApplyValues(Parse("ShadeStripHeightPx=-5"));
+        Assert.Equal(0, negative.ShadeStripHeightPx);
     }
 
     [Fact]

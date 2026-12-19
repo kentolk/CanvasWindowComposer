@@ -303,6 +303,14 @@ internal sealed class Win32WindowApi : IWindowApi
         _ = PInvoke.SetWindowRgn((HWND)hWnd, (HRGN)IntPtr.Zero, true);
     }
 
+    public void ClipToTopStrip(IntPtr hWnd, int width, int height)
+    {
+        // SetWindowRgn consumes the region handle; the empty-region trick of
+        // ClipWindow stays the "invisible" case, this one keeps a top band.
+        HRGN rgn = PInvoke.CreateRectRgn(0, 0, Math.Max(1, width), Math.Max(1, height));
+        _ = PInvoke.SetWindowRgn((HWND)hWnd, rgn, true);
+    }
+
     // Original GWL_EXSTYLE per window, saved the first time opacity is applied
     // so an alpha=255 call can restore the window's own extended style.
     private readonly Dictionary<IntPtr, int> _originalExStyle = new();

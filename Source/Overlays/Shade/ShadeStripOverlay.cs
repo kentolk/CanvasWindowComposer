@@ -1,0 +1,100 @@
+using System;
+using System.Drawing;
+using System.Windows.Forms;
+
+namespace CanvasDesktop;
+
+/// <summary>
+/// The chrome of a shaded window (step 21): a compact, non-activating plate
+/// laid exactly over the top band that survives the SetWindowRgn clip —
+/// process icon, title and an expand button (a double-click on the plate
+/// works too). The plate never takes focus (WS_EX_NOACTIVATE), so the shaded
+/// window underneath keeps the keyboard, and it is NOT click-through: the
+/// button has to receive clicks.
+/// </summary>
+internal sealed class ShadeStripOverlay : Form
+{
+    private const int WS_EX_TOOLWINDOW = 0x80;
+    private const int WS_EX_NOACTIVATE = 0x08000000;
+
+    private const int MinWidthPx = 160;
+    private const int ButtonWidthPx = 62;
+    private const int ButtonHeightPx = 24;
+    private const int MarginPx = 6;
+
+    private readonly Label _titleLabel = new();
+    private readonly Button _expandButton = new();
+    private readonly PictureBox _iconBox = new();
+
+    /// <summary>Raised when the user asks for the window back at full size.</summary>
+    public event Action? ExpandRequested;
+
+    public ShadeStripOverlay()
+    {
+        FormBorderStyle = FormBorderStyle.None;
+        StartPosition = FormStartPosition.Manual;
+        ShowInTaskbar = false;
+        TopMost = true;
+        BackColor = Color.FromArgb(248, 32, 32, 36);
+        Height = 34; // placeholder; PositionOn sets the configured strip height
+
+        _iconBox.SizeMode = PictureBoxSizeMode.CenterImage;
+        Controls.Add(_iconBox);
+
+        _titleLabel.AutoSize = false;
+        _titleLabel.ForeColor = Color.FromArgb(228, 228, 232);
+        _titleLabel.Font = new Font("Segoe UI", 9f);
+        _titleLabel.UseMnemonic = false;
+        _titleLabel.TextAlign = ContentAlignment.MiddleLeft;
+        Controls.Add(_titleLabel);
+
+        _expandButton.Text = "expand";
+        _expandButton.Font = new Font("Segoe UI", 8f);
+        _expandButton.FlatStyle = FlatStyle.Flat;
+        _expandButton.FlatAppearance.BorderColor = Color.FromArgb(90, 90, 96);
+        _expandButton.FlatAppearance.BorderSize = 1;
+        _expandButton.BackColor = Color.FromArgb(52, 52, 58);
+        _expandButton.ForeColor = Color.FromArgb(228, 228, 232);
+        _expandButton.Click += (_, _) => ExpandRequested?.Invoke();
+        Controls.Add(_expandButton);
+
+        MouseDoubleClick += (_, _) => ExpandRequested?.Invoke();
+    }
+
+    protected override CreateParams CreateParams
+    {
+        get
+        {
+            var cp = base.CreateParams;
+            cp.ExStyle |= WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
+            return cp;
+        }
+    }
+
+    protected override bool ShowWithoutActivation => true;
+
+    /// <summary>Shows the plate content for one shaded window. The caller owns <paramref name="icon"/>.</summary>
+    public void SetContent(string title, Image? icon)
+    {
+        title ??= "";
+        string text = title.Length <= 60 ? title : title.Substring(0, 59) + "...";
+        _titleLabel.Text = text;
+        _iconBox.Image = icon;
+    }
+
+    /// <summary>
+    /// Lays the plate out over the window's screen rect at the configured
+    /// strip height; children are positioned for the new size.
+    /// </summary>
+    public void PositionOn(Rectangle windowScreenRect, int stripHeight)
+    {
+        int height = Math.Max(1, stripHeight);
+        int width = Math.Max(MinWidthPx, windowScreenRect.Width);
+        Bounds = new Rectangle(windowScreenRect.X, windowScreenRect.Y, width, height);
+
+        _iconBox.Bounds = new Rectangle(MarginPx, (height - 16) / 2, 16, 16);
+        int buttonLeft = width - ButtonWidthPx - MarginPx;
+        _expandButton.Bounds = new Rectangle(buttonLeft, (height - ButtonHeightPx) / 2, ButtonWidthPx, ButtonHeightPx);
+        _titleLabel.Bounds = new Rectangle(MarginPx + 16 + 6, 0, Math.Max(0, buttonLeft - (MarginPx + 16 + 6) - 6), height);
+    }
+}

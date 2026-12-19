@@ -54,6 +54,16 @@ internal sealed class WindowManager : IDisposable
     // Windows with clipped (empty) region to prevent them from fighting off-screen
     private readonly HashSet<IntPtr> _clippedWindows = new();
 
+    // Shaded windows (step 21): hWnd → strip height in px. WindowManager is
+    // the single owner of region writes — the greedy-draw sweep consults this
+    // set so the empty off-screen clip and the top-strip shade clip never
+    // clobber each other.
+    private readonly Dictionary<IntPtr, int> _shadedWindows = new();
+
+    // Window width the strip region was last applied at, so the sweep only
+    // re-sends SetWindowRgn when the window actually changed size.
+    private readonly Dictionary<IntPtr, int> _shadedRegionWidth = new();
+
     // Windows currently projected outside every monitor.
     //
     // Tracked so we can nudge one to repaint when it comes back. Chromium and
@@ -492,6 +502,16 @@ internal sealed class WindowManager : IDisposable
             {
                 _win32.UnclipWindow(hWnd);
                 _clippedWindows.Remove(hWnd);
+                // Returning from a greedy clip: a shaded window gets its strip
+                // region back at once (greedy had overwritten it with empty).
+                if (_shadedWindows.ContainsKey(hWnd))
+                    ApplyShadeRegion(hWnd, force: true);
+            }
+            else if (_shadedWindows.ContainsKey(hWnd))
+            {
+                // The strip region survives sweeps; re-send it only when the
+                // window changed size since the last application.
+                ApplyShadeRegion(hWnd, force: false);
             }
 
             // Skip windows already where we want them. Every entry here becomes
@@ -698,6 +718,10 @@ internal sealed class WindowManager : IDisposable
         _lastScreen.Remove(hWnd);
         _clippedWindows.Remove(hWnd);
         _offScreen.Remove(hWnd);
+        // Bookkeeping only: a removed window is dying or gone, its region
+        // dies with it — no unclip syscall here (same policy as the clip set).
+        _shadedWindows.Remove(hWnd);
+        _shadedRegionWidth.Remove(hWnd);
         _metadata?.Remove(hWnd);
         _opacityApplied.Remove(hWnd);
         if (_unfocusedAlpha.Remove(hWnd))
@@ -710,6 +734,69 @@ internal sealed class WindowManager : IDisposable
     {
         foreach (var hWnd in _clippedWindows)
             _win32.UnclipWindow(hWnd);
+    }
+
+    /// <summary>
+    /// Shades a window (step 21): marks it and clips the region to its top
+    /// strip at the window's real width. The window keeps its full size — only
+    /// the visible band changes.
+    /// </summary>
+    public void ShadeWindow(IntPtr hWnd, int stripHeight)
+    {
+        if (hWnd == IntPtr.Zero || stripHeight <= 0) return;
+        _shadedWindows[hWnd] = stripHeight;
+        ApplyShadeRegion(hWnd, force: true);
+    }
+
+    /// <summary>
+    /// Expands a shaded window back to normal: the strip region is cleared.
+    /// A window that is still off-screen under greedy draw keeps its empty
+    /// region until the sweep brings it back (it must not flash on screen).
+    /// </summary>
+    public void UnshadeWindow(IntPtr hWnd)
+    {
+        if (!_shadedWindows.Remove(hWnd)) return;
+        _shadedRegionWidth.Remove(hWnd);
+        if (_offScreen.Contains(hWnd))
+        {
+            // Greedy draw still owns the region here; the sweep unclips or
+            // re-clips on the next pass.
+            return;
+        }
+        _clippedWindows.Remove(hWnd);
+        _win32.UnclipWindow(hWnd);
+    }
+
+    public bool IsShadedWindow(IntPtr hWnd) => _shadedWindows.ContainsKey(hWnd);
+
+    public IReadOnlyCollection<IntPtr> ShadedWindows => _shadedWindows.Keys;
+
+    /// <summary>
+    /// Forgets shade bookkeeping for windows the predicate calls dead. No
+    /// syscalls: a dead window has no region left to clear.
+    /// </summary>
+    public void PruneShaded(Func<IntPtr, bool> alive)
+    {
+        List<IntPtr>? dead = null;
+        foreach (IntPtr hWnd in _shadedWindows.Keys)
+            if (!alive(hWnd))
+                (dead ??= new List<IntPtr>()).Add(hWnd);
+        if (dead is null) return;
+        foreach (IntPtr hWnd in dead)
+        {
+            _shadedWindows.Remove(hWnd);
+            _shadedRegionWidth.Remove(hWnd);
+        }
+    }
+
+    private void ApplyShadeRegion(IntPtr hWnd, bool force)
+    {
+        if (!_shadedWindows.TryGetValue(hWnd, out int stripHeight)) return;
+        var (_, _, w, _) = _win32.GetWindowRect(hWnd);
+        if (w <= 0) return;
+        if (!force && _shadedRegionWidth.TryGetValue(hWnd, out int prev) && prev == w) return;
+        _win32.ClipToTopStrip(hWnd, w, stripHeight);
+        _shadedRegionWidth[hWnd] = w;
     }
 
     /// <summary>Re-clip windows that should be off-screen.</summary>
@@ -847,6 +934,13 @@ internal sealed class WindowManager : IDisposable
         foreach (var hWnd in _clippedWindows)
             _win32.UnclipWindow(hWnd);
         _clippedWindows.Clear();
+
+        // Reset hands the windows back to the user: every shade strip is
+        // expanded at once (spec's emergency-restore guarantee).
+        foreach (var hWnd in _shadedWindows.Keys)
+            _win32.UnclipWindow(hWnd);
+        _shadedWindows.Clear();
+        _shadedRegionWidth.Clear();
 
         _canvas.ResetCamera();
 

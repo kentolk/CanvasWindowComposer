@@ -148,6 +148,11 @@ internal sealed class FakeWindowApi : IWindowApi
 
     public void UnclipWindow(IntPtr hWnd) => ClippedWindows.Remove(hWnd);
 
+    /// <summary>Every strip-clip request, in order (step 21 Window Shade).</summary>
+    public readonly List<(IntPtr hWnd, int w, int h)> ShadeRegionCalls = new();
+
+    public void ClipToTopStrip(IntPtr hWnd, int w, int h) => ShadeRegionCalls.Add((hWnd, w, h));
+
     /// <summary>Current per-window opacity; alpha=255 removes the entry (restore semantics).</summary>
     public readonly Dictionary<IntPtr, byte> Opacities = new();
 

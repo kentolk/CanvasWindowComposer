@@ -35,6 +35,8 @@ internal sealed class FakeAppConfig : IAppConfig
     public bool EnableAntiOverlap { get; set; }
     public int AntiOverlapGapPx { get; set; } = 5;
     public bool EnableTabStacks { get; set; }
+    public bool EnableWindowShade { get; set; }
+    public int ShadeStripHeightPx { get; set; } = 34;
     public bool EnableIpc { get; set; } = true;
     public string WindowPlacement { get; set; } = "default";
     public bool DisableFitHotkey { get; set; }

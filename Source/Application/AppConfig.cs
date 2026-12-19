@@ -234,6 +234,22 @@ internal interface IAppConfig
     bool EnableTabStacks { get; }
 
     /// <summary>
+    /// Window Shade (step 21, experimental): while on, a window can be
+    /// clipped to a thin top strip (ShadeStripHeightPx) WITHOUT resizing,
+    /// with a compact plate floating over the strip. Off by default.
+    /// Persisted as EnableWindowShade= in config.ini.
+    /// </summary>
+    bool EnableWindowShade { get; }
+
+    /// <summary>
+    /// Window Shade (step 21): the height of the shaded top strip, in screen
+    /// pixels; clamped to 0-200. 0 makes every shade request refuse, so a
+    /// strip never renders with a broken height. Default 34.
+    /// Persisted as ShadeStripHeightPx= in config.ini.
+    /// </summary>
+    int ShadeStripHeightPx { get; }
+
+    /// <summary>
     /// Anti-overlap (step 12): the clearance kept between the pushed window
     /// and its neighbour, in screen pixels; clamped to 0-50. Default 5.
     /// Persisted as AntiOverlapGapPx= in config.ini.
@@ -418,6 +434,8 @@ internal sealed class AppConfig : IAppConfig, IDisposable
     public bool EnableAntiOverlap { get; private set; }
     public int AntiOverlapGapPx { get; private set; } = 5;
     public bool EnableTabStacks { get; private set; }
+    public bool EnableWindowShade { get; private set; }
+    public int ShadeStripHeightPx { get; private set; } = 34;
     public bool EnableIpc { get; private set; } = true;
     public string WindowPlacement { get; private set; } = "default";
     public bool DisableFitHotkey { get; private set; }
@@ -503,6 +521,9 @@ internal sealed class AppConfig : IAppConfig, IDisposable
         AntiOverlapGapPx = GetInt(values, "AntiOverlapGapPx",
             defaultValue: 5, min: 0, max: 50);
         EnableTabStacks = GetBool(values, "EnableTabStacks", defaultValue: false);
+        EnableWindowShade = GetBool(values, "EnableWindowShade", defaultValue: false);
+        ShadeStripHeightPx = GetInt(values, "ShadeStripHeightPx",
+            defaultValue: 34, min: 0, max: 200);
         EnableIpc = GetBool(values, "EnableIpc", defaultValue: true);
         WindowPlacement = ParseWindowPlacement(values);
         DisableFitHotkey = GetBool(values, "DisableFitHotkey", defaultValue: false);
@@ -863,6 +884,14 @@ internal sealed class AppConfig : IAppConfig, IDisposable
 ; shares one rect — moving or resizing the active tab moves them all.
 ; Off by default. Hot reload applies.
 ;EnableTabStacks=true
+
+; Window Shade (step 21, experimental): while on, a window can be clipped
+; to a thin top strip of ShadeStripHeightPx pixels without being resized,
+; with a compact title/icon plate floating over the strip. Some apps
+; (Electron, WinUI3, browsers) refuse to paint below their own minimum.
+; Off by default. Hot reload applies.
+;EnableWindowShade=true
+;ShadeStripHeightPx=34
 
 ; IPC server: while on, the app listens on the CanvasDesktop named pipe for
 ; one-line JSON commands from external tools (--msg CLI). On by default;
