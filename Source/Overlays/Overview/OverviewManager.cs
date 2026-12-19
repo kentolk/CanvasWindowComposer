@@ -30,6 +30,10 @@ internal sealed class OverviewManager : IDisposable, IOverviewController
 
     private const double ExtentsPaddingRatio = 0.1;
     private const double MouseWheelDeltaPerNotch = 120.0;
+    // Wheel zoom interpolates faster than the 140ms default run: consecutive
+    // notches retarget mid-flight, and a long tail made the zoom feel like it
+    // lagged a spin of the wheel behind.
+    private const long WheelZoomDurationMs = 80;
 
     // How often the UI thread checks that a fling-closed overview actually got
     // closed. Long enough to stay out of the render thread's way, short enough
@@ -132,6 +136,11 @@ internal sealed class OverviewManager : IDisposable, IOverviewController
     // window while the camera zoom is below ZoomClickThreshold drives the
     // same animation toward 1.0 centred on that window.
     private readonly ZoomAnimationAnchor _zoomAnchor;
+    // Accumulated target of a wheel-zoom burst. Consecutive notches stack on
+    // this instead of restarting from the mid-flight zoom, so a fast spin
+    // covers the full range in the notches actually scrolled. Null whenever
+    // the running zoom was started by anything but the wheel.
+    private double? _zoomWheelTarget;
     private readonly Timer _zoomAnimTimer;
     private const int ZoomAnimTickMs = 16;
     private const int ClickSlopPx = 4;
@@ -512,6 +521,7 @@ internal sealed class OverviewManager : IDisposable, IOverviewController
         _panning = false;
         _zoomAnimTimer.Stop();
         _zoomAnchor.Cancel();
+        _zoomWheelTarget = null;
         _mainCanvas.SetSnapVisuals(Array.Empty<SnapGuide>(), Array.Empty<WorldRect>());
 
         foreach (var p in _passes)
@@ -1026,6 +1036,7 @@ internal sealed class OverviewManager : IDisposable, IOverviewController
         WorldRect world = _windows.Windows[index].World;
         // Anchor the window centre under the pass centre so the run ends at
         // zoom 1.0 with the window centred on the monitor.
+        _zoomWheelTarget = null;
         _zoomAnchor.Start(_camera.Zoom, 1.0,
             world.X + world.W / 2.0, world.Y + world.H / 2.0,
             // Virtual-screen coords like every other anchor call site —
@@ -1070,14 +1081,18 @@ internal sealed class OverviewManager : IDisposable, IOverviewController
 
         // Smooth zoom (step 8.3): retarget the anchored animation from
         // wherever the zoom currently sits; OnZoomAnimTick applies the frames.
-        // Rapid wheel events stack because Start() restarts from the reached
-        // zoom with a fresh cursor anchor.
-        double target = _camera.ZoomAfterNotches(notches);
-        if (Math.Abs(target - _camera.Zoom) < OverviewCamera.ZoomEpsilon) return;
+        // A burst of notches accumulates on _zoomWheelTarget - restarting from
+        // the mid-flight zoom each event made a fast spin crawl.
+        double basis = _zoomWheelTarget is double pending && _zoomAnchor.IsAnimating
+            ? pending
+            : _camera.Zoom;
+        double target = OverviewCamera.ZoomAfterNotchesFrom(basis, notches);
+        if (Math.Abs(target - basis) < OverviewCamera.ZoomEpsilon) return;
+        _zoomWheelTarget = target;
 
         var (wx, wy) = _camera.WorldFromVirtual(vx, vy);
         _zoomAnchor.Start(_camera.Zoom, target, wx, wy, vx, vy,
-            OverviewCamera.ZoomMin, OverviewCamera.ZoomMax);
+            OverviewCamera.ZoomMin, OverviewCamera.ZoomMax, WheelZoomDurationMs);
         _zoomAnimTimer.Start();
     }
 
@@ -1087,6 +1102,7 @@ internal sealed class OverviewManager : IDisposable, IOverviewController
         if (frame is null)
         {
             _zoomAnimTimer.Stop();
+            _zoomWheelTarget = null; // burst is over; next wheel starts fresh
             return;
         }
 
@@ -1459,6 +1475,7 @@ internal sealed class OverviewManager : IDisposable, IOverviewController
     private void OnHoldDiveCancelled()
     {
         _zoomAnchor.Cancel();
+        _zoomWheelTarget = null;
         _zoomAnimTimer.Stop();
 
         if (CurrentMode != _holdDiveModeAtPress)
@@ -1564,6 +1581,7 @@ internal sealed class OverviewManager : IDisposable, IOverviewController
         if (pass is null) return;
 
         var pos = Control.MousePosition;
+        _zoomWheelTarget = null;
         _zoomAnchor.Start(_camera.Zoom, targetZoom, anchorWorldX, anchorWorldY,
             pos.X, pos.Y,
             OverviewCamera.ZoomMin, OverviewCamera.ZoomMax);
@@ -1606,6 +1624,7 @@ internal sealed class OverviewManager : IDisposable, IOverviewController
 
         var pb = _screens.PrimaryBounds;
         int extraSpaces = Math.Max(0, zones.Length - 1);
+        _zoomWheelTarget = null;
         _zoomAnchor.Start(_camera.Zoom, target,
             (minX + maxX) / 2, (minY + maxY) / 2,
             pb.X + pb.Width / 2, pb.Y + pb.Height / 2,

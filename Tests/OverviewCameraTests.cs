@@ -175,6 +175,35 @@ public class OverviewCameraTests
     }
 
     [Fact]
+    public void ZoomOut_FullRange_TakesFewNotches()
+    {
+        // The old 0.1 multiplicative step needed ~28 notches for a full
+        // zoom-out; the user reported that as "spinning the wheel forever".
+        var cam = MakeCamera();
+        cam.SetTo(0, 0, OverviewCamera.ZoomMax);
+
+        int notches = 0;
+        while (cam.Zoom > OverviewCamera.ZoomMin && notches < 100)
+        {
+            cam.ZoomToCursor(960, 540, notches: -1);
+            notches++;
+        }
+
+        Assert.Equal(OverviewCamera.ZoomMin, cam.Zoom);
+        Assert.True(notches <= 12, $"full zoom-out took {notches} notches");
+    }
+
+    [Fact]
+    public void ZoomAfterNotchesFrom_UsesGivenBasisAndClamps()
+    {
+        // Burst accumulation: consecutive notches stack on the pending target,
+        // not on the mid-flight zoom.
+        Assert.Equal(1.0 - OverviewCamera.ZoomStep, OverviewCamera.ZoomAfterNotchesFrom(1.0, -1));
+        Assert.Equal(OverviewCamera.ZoomMin, OverviewCamera.ZoomAfterNotchesFrom(OverviewCamera.ZoomMin + 0.001, -1));
+        Assert.Equal(OverviewCamera.ZoomMax, OverviewCamera.ZoomAfterNotchesFrom(OverviewCamera.ZoomMax - 0.001, 1));
+    }
+
+    [Fact]
     public void ZoomToCursor_NeverEscapesTheClampRange()
     {
         var cam = new OverviewCamera(new FakeScreens());

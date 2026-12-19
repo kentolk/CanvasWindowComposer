@@ -11,7 +11,10 @@ internal sealed class OverviewCamera
 {
     public const double ZoomMin = 0.05;
     public const double ZoomMax = 1.0;
-    public const double ZoomStep = 0.1;
+    // Multiplicative fraction of the current zoom one wheel notch changes.
+    // Was 0.1: from ZoomMax a full zoom-out took ~28 notches, which read as
+    // "spinning the wheel forever". At 0.25 it is ~11 notches.
+    public const double ZoomStep = 0.25;
     public const double ZoomEpsilon = 0.0001;
 
     private readonly IScreens _screens;
@@ -69,7 +72,15 @@ internal sealed class OverviewCamera
     /// animation's target computation).
     /// </summary>
     public double ZoomAfterNotches(double notches) =>
-        Math.Clamp(Zoom + notches * ZoomStep * Zoom, ZoomMin, ZoomMax);
+        ZoomAfterNotchesFrom(Zoom, notches);
+
+    /// <summary>
+    /// Same computation from an explicit basis zoom. The wheel handler uses it
+    /// to accumulate a burst of notches toward one target instead of restarting
+    /// from whatever the running animation has reached so far.
+    /// </summary>
+    public static double ZoomAfterNotchesFrom(double zoom, double notches) =>
+        Math.Clamp(zoom + notches * ZoomStep * zoom, ZoomMin, ZoomMax);
 
     /// <summary>Center on a world rect (does not change zoom).</summary>
     public void CenterOnWorld(double worldX, double worldY, double worldW, double worldH)
