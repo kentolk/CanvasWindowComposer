@@ -5,12 +5,13 @@ using System.Windows.Forms;
 namespace CanvasDesktop;
 
 /// <summary>
-/// Ctrl+Alt+Arrow/WASD to glide the camera to the neighbouring window,
-/// Ctrl+Alt+G to lay the canvas out in a grid.
+/// Ctrl+Alt+Arrow/WASD to shift the camera a fixed step in the pressed
+/// direction, Ctrl+Alt+G to lay the canvas out in a grid.
 ///
-/// Owns the frame timer that drives <see cref="CameraAnimator"/>. Panning
+/// Owns the frame timer that drives <see cref="CameraAnimator"/> for the
+/// centring flights (portal double-click, off-screen recentre). Panning
 /// normally gets its smoothness from the overview overlay's live DWM thumbnails,
-/// but a navigation jump has no overlay up, so this has to push real windows
+/// but a flight has no overlay up, so this has to push real windows
 /// itself every frame — via the async projection worker, which coalesces to the
 /// latest batch and keeps the UI thread free.
 /// </summary>
@@ -34,6 +35,9 @@ internal sealed class CanvasNavigator : IDisposable
     private const long EdgeDwellMs = 400;
     private const long EdgeRepeatMs = 700;
     private const int KeyStateDownBit = 0x8000;
+
+    /// <summary>Screen pixels one directional navigation press moves the camera.</summary>
+    private const double NavigateStepPx = 40;
 
     /// <summary>
     /// How much of a monitor a window must cover for Ctrl+Alt+middle-click to
@@ -456,39 +460,41 @@ internal sealed class CanvasNavigator : IDisposable
         Navigate(direction);
     }
 
-    /// <summary>Glide the camera to the neighbouring window in <paramref name="direction"/>.</summary>
+    /// <summary>
+    /// Directional navigation (Ctrl+Alt+arrows / WASD): move the camera by a
+    /// fixed step of screen pixels in <paramref name="direction"/> and commit,
+    /// so windows land on their new projection synchronously. Not a window-to-
+    /// window glide - the user asked for "shift the camera 40px that way", and a
+    /// glide to the nearest window overshoots or does nothing when there is no
+    /// window in the cone.
+    /// </summary>
     public void Navigate(NavDirection direction)
     {
-        NavTarget? next = CanvasNavigation.FindNextTarget(
-            _canvas, _screens, direction, _metadata, _positions.Anchors);
-        if (next is not NavTarget target)
-            return;
-
-        double destX, destY;
-        if (target.IsAnchor)
+        double step = NavigateStepPx / _canvas.Zoom;
+        double dx = direction switch
         {
-            var view = _screens.PrimaryWorkingArea;
-            destX = target.X - view.Width / (2 * _canvas.Zoom);
-            destY = target.Y - view.Height / (2 * _canvas.Zoom);
-        }
-        else
+            NavDirection.Right => step,
+            NavDirection.Left => -step,
+            _ => 0
+        };
+        double dy = direction switch
         {
-            if (!_canvas.Windows.TryGetValue(target.HWnd, out var world))
-                return;
-            (destX, destY) = CanvasNavigation.CameraToCenterOn(_canvas, _screens, world);
-        }
+            NavDirection.Down => step,
+            NavDirection.Up => -step,
+            _ => 0
+        };
+        if (dx == 0 && dy == 0) return;
 
-        // Our own per-frame reprojection raises LOCATIONCHANGE, which feeds back
-        // through ReconcileWindow. The projection worker coalesces frames, so
-        // _lastScreen can already hold a newer position than the window has
-        // actually reached - reconcile reads that lag as a user drag and
-        // rewrites the world coordinates, by a different amount per window. That
-        // is what pulled grid cells out of alignment while navigating. The
-        // overview suspends reconcile while panning for exactly this reason.
+        // Same reconcile-suspension the animated glide used: our own
+        // reprojection raises LOCATIONCHANGE, which feeds back through
+        // ReconcileWindow and reads the worker's lag as a user drag.
         _wm.SuspendReconcile = true;
-        _animator.AnimateTo(destX, destY);
-        _frameTimer.Start();
+        _canvas.SetCamera(_canvas.CamX + dx, _canvas.CamY + dy);
+        _canvas.Commit();
 
+        // Flipping this back runs a catch-up reconcile, so anything the user
+        // genuinely moved during the step is still picked up.
+        _wm.SuspendReconcile = false;
     }
 
     /// <summary>
