@@ -71,11 +71,16 @@ Branch: `feat/driftwm-parity` | Base commit: `ed41128` | Started: 2026-12-17
   - Tests: `Tests\EdgePanControllerTests.cs` (outer edges, seams, corners, sub-pixel accumulator, huge `dt`, disabled state).
   - Dragging continues to pan with the cursor even when the optional cursor-pan mode is disabled; camera deltas use the same screen-space sign convention as `Canvas.Pan`.
 
-- [ ] **5.2** — Wire edge pan and drag-past-edge scrolling (`feat(edgepan): wire edge pan and drag-past-edge scrolling`)
+- [x] **5.2** — Wire edge pan and drag-past-edge scrolling (`feat(edgepan): wire edge pan and drag-past-edge scrolling`) — COMMIT: this commit
   - UI timer (~120 Hz) running ONLY when cursor-pan is enabled OR a window is being dragged.
   - Manage `SuspendReconcile` around active edge panning, pan `Canvas`, and reproject windows.
   - Ensure edge pan does NOT break cursor-driven top-edge poke (`#11`) during `Alt+LMB` drag.
   - Add `IAppConfig` flag + `ToggleCursorPan` action/hotkey (update all implementations and fakes).
+  - Implementation: new `EdgePanService` (Application) reuses the 5.1 `EdgePanController` — no duplicate controller. 8 ms WinForms timer with balanced winmm `timeBeginPeriod(1)`/`timeEndPeriod(1)` (hand-declared DllImport — not in the CsWin32 set); runs only while `EnableCursorPan` is on or a gesture is active, and stops when input is disabled from the tray.
+  - Drag-along reuses `WindowGestureCoordinator.MoveDraggedWindowWithCamera`: during an Alt+LMB drag every pan tick shifts the cluster by the camera delta, so the window stays glued to the cursor and the real window does not move. Resizes never pan (`IsDragGesture`, not `IsGestureActive`).
+  - `SuspendReconcile`: the service suspends only for pans it initiates without an active gesture; at pan end one `Canvas.Commit()` lands windows exactly, then only the service-owned suspension is released. The gesture's own suspension is never touched.
+  - Hotkey `Ctrl+Alt+E` (MessageWindow id 59, registered unconditionally) toggles `EnableCursorPan` via `TrayApp` → `AppConfig.SetEnableCursorPan` (persisted in config.ini, default false); config hot-reload via `IAppConfig.Changed`.
+  - Tests: +8 `Tests\EdgePanServiceTests.cs`; build succeeds; **611 passed**, 0 failed/skipped.
 
 #### Phase 6 — IPC (Named Pipe) & CLI
 
@@ -169,6 +174,7 @@ Branch: `feat/driftwm-parity` | Base commit: `ed41128` | Started: 2026-12-17
 - `Alt+1..9` — jump to bookmark slot 1–9 (`MessageWindow` ids `30–38`); `Alt+Shift+F1..F9` — save bookmark (ids `39–47`); `Alt+A` — Home toggle (id `48`).
 - `Ctrl+Alt+A/D/W/S` — directional-navigation aliases (W=up, A=left, S=down, D=right; ids `55–58`), same cone search as `Ctrl+Alt+Arrows` (ids `4–7`).
 - `Ctrl+Alt+F` — RETIRED 2026-12-19: pseudo-fullscreen removed as a duplicate of Alt+M; `MessageWindow` id `25` stays unassigned — do not reuse it.
+- `Ctrl+Alt+E` — Toggle edge pan (`EnableCursorPan`, id `59`, registered unconditionally). Drag-past-edge scrolling works even while the mode is off.
 - `Shift+Ctrl+Alt+Arrows` — `NudgeWindow` `40px` (`MessageWindow` ids `26–29`)
 - `Ctrl+Alt+Space` — optional MRU cycle (hold; release Space to activate; `EnableMruSwitcher=true`). The system `Alt+Tab` remains unchanged.
 - `Ctrl+Shift+Arrow` — move the front-most tracked window to the next snap stop (5px gap; distinct from navigation/nudge).
@@ -200,6 +206,7 @@ Branch: `feat/driftwm-parity` | Base commit: `ed41128` | Started: 2026-12-17
 - xUnit tests (post-ad-hoc-batch-2 MMB+workspace): 540 passed, 0 failed, 0 skipped (+1 WindowLayoutActionsTests StretchOrTeleport_NeighbourAbove, +2 WorkspaceManagerTests spread tests; retargeted: 4 ShrinkToMinimumSpace tests → StretchOrTeleport semantics) (2026-12-18).
 - xUnit tests (post-ad-hoc-batch-2 persistence): 551 passed, 0 failed, 0 skipped (+7 WindowPositionStoreTests store tests, +4 WM integration tests in the same file; +2 size assertions in Reset_BringsOffScreenWindowsBackWhereTheUserCanReachThem for #17 no-resize) (2026-12-18).
 - xUnit tests (post-pseudo-fullscreen-removal, 2026-12-19): 603 passed, 0 failed, 0 skipped — phases 3–5.1, the audit, and the focus/resize/top-gap fixes grew the suite 551 → 621 (per-step counts above and in `changes.md`); `Tests\PseudoFullscreenTests.cs` (18 tests) was then deleted together with the removed pseudo-fullscreen feature (621 → 603; removal user-confirmed 2026-12-19).
+- xUnit tests (post-step-5.2, 2026-12-19): 611 passed, 0 failed, 0 skipped (+8 EdgePanServiceTests; `AppConfigTests` flag assertions extended with `EnableCursorPan` default/override).
 - Build: `dotnet build --nologo -v q` succeeded, 0 warnings, 0 errors.
 
 ## Whole-codebase audit
@@ -222,6 +229,7 @@ Branch: `feat/driftwm-parity` | Base commit: `ed41128` | Started: 2026-12-17
 - [x] AD-HOC batch: Alt+LMB drag snaps to neighbour windows with a 5px gap, flush to screen edges, and maximizes when the cursor pokes the monitor top (mouse-driven, not window-edge); snap survives release. Alt+RMB grab on a side resizes only that edge (delta-following, no jump); corner grab resizes both axes (AltSnap percentage bands). Alt+M fits the focused window only (no focus = nothing), camera never jumps on repeated presses. Shift+Alt+MMB stretches the window into the largest free rect on its monitor (≥400x300), else teleports it to the nearest neighbour-adjacent spot and copies that neighbour's size. Ctrl+Alt+1-5 spreads the moved window to the right of the windows already in the zone (no stacking at the zone origin). ✅ 2026-12-18
 - [x] AD-HOC batch 2 part 3: arrange windows, exit via tray → restart: windows return at their saved world positions (keyed process+title; a renamed title falls back to the process tier). Exit also clamps off-screen windows onto the nearest monitors without resizing (#17). Inspect %APPDATA%\CanvasWindowComposer\window_positions.json. ✅ 2026-12-18
 - [x] App launches, tray icon appears, single-instance mutex works. ✅ 2026-12-18
+- [ ] Step 5.2: `Ctrl+Alt+E` toggles edge pan and the state persists in config.ini (`EnableCursorPan`). With pan ON, holding the cursor against a screen edge (4px band) scrolls the canvas (~120 Hz, ~900 px/s); crossing a monitor seam waits ~200ms before panning. With pan OFF, an Alt+LMB drag past a screen edge still scrolls the canvas while the window stays glued to the cursor. The top-edge poke (#11) still maximizes while the canvas pans up. Idle CPU: the pan timer must not run when the mode is off and no drag is active (check thread/CPU in Task Manager).
 - [ ] Overview mode: pan/zoom/inertia, grid renders via D3D11 (no flicker on DPI change).
 - [ ] Minimap overlay renders and updates on window move/resize.
 - [ ] Hotkeys: Win+Arrow snap, Ctrl+Alt+G arrange, WS teleport/move/save (Shift+Ctrl+Alt+1-5), Esc.

@@ -112,6 +112,7 @@ public class AppConfigTests
         Assert.False(config.DisableFillFreeSpace);
         Assert.False(config.EnableMruSwitcher);
         Assert.False(config.FollowFocusedWindows);
+        Assert.False(config.EnableCursorPan);
     }
 
     [Fact]
@@ -128,7 +129,8 @@ public class AppConfigTests
             "DisableFitHotkey=true",
             "DisableFillFreeSpace=true",
             "FollowFocusedWindows=true",
-            "EnableMruSwitcher=true"));
+            "EnableMruSwitcher=true",
+            "EnableCursorPan=true"));
 
         Assert.True(config.DisableSearch);
         Assert.True(config.DisableAltPan);
@@ -140,6 +142,7 @@ public class AppConfigTests
         Assert.True(config.DisableFillFreeSpace);
         Assert.True(config.FollowFocusedWindows);
         Assert.True(config.EnableMruSwitcher);
+        Assert.True(config.EnableCursorPan);
     }
 
     // ==================== GRID COLUMNS (non-boolean setting) ====================

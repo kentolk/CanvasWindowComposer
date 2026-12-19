@@ -74,6 +74,15 @@ internal sealed class WindowGestureCoordinator : IDisposable
         _canvas.CameraChanged -= OnCanvasCameraChanged;
     }
 
+    /// <summary>True while an Alt+LMB drag / Alt+RMB resize gesture is running.</summary>
+    public bool IsGestureActive => _controller.IsActive;
+
+    /// <summary>True while an Alt+LMB window-move drag (not an Alt+RMB resize) is running.</summary>
+    public bool IsDragGesture => _controller.IsActive && !_resizing;
+
+    /// <summary>Raised when a gesture begins (true) or ends (false). UI thread.</summary>
+    public event Action<bool>? GestureActivityChanged;
+
     private bool OnAltLeftDown(int x, int y) => TryBegin(resize: false, x, y);
     private bool OnAltRightDown(int x, int y) => TryBegin(resize: true, x, y);
 
@@ -120,6 +129,7 @@ internal sealed class WindowGestureCoordinator : IDisposable
                 _clusterOriginalRects[window.HWnd] = window.Rect;
         _wm.SuspendReconcile = true;
         PublishClusterVisuals(Array.Empty<SnapGuide>());
+        GestureActivityChanged?.Invoke(true);
         return true;
     }
 
@@ -397,6 +407,7 @@ internal sealed class WindowGestureCoordinator : IDisposable
         _gestureWindows = Array.Empty<ClusterWindow>();
         _canvas.SetSnapVisuals(Array.Empty<SnapGuide>(), Array.Empty<WorldRect>());
         _wm.SuspendReconcile = false;
+        GestureActivityChanged?.Invoke(false);
     }
 
     private void CommitRealWindow(IntPtr hWnd, bool resize = false)

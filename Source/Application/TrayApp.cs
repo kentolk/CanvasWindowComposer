@@ -31,6 +31,7 @@ internal sealed class TrayApp : ApplicationContext
     private readonly CanvasNavigator _navigator;
     private readonly WorkspaceManager _workspaces;
     private readonly WindowGestureCoordinator _gestures;
+    private readonly EdgePanService _edgePan;
     private bool _enabled = true;
 
     public TrayApp(IClock? clock = null, IScreens? screens = null)
@@ -64,6 +65,8 @@ internal sealed class TrayApp : ApplicationContext
         _gestures = new WindowGestureCoordinator(_canvas, _wm, _input, windowMetadata, rulesStore, winApi, _screens);
         _workspaces = new WorkspaceManager(_canvas, _wm, _input, _screens, _config,
             positions: positionsStore, moveDraggedWindow: _gestures.MoveDraggedWindowWithCamera);
+        _edgePan = new EdgePanService(_canvas, _wm, _screens, _config, _input, _gestures, _clock);
+        _input.ToggleCursorPanHotkey += OnToggleCursorPan;
 
         // Constructed last so they can self-subscribe to canvas/input/desktops events.
         _minimap = new MinimapOverlay(_canvas, _input, _desktops, winApi, _screens, _workspaces);
@@ -134,6 +137,7 @@ internal sealed class TrayApp : ApplicationContext
         _input.Enabled = _enabled;
         if (!_enabled)
             _overview.CancelInertia();
+        _edgePan.ApplyConfig();
 
         if (sender is ToolStripMenuItem item)
             item.Checked = _enabled;
@@ -206,6 +210,18 @@ internal sealed class TrayApp : ApplicationContext
             item.Checked = enabled;
     }
 
+    /// <summary>
+    /// Ctrl+Alt+E: toggle edge pan (holding the cursor against a screen edge
+    /// pans the canvas). Persisted to config.ini so the toggle and the file
+    /// agree; the service re-applies immediately, and the config watcher's
+    /// Changed event re-applies idempotently.
+    /// </summary>
+    private void OnToggleCursorPan()
+    {
+        _config.SetEnableCursorPan(!_config.EnableCursorPan);
+        _edgePan.ApplyConfig();
+    }
+
     private void OnToggleScreenFixedWindowsDuringPan(object? sender, EventArgs e)
     {
         bool enabled = !_config.ShowScreenFixedWindowsDuringPan;
@@ -221,6 +237,8 @@ internal sealed class TrayApp : ApplicationContext
     {
         _bgTimer.Stop();
         _bgTimer.Dispose();
+        _input.ToggleCursorPanHotkey -= OnToggleCursorPan;
+        _edgePan.Dispose();
         _gestures.Dispose();
         _foreground.Dispose();
         _input.Dispose();

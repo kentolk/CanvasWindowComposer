@@ -60,7 +60,7 @@ internal sealed class Win32InputRouter : IInputRouter, IDisposable
     public event Action? ArrangeGridHotkey;
     public event Action? FitWindowHotkey;
     public event Action<int, int>? FillFreeSpaceRequested;
-    public event Action? PseudoFullscreenHotkey;
+    public event Action? ToggleCursorPanHotkey;
     public event Action<NavDirection>? NudgeRequested;
 
     public event Action<int>? WorkspaceTeleport;
@@ -130,7 +130,9 @@ internal sealed class Win32InputRouter : IInputRouter, IDisposable
             _config.EnableMruSwitcher ? () => MruSwitcherHotkey?.Invoke() : null);
         _msgWindow.RegisterSnapStopHandler(direction => SnapStopRequested?.Invoke(direction));
         _msgWindow.RegisterCloseWindowHandler(() => CloseWindowHotkey?.Invoke());
-        _msgWindow.RegisterPseudoFullscreenHandler(() => PseudoFullscreenHotkey?.Invoke());
+        // Edge-pan toggle is registered unconditionally, like F15 close: the
+        // hotkey must exist even while the feature is off so it can be turned on.
+        _msgWindow.RegisterCursorPanHandler(() => ToggleCursorPanHotkey?.Invoke());
         _msgWindow.RegisterNudgeHandlers(direction => NudgeRequested?.Invoke(direction));
         ApplyHotkeyConfig();
 

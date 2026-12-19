@@ -17,7 +17,7 @@ internal sealed class FakeInputRouter : IInputRouter
     public event Action? ArrangeGridHotkey;
     public event Action? FitWindowHotkey;
     public event Action<int, int>? FillFreeSpaceRequested;
-    public event Action? PseudoFullscreenHotkey;
+    public event Action? ToggleCursorPanHotkey;
     public event Action<NavDirection>? NudgeRequested;
 
     public event Action<int>? WorkspaceTeleport;
@@ -197,9 +197,9 @@ internal sealed class FakeInputRouter : IInputRouter
         FillFreeSpaceRequested?.Invoke(screenX, screenY);
     }
 
-    public void RaisePseudoFullscreenHotkey()
+    public void RaiseToggleCursorPanHotkey()
     {
-        PseudoFullscreenHotkey?.Invoke();
+        ToggleCursorPanHotkey?.Invoke();
     }
 
     public void RaiseNudgeRequested(NavDirection direction)

@@ -77,6 +77,14 @@ internal interface IAppConfig
     bool FollowFocusedWindows { get; }
 
     /// <summary>
+    /// Edge pan: when on, holding the cursor against a screen edge pans the
+    /// canvas continuously. When off, dragging a window still scrolls the
+    /// canvas once it passes an edge (drag-past-edge scrolling). Toggled by
+    /// Ctrl+Alt+E; persisted as EnableCursorPan= in config.ini.
+    /// </summary>
+    bool EnableCursorPan { get; }
+
+    /// <summary>
     /// Window placement mode for newly opened windows: 'default' or 'auto'.
     /// Read from config.ini (WindowPlacement=); anything unrecognised falls
     /// back to 'default'.
@@ -140,6 +148,7 @@ internal sealed class AppConfig : IAppConfig, IDisposable
     public bool EnableDragEdgeNavigation { get; private set; }
     public bool AutoGridNewWindows { get; private set; } = true;
     public bool FollowFocusedWindows { get; private set; }
+    public bool EnableCursorPan { get; private set; }
     public string WindowPlacement { get; private set; } = "default";
     public bool DisableFitHotkey { get; private set; }
     public bool DisableFillFreeSpace { get; private set; }
@@ -186,6 +195,7 @@ internal sealed class AppConfig : IAppConfig, IDisposable
         EnableDragEdgeNavigation = GetBool(values, "EnableDragEdgeNavigation", defaultValue: false);
         AutoGridNewWindows = GetBool(values, "AutoGridNewWindows", defaultValue: true);
         FollowFocusedWindows = GetBool(values, "FollowFocusedWindows", defaultValue: false);
+        EnableCursorPan = GetBool(values, "EnableCursorPan", defaultValue: false);
         WindowPlacement = ParseWindowPlacement(values);
         DisableFitHotkey = GetBool(values, "DisableFitHotkey", defaultValue: false);
         DisableFillFreeSpace = GetBool(values, "DisableFillFreeSpace", defaultValue: false);
@@ -268,6 +278,12 @@ internal sealed class AppConfig : IAppConfig, IDisposable
     {
         FollowFocusedWindows = value;
         WriteBool("FollowFocusedWindows", value);
+    }
+
+    public void SetEnableCursorPan(bool value)
+    {
+        EnableCursorPan = value;
+        WriteBool("EnableCursorPan", value);
     }
 
 
@@ -399,6 +415,11 @@ internal sealed class AppConfig : IAppConfig, IDisposable
 ; after a taskbar click or Alt-Tab. Disabled by default: normal clicks and
 ; transient shell focus changes (such as Win+Space) do not move the camera.
 ;FollowFocusedWindows=false
+
+; Edge pan: while on, holding the cursor against a screen edge pans the canvas
+; continuously (~120 Hz). Off by default; toggle with Ctrl+Alt+E. While off,
+; dragging a window past a screen edge still scrolls the canvas.
+;EnableCursorPan=false
 
 ; Window placement mode for newly opened windows: 'default' or 'auto'.
 ;WindowPlacement=default

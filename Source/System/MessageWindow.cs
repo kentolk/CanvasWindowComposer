@@ -20,6 +20,9 @@ internal sealed class MessageWindow : NativeWindow, IDisposable
     private const int HOTKEY_NAV_A = 56;
     private const int HOTKEY_NAV_S = 57;
     private const int HOTKEY_NAV_D = 58;
+    // Ctrl+Alt+E toggles edge pan (cursor-at-screen-edge canvas panning).
+    // Id 59: every lower id is taken, and retired id 25 stays unassigned.
+    private const int HOTKEY_TOGGLE_CURSOR_PAN = 59;
 
     // Working spaces, three families of five (slots 1-5), ids contiguous:
     // Shift+Alt+1-5 teleport the camera, Ctrl+Alt+1-5 moves the focused
@@ -32,12 +35,9 @@ internal sealed class MessageWindow : NativeWindow, IDisposable
     // Alt+M FitWindow. Id 24: the working-space families occupy 9-23.
     private const int HOTKEY_FIT = 24;
 
-    // Ctrl+Alt+F pseudo-fullscreen (id 25) and Shift+Ctrl+Alt+Arrow nudge
-    // (ids 26-29). Ctrl+Alt rather than Alt+F for pseudo-fullscreen because
-    // Alt+F is the File-menu mnemonic in most Windows apps and a global
-    // registration would steal it everywhere; Shift+Ctrl+Alt+Arrow for nudge
-    // because Ctrl+Alt+Arrow already belongs to window navigation.
-    private const int HOTKEY_PSEUDO_FULLSCREEN = 25;
+    // Shift+Ctrl+Alt+Arrow nudge (ids 26-29). Shift+Ctrl+Alt because
+    // Ctrl+Alt+Arrow already belongs to window navigation. Id 25 is retired
+    // (was pseudo-fullscreen, removed as a duplicate of Alt+M).
     private const int HOTKEY_NUDGE_LEFT = 26;
     private const int HOTKEY_NUDGE_RIGHT = 27;
     private const int HOTKEY_NUDGE_UP = 28;
@@ -58,7 +58,7 @@ internal sealed class MessageWindow : NativeWindow, IDisposable
     private const uint VK_D = 0x44;
     private const uint VK_Q = 0x51;
     private const uint VK_M = 0x4D;
-    private const uint VK_F = 0x46;
+    private const uint VK_E = 0x45;
     private const uint VK_ESCAPE = 0x1B;
     private const uint VK_LEFT = 0x25;
     private const uint VK_UP = 0x26;
@@ -100,8 +100,8 @@ internal sealed class MessageWindow : NativeWindow, IDisposable
     private Action? _onFitWindowHotkey;
     private bool _fitRegistered;
 
-    private Action? _onPseudoFullscreen;
-    private bool _pfsRegistered;
+    private Action? _onToggleCursorPan;
+    private bool _cursorPanRegistered;
 
     private Action<NavDirection>? _onNudge;
     private bool _nudgeRegistered;
@@ -166,16 +166,17 @@ internal sealed class MessageWindow : NativeWindow, IDisposable
     }
 
     /// <summary>
-    /// Point the Ctrl+Alt+F pseudo-fullscreen hotkey at the given callback.
-    /// A null callback releases it. Ctrl+Alt rather than Alt+F because Alt+F
-    /// is the File-menu mnemonic in most Windows apps.
+    /// Point the Ctrl+Alt+E edge-pan toggle hotkey at the given callback.
+    /// A null callback releases it. Registered unconditionally so the feature
+    /// can always be switched back on; Ctrl+Alt matches the other canvas
+    /// bindings (navigation, grid, spaces).
     /// </summary>
-    public void RegisterPseudoFullscreenHandler(Action? onPseudoFullscreen)
+    public void RegisterCursorPanHandler(Action? onToggleCursorPan)
     {
-        _onPseudoFullscreen = onPseudoFullscreen;
+        _onToggleCursorPan = onToggleCursorPan;
         const HOT_KEY_MODIFIERS modifiers =
             HOT_KEY_MODIFIERS.MOD_CONTROL | HOT_KEY_MODIFIERS.MOD_ALT | HOT_KEY_MODIFIERS.MOD_NOREPEAT;
-        _pfsRegistered = ApplyHotkey(_pfsRegistered, onPseudoFullscreen != null, HOTKEY_PSEUDO_FULLSCREEN, modifiers, VK_F);
+        _cursorPanRegistered = ApplyHotkey(_cursorPanRegistered, onToggleCursorPan != null, HOTKEY_TOGGLE_CURSOR_PAN, modifiers, VK_E);
     }
 
     /// <summary>
@@ -453,8 +454,8 @@ internal sealed class MessageWindow : NativeWindow, IDisposable
                 case HOTKEY_FIT:
                     _onFitWindowHotkey?.Invoke();
                     return;
-                case HOTKEY_PSEUDO_FULLSCREEN:
-                    _onPseudoFullscreen?.Invoke();
+                case HOTKEY_TOGGLE_CURSOR_PAN:
+                    _onToggleCursorPan?.Invoke();
                     return;
                 case HOTKEY_NUDGE_LEFT:
                     _onNudge?.Invoke(NavDirection.Left);
@@ -519,8 +520,8 @@ internal sealed class MessageWindow : NativeWindow, IDisposable
             PInvoke.UnregisterHotKey((HWND)Handle, HOTKEY_CLOSE_F15);
         if (_fitRegistered)
             PInvoke.UnregisterHotKey((HWND)Handle, HOTKEY_FIT);
-        if (_pfsRegistered)
-            PInvoke.UnregisterHotKey((HWND)Handle, HOTKEY_PSEUDO_FULLSCREEN);
+        if (_cursorPanRegistered)
+            PInvoke.UnregisterHotKey((HWND)Handle, HOTKEY_TOGGLE_CURSOR_PAN);
         if (_nudgeRegistered)
             RegisterNudgeHandlers(null);
         RegisterBookmarkHandlers(null, null, null);

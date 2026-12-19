@@ -54,8 +54,8 @@ internal interface IInputRouter
     /// </summary>
     event Action<int, int>? FillFreeSpaceRequested;
 
-    /// <summary>Ctrl+Alt+F: pseudo-fullscreen the front-most tracked window.</summary>
-    event Action? PseudoFullscreenHotkey;
+    /// <summary>Ctrl+Alt+E: toggle edge pan (cursor-at-screen-edge canvas panning).</summary>
+    event Action? ToggleCursorPanHotkey;
 
     /// <summary>Shift+Ctrl+Alt+Arrow: nudge the front-most tracked window.</summary>
     event Action<NavDirection>? NudgeRequested;
