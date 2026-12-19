@@ -1141,9 +1141,12 @@ internal sealed class OverviewManager : IDisposable, IOverviewController
     }
 
     /// <summary>
-    /// Click-selection: activate the window and close the overview. A
-    /// hold-dive still in flight is cancelled first, so releasing Alt+Q
-    /// cannot dive again into the window that was just selected.
+    /// Click-selection: activate the window, fly the camera to it, and close
+    /// the overview when the flight lands. A hold-dive still in flight is
+    /// cancelled first, so releasing Alt+Q cannot dive again into the window
+    /// that was just selected. Selection alone left the camera behind
+    /// («окно выбирается, но камера не летит к нему», user report) — the
+    /// click flies now, on the same anchored run a dive commit uses.
     /// </summary>
     private void SelectWindow(int index)
     {
@@ -1154,6 +1157,32 @@ internal sealed class OverviewManager : IDisposable, IOverviewController
             _holdDive.Cancel();
 
         PInvoke.SetForegroundWindow((HWND)hWnd);
+
+        if (CurrentMode == OverviewMode.Zooming)
+        {
+            WorldRect world = _windows.Windows[index].World;
+            double centerX = world.X + world.W / 2.0;
+            double centerY = world.Y + world.H / 2.0;
+
+            if (Math.Abs(_camera.Zoom - 1.0) < 1e-9)
+            {
+                // The anchored run is a no-op when the target zoom already
+                // equals the current one (ZoomAnimationAnchor.Start early-
+                // returns): snap the view onto the window instead of closing
+                // blind with the camera unmoved.
+                _camera.CenterOnWorld(centerX, centerY, world.W, world.H);
+                foreach (var p in _passes)
+                    p.Grid?.UpdateCamera(_camera.X, _camera.Y, _camera.Zoom);
+                SyncMarkerProjection();
+                _thumbnails.Reconcile();
+            }
+            else
+            {
+                StartDiveZoom(1.0, centerX, centerY);
+                _closeAfterDiveZoom = true;
+            }
+            return;
+        }
 
         if (CurrentMode != OverviewMode.Hidden)
             TransitionTo(OverviewMode.Hidden);
