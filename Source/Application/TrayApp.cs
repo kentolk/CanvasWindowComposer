@@ -49,7 +49,6 @@ internal sealed class TrayApp : ApplicationContext
     private readonly TrackedWindowMetadata _windowMetadata;
     private readonly ClusterGroupStore _clusterGroups;
     private readonly FocusPulseService _focusPulse;
-    private readonly AntiOverlapService _antiOverlap;
     private readonly TabStackService _tabStack;
     private readonly TabStripOverlay _tabStrip;
     private readonly WindowShadeService _shade;
@@ -99,10 +98,6 @@ internal sealed class TrayApp : ApplicationContext
         // Window Shade (step 21, experimental): regions stay owned by the
         // window manager, so the shade strip and greedy draw never fight.
         _shade = new WindowShadeService(_canvas, _wm, winApi, _input, _config, windowMetadata);
-        // Anti-overlap (step 12): pushed neighbours aside after a window lands;
-        // built next to the window manager it commits through.
-        _antiOverlap = new AntiOverlapService(_canvas, _wm, _config, windowMetadata,
-            skipWindow: _tabStack.IsStackedWindow);
         // Audio highlight (step 17): the session monitor and the highlight
         // service exist before the overview and the minimap because both of
         // those consume the service; EcoQoS consumes the raw monitor.
@@ -126,12 +121,7 @@ internal sealed class TrayApp : ApplicationContext
         // window, so they are constructed right after it.
         _portal = new PortalManager(_canvas, _wm, winApi, _screens, _input, _navigator);
         _gestures = new WindowGestureCoordinator(_canvas, _wm, _input, windowMetadata, rulesStore, winApi, _screens,
-            groups: _clusterGroups, pushOverlapLive: _antiOverlap.NotifyLanded);
-        // Anti-overlap listens where windows land: gesture release (Alt+LMB
-        // drag / Alt+RMB resize) and the Alt+M fit; window discovery reaches
-        // it through the WindowManager.WindowRegistered subscription.
-        _gestures.GestureCompleted += _antiOverlap.NotifyLanded;
-        _navigator.FitApplied += _antiOverlap.NotifyLanded;
+            groups: _clusterGroups);
         // Tab stacks sync the shared rect at the same landing points; the
         // Ctrl-drop event turns a drag-onto-a-window into a stack change.
         _gestures.GestureCompleted += _tabStack.OnWindowLanded;
@@ -766,7 +756,6 @@ internal sealed class TrayApp : ApplicationContext
         // Shade dies next: its guaranteed ExpandAll still needs the window
         // manager alive to clear the regions.
         SafeShutdown("shade", () => _shade.Dispose());
-        SafeShutdown("antiOverlap", () => _antiOverlap.Dispose());
         SafeShutdown("gestures", () => _gestures.Dispose());
         SafeShutdown("foreground", () => _foreground.Dispose());
         SafeShutdown("input", () => _input.Dispose());

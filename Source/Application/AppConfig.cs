@@ -225,16 +225,6 @@ internal interface IAppConfig
     string FocusPulseColor { get; }
 
     /// <summary>
-    /// Anti-overlap (step 12): while on, a window that lands on top of
-    /// others (drag/resize release, Alt+M fit or a newly discovered window)
-    /// softly pushes the overlapping neighbours aside along the shortest
-    /// axis, and Shift pressed mid-drag of a taken window plows the
-    /// neighbours aside live while the drag runs. On by default; persisted
-    /// as EnableAntiOverlap= in config.ini.
-    /// </summary>
-    bool EnableAntiOverlap { get; }
-
-    /// <summary>
     /// Tab stacks (step 13): while on, Ctrl-dropping one window onto another
     /// groups them into a stack — a strip above the active tab switches
     /// members (wheel / Ctrl+Alt+PageDown / detach button) and every member
@@ -259,13 +249,6 @@ internal interface IAppConfig
     /// Persisted as ShadeStripHeightPx= in config.ini.
     /// </summary>
     int ShadeStripHeightPx { get; }
-
-    /// <summary>
-    /// Anti-overlap (step 12): the clearance kept between the pushed window
-    /// and its neighbour, in screen pixels; clamped to 0-50. Default 5.
-    /// Persisted as AntiOverlapGapPx= in config.ini.
-    /// </summary>
-    int AntiOverlapGapPx { get; }
 
     void SetEnableEcoQos(bool value);
 
@@ -450,8 +433,6 @@ internal sealed class AppConfig : IAppConfig, IDisposable
     public int FocusPulseDurationMs { get; private set; } = 500;
     public double FocusPulseMaxAlpha { get; private set; } = 0.25;
     public string FocusPulseColor { get; private set; } = "#8AB4F8";
-    public bool EnableAntiOverlap { get; private set; } = true;
-    public int AntiOverlapGapPx { get; private set; } = 5;
     public bool EnableTabStacks { get; private set; } = true;
     public bool EnableWindowShade { get; private set; }
     public int ShadeStripHeightPx { get; private set; } = 34;
@@ -541,9 +522,6 @@ internal sealed class AppConfig : IAppConfig, IDisposable
         FocusPulseMaxAlpha = Math.Clamp(GetDouble(values, "FocusPulseMaxAlpha", defaultValue: 0.25), 0.05, 1.0);
         FocusPulseColor = values.TryGetValue("FocusPulseColor", out string? pulseColor)
             ? pulseColor.Trim() : "#8AB4F8";
-        EnableAntiOverlap = GetBool(values, "EnableAntiOverlap", defaultValue: true);
-        AntiOverlapGapPx = GetInt(values, "AntiOverlapGapPx",
-            defaultValue: 5, min: 0, max: 50);
         EnableTabStacks = GetBool(values, "EnableTabStacks", defaultValue: true);
         EnableWindowShade = GetBool(values, "EnableWindowShade", defaultValue: true);
         ShadeStripHeightPx = GetInt(values, "ShadeStripHeightPx",
@@ -925,15 +903,6 @@ internal sealed class AppConfig : IAppConfig, IDisposable
 ;FocusPulseDurationMs=500
 ;FocusPulseMaxAlpha=0.25
 ;FocusPulseColor=#8AB4F8
-
-; Anti-overlap (step 12): while on, a window that lands on top of others
-; (drag/resize release, Alt+M fit, or a newly discovered window) softly
-; pushes the overlapping neighbours aside along the shortest axis. Gap is
-; the clearance kept, in screen pixels (0-50, default 5). Shift pressed
-; mid-drag of an already-taken window plows the neighbours aside live.
-; On by default. Hot reload applies.
-;EnableAntiOverlap=true
-;AntiOverlapGapPx=5
 
 ; Tab stacks (step 13): while on, Ctrl-dropping one window onto another
 ; groups them into a stack. A strip above the active tab switches members

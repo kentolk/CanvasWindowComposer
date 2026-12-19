@@ -21,7 +21,6 @@ public class WindowGestureCoordinatorTests : IDisposable
     private readonly WindowGestureCoordinator _coordinator;
     private bool _shiftPressed;
     private bool _ctrlPressed;
-    private readonly List<IntPtr> _plowCalls = new();
 
     public WindowGestureCoordinatorTests()
     {
@@ -31,8 +30,7 @@ public class WindowGestureCoordinatorTests : IDisposable
             rules: _rules, metadata: _metadata);
         _coordinator = new WindowGestureCoordinator(
             _canvas, _wm, _input, _metadata, _rules, _api, _screens, () => _shiftPressed,
-            groups: _groups, isCtrlPressed: () => _ctrlPressed,
-            pushOverlapLive: _plowCalls.Add);
+            groups: _groups, isCtrlPressed: () => _ctrlPressed);
     }
 
     public void Dispose()
@@ -165,40 +163,6 @@ public class WindowGestureCoordinatorTests : IDisposable
 
         Assert.Equal(150, _api.Windows[root].X);
         Assert.Equal(305, _api.Windows[member].X);
-    }
-
-    // ==================== Anti-overlap plow (step 12 rework) ====================
-
-    [Fact]
-    public void ShiftPressedMidDrag_ArmsTheAntiOverlapPlow()
-    {
-        IntPtr hWnd = AddTrackedWindow(100, 100, 200, 100);
-        _api.HitTest = (_, _) => hWnd;
-
-        Assert.True(_input.AltLeftDownFilter!(150, 150));
-        _input.RaiseWindowGestureMoved(160, 150);
-        Assert.Empty(_plowCalls); // Shift not down yet — no plow
-
-        _shiftPressed = true;
-        _input.RaiseWindowGestureMoved(170, 150);
-        Assert.Equal(new[] { hWnd }, _plowCalls); // one live push per moved frame
-        _input.RaiseWindowGestureEnded();
-    }
-
-    [Fact]
-    public void ShiftHeldAtGrab_SingleWindowDragNeverArmsThePlow()
-    {
-        // Shift at grab time is the BFS cluster gesture; the plow only arms
-        // when Shift goes down over an already-taken window.
-        IntPtr hWnd = AddTrackedWindow(100, 100, 200, 100);
-        _api.HitTest = (_, _) => hWnd;
-        _shiftPressed = true;
-
-        Assert.True(_input.AltLeftDownFilter!(150, 150));
-        _input.RaiseWindowGestureMoved(160, 150);
-        _input.RaiseWindowGestureEnded();
-
-        Assert.Empty(_plowCalls);
     }
 
     [Fact]

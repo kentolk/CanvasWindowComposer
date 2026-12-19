@@ -23,7 +23,6 @@ internal sealed class WindowGestureCoordinator : IDisposable
     private readonly Func<bool> _isShiftPressed;
     private readonly Func<bool> _isCtrlPressed;
     private readonly ClusterGroupStore? _groups;
-    private readonly Action<IntPtr>? _pushOverlapLive;
     private readonly WindowGestureController _controller = new();
 
     private IntPtr _target;
@@ -34,8 +33,7 @@ internal sealed class WindowGestureCoordinator : IDisposable
     private readonly HashSet<IntPtr> _clusterHwnds = new();
     private readonly Dictionary<IntPtr, WindowRect> _clusterOriginalRects = new();
     private IReadOnlyList<ClusterWindow> _gestureWindows = Array.Empty<ClusterWindow>();
-    // Shift held AT grab time picks the BFS cluster gesture; the anti-overlap
-    // plow only arms when Shift goes down mid-drag of an already-taken window.
+    // Shift held AT grab time picks the BFS cluster gesture.
     private bool _shiftAtGrab;
 
     public WindowGestureCoordinator(
@@ -48,8 +46,7 @@ internal sealed class WindowGestureCoordinator : IDisposable
         IScreens screens,
         Func<bool>? isShiftPressed = null,
         ClusterGroupStore? groups = null,
-        Func<bool>? isCtrlPressed = null,
-        Action<IntPtr>? pushOverlapLive = null)
+        Func<bool>? isCtrlPressed = null)
     {
         _canvas = canvas;
         _wm = wm;
@@ -59,7 +56,6 @@ internal sealed class WindowGestureCoordinator : IDisposable
         _win32 = win32;
         _screens = screens;
         _groups = groups;
-        _pushOverlapLive = pushOverlapLive;
         _isShiftPressed = isShiftPressed ?? (() => (PInvoke.GetAsyncKeyState(0x10) & 0x8000) != 0);
         _isCtrlPressed = isCtrlPressed ?? (() => (PInvoke.GetAsyncKeyState(0x11) & 0x8000) != 0);
 
@@ -247,14 +243,6 @@ internal sealed class WindowGestureCoordinator : IDisposable
         _lastApplied = rect.Value;
         _canvas.SetWindowFromScreen(_target, rect.Value.X, rect.Value.Y, rect.Value.W, rect.Value.H);
         CommitRealWindow(_target, _resizing || sizeChanged);
-
-        // Anti-overlap plow (step 12 rework): Shift pressed mid-drag of an
-        // already-taken single window pushes the overlapping neighbours aside
-        // while the drag runs. Shift held AT grab time is the BFS cluster
-        // gesture and never arms this.
-        if (!_resizing && _clusterHwnds.Count <= 1 && !_shiftAtGrab &&
-            _isShiftPressed() && _pushOverlapLive is not null)
-            _pushOverlapLive(_target);
     }
 
     /// <summary>
