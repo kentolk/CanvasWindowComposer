@@ -292,6 +292,33 @@ public class CanvasNavigatorTests
         Assert.Equal(new WindowRect(100, 100, 300, 200), h.Canvas.WorldToScreen(h.Canvas.Windows[(IntPtr)7]));
     }
 
+    // ============ Ctrl+Alt+WASD: jump to the neighbour window ============
+
+    [Fact]
+    public void NavigateToWindow_WithNeighbourInTheCone_StartsAGlideInsteadOfAStep()
+    {
+        using var h = new GestureHarness();
+        h.Canvas.SetWindow((IntPtr)1, 3000, 0, 800, 600);
+        h.Canvas.SetCamera(0, 0);
+
+        h.Input.RaiseNavigateToWindowHotkey(NavDirection.Right);
+
+        // A flight, not the fixed camera step: the glide needs frames the
+        // harness never ticks, so the camera must still sit at the origin.
+        Assert.Equal(0, h.Canvas.CamX);
+    }
+
+    [Fact]
+    public void NavigateToWindow_WithNothingInThatDirection_FallsBackToTheCameraStep()
+    {
+        using var h = new GestureHarness();
+        h.Canvas.SetCamera(0, 0);
+
+        h.Input.RaiseNavigateToWindowHotkey(NavDirection.Right);
+
+        Assert.Equal(40, h.Canvas.CamX);
+    }
+
     [Fact]
     public void SnapStop_RightMovesFrontWindowToNextFivePixelGap()
     {

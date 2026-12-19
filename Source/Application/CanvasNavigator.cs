@@ -5,8 +5,9 @@ using System.Windows.Forms;
 namespace CanvasDesktop;
 
 /// <summary>
-/// Ctrl+Alt+Arrow/WASD to shift the camera a fixed step in the pressed
-/// direction, Ctrl+Alt+G to lay the canvas out in a grid.
+/// Ctrl+Alt+Arrow shifts the camera a fixed step in the pressed direction,
+/// Ctrl+Alt+WASD flies to the neighbour window that way (step fallback when
+/// nothing is there), Ctrl+Alt+G lays the canvas out in a grid.
 ///
 /// Owns the frame timer that drives <see cref="CameraAnimator"/> for the
 /// centring flights (portal double-click, off-screen recentre). Panning
@@ -103,6 +104,7 @@ internal sealed class CanvasNavigator : IDisposable
 
 
         input.NavigateHotkey += OnNavigate;
+        input.NavigateToWindowHotkey += OnNavigateToWindow;
         input.ArrangeGridHotkey += OnArrangeGrid;
         input.CenterRequested += OnCenterRequested;
         input.FitWindowHotkey += OnFitWindow;
@@ -460,6 +462,30 @@ internal sealed class CanvasNavigator : IDisposable
         Navigate(direction);
     }
 
+    private void OnNavigateToWindow(NavDirection direction)
+    {
+        NavigateToWindow(direction);
+    }
+
+    /// <summary>
+    /// Ctrl+Alt+WASD: glide the camera to the neighbour window in
+    /// <paramref name="direction"/> (the same spatial pick edge navigation
+    /// uses — forward half-plane, alignment cone, nearest by score). With no
+    /// window that way the press degrades to the plain camera step instead of
+    /// doing nothing.
+    /// </summary>
+    public void NavigateToWindow(NavDirection direction)
+    {
+        NavTarget? target = CanvasNavigation.FindNextTarget(_canvas, _screens, direction, _metadata);
+        if (target is { IsAnchor: false } t && t.HWnd != IntPtr.Zero)
+        {
+            FlyToWindow(t.HWnd);
+            return;
+        }
+
+        Navigate(direction);
+    }
+
     /// <summary>
     /// Directional navigation (Ctrl+Alt+arrows / WASD): move the camera by a
     /// fixed step of screen pixels in <paramref name="direction"/> and commit,
@@ -542,6 +568,7 @@ internal sealed class CanvasNavigator : IDisposable
     public void Dispose()
     {
         _input.NavigateHotkey -= OnNavigate;
+        _input.NavigateToWindowHotkey -= OnNavigateToWindow;
         _input.ArrangeGridHotkey -= OnArrangeGrid;
         _input.CenterRequested -= OnCenterRequested;
         _input.FitWindowHotkey -= OnFitWindow;

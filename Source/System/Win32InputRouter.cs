@@ -57,6 +57,7 @@ internal sealed class Win32InputRouter : IInputRouter, IDisposable
     public event Action? OverviewHotkey;
     public event Action? CloseWindowHotkey;
     public event Action<NavDirection>? NavigateHotkey;
+    public event Action<NavDirection>? NavigateToWindowHotkey;
     public event Action? ArrangeGridHotkey;
     public event Action? FitWindowHotkey;
     public event Action<int, int>? FillFreeSpaceRequested;
@@ -149,8 +150,9 @@ internal sealed class Win32InputRouter : IInputRouter, IDisposable
 
         _msgWindow = new MessageWindow();
         _msgWindow.RegisterNavigationHandlers(
-            onNavigate:    d => NavigateHotkey?.Invoke(d),
-            onArrangeGrid: () => ArrangeGridHotkey?.Invoke());
+            onNavigate:          d => NavigateHotkey?.Invoke(d),
+            onArrangeGrid:       () => ArrangeGridHotkey?.Invoke(),
+            onNavigateToWindow:  d => NavigateToWindowHotkey?.Invoke(d));
         _msgWindow.RegisterWorkspaceHandlers(
             onTeleport:    slot => WorkspaceTeleport?.Invoke(slot),
             onMoveWindow:  slot => WorkspaceMoveWindow?.Invoke(slot),

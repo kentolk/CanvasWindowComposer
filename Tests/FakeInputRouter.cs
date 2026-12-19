@@ -14,6 +14,7 @@ internal sealed class FakeInputRouter : IInputRouter
     public event Action? OverviewHotkey;
     public event Action? CloseWindowHotkey;
     public event Action<NavDirection>? NavigateHotkey;
+    public event Action<NavDirection>? NavigateToWindowHotkey;
     public event Action? ArrangeGridHotkey;
     public event Action? FitWindowHotkey;
     public event Action<int, int>? FillFreeSpaceRequested;
@@ -216,6 +217,11 @@ internal sealed class FakeInputRouter : IInputRouter
     public void RaiseNavigateHotkey(NavDirection direction)
     {
         NavigateHotkey?.Invoke(direction);
+    }
+
+    public void RaiseNavigateToWindowHotkey(NavDirection direction)
+    {
+        NavigateToWindowHotkey?.Invoke(direction);
     }
 
     public void RaiseArrangeGridHotkey()

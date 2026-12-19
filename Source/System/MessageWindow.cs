@@ -99,6 +99,7 @@ internal sealed class MessageWindow : NativeWindow, IDisposable
     private Action? _onEscHotkey;
     private bool _escRegistered;
     private Action<NavDirection>? _onNavigate;
+    private Action<NavDirection>? _onNavigateToWindow;
     private Action? _onArrangeGrid;
     private bool _navRegistered;
 
@@ -311,8 +312,11 @@ internal sealed class MessageWindow : NativeWindow, IDisposable
 
 
     /// <summary>
-    /// Register the canvas navigation hotkeys: Ctrl+Alt+Arrow or WASD to step
-    /// between windows, Ctrl+Alt+G to arrange the grid.
+    /// Register the canvas navigation hotkeys: Ctrl+Alt+Arrow steps the camera
+    /// (<paramref name="onNavigate"/>), Ctrl+Alt+WASD jumps to the neighbour
+    /// window in that direction (<paramref name="onNavigateToWindow"/>, falling
+    /// back to <paramref name="onNavigate"/> when null), Ctrl+Alt+G arranges
+    /// the grid.
     ///
     /// Ctrl+Alt rather than the more obvious Win+Arrow because the shell owns
     /// Win+Arrow for Snap and RegisterHotKey fails with
@@ -321,9 +325,11 @@ internal sealed class MessageWindow : NativeWindow, IDisposable
     /// would break Snap system-wide and put every keystroke through our UI
     /// thread - not worth it for a binding.
     /// </summary>
-    public void RegisterNavigationHandlers(Action<NavDirection>? onNavigate, Action? onArrangeGrid)
+    public void RegisterNavigationHandlers(Action<NavDirection>? onNavigate, Action? onArrangeGrid,
+        Action<NavDirection>? onNavigateToWindow = null)
     {
         _onNavigate = onNavigate;
+        _onNavigateToWindow = onNavigateToWindow;
         _onArrangeGrid = onArrangeGrid;
 
         bool wanted = onNavigate != null || onArrangeGrid != null;
@@ -504,7 +510,7 @@ internal sealed class MessageWindow : NativeWindow, IDisposable
         {
             if (TryGetWasdNavigationDirection(m.WParam.ToInt32(), out NavDirection wasdDirection))
             {
-                _onNavigate?.Invoke(wasdDirection);
+                (_onNavigateToWindow ?? _onNavigate)?.Invoke(wasdDirection);
                 return;
             }
 

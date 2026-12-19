@@ -39,8 +39,11 @@ internal interface IInputRouter
     /// </summary>
     event Action? CloseWindowHotkey;
 
-    /// <summary>Ctrl+Alt+Arrow or WASD: jump the camera to the neighbouring window.</summary>
+    /// <summary>Ctrl+Alt+Arrow: step the camera by a fixed distance.</summary>
     event Action<NavDirection>? NavigateHotkey;
+
+    /// <summary>Ctrl+Alt+WASD: jump the camera to the neighbour window in that direction.</summary>
+    event Action<NavDirection>? NavigateToWindowHotkey;
 
     /// <summary>Ctrl+Alt+G: lay the canvas out in a grid.</summary>
     event Action? ArrangeGridHotkey;
