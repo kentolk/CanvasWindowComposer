@@ -412,14 +412,17 @@ internal sealed class Win32InputRouter : IInputRouter, IDisposable
     /// <summary>
     /// Detects the global Alt+LMB drag / Alt+RMB resize gestures. The button
     /// down is consumed (hook blocks it) only when the coordinator's filter
-    /// accepts the gesture; moves and ups pass through untouched.
+    /// accepts the gesture; moves and ups pass through untouched. Shift and
+    /// Ctrl may accompany Alt: the coordinator reads them at grab time
+    /// (Shift = BFS cluster, Ctrl = single window), the gate only requires
+    /// that Alt is down and no other gesture-taking key replaced it.
     /// </summary>
     private bool HandleGestureMessage(uint msg)
     {
         switch (msg)
         {
             case PInvoke.WM_LBUTTONDOWN:
-                if (IsAltOnlyDown() && AltLeftDownFilter?.Invoke(CursorX(), CursorY()) == true)
+                if (IsAltDown() && AltLeftDownFilter?.Invoke(CursorX(), CursorY()) == true)
                 {
                     _gestureButton = GestureLeft;
                     return true;
@@ -427,7 +430,7 @@ internal sealed class Win32InputRouter : IInputRouter, IDisposable
                 return false;
 
             case PInvoke.WM_RBUTTONDOWN:
-                if (IsAltOnlyDown() && AltRightDownFilter?.Invoke(CursorX(), CursorY()) == true)
+                if (IsAltDown() && AltRightDownFilter?.Invoke(CursorX(), CursorY()) == true)
                 {
                     _gestureButton = GestureRight;
                     return true;
@@ -460,8 +463,7 @@ internal sealed class Win32InputRouter : IInputRouter, IDisposable
         }
     }
 
-    private static bool IsAltOnlyDown() =>
-        IsModifierDown(VK_MENU) && !IsModifierDown(VK_CONTROL) && !IsModifierDown(VK_SHIFT);
+    private static bool IsAltDown() => IsModifierDown(VK_MENU);
 
     private static int CursorX()
     {

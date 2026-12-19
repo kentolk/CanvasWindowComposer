@@ -145,7 +145,7 @@ public class AppConfigTests
         Assert.False(config.EnableAntiOverlap);
         Assert.Equal(5, config.AntiOverlapGapPx);
         Assert.False(config.EnableTabStacks);
-        Assert.False(config.EnableWindowShade);
+        Assert.True(config.EnableWindowShade);
         Assert.Equal(34, config.ShadeStripHeightPx);
     }
 

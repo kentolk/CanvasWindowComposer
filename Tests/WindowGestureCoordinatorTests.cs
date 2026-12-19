@@ -109,6 +109,62 @@ public class WindowGestureCoordinatorTests : IDisposable
     }
 
     [Fact]
+    public void PlainAltLeftDrag_SnappedNeighbourTravelsAlong()
+    {
+        // Snap-to-neighbour IS the cluster of two (step 11 rework): no Shift
+        // and no manual group — the 5px-gap neighbour simply rides along.
+        IntPtr root = AddTrackedWindow(100, 100, 200, 100);
+        IntPtr member = (IntPtr)43;
+        _api.AddWindow(member, 305, 100, 200, 100, 1, ThickFrame);
+        _wm.RegisterWindow(member);
+        _api.HitTest = (_, _) => root;
+
+        Assert.True(_input.AltLeftDownFilter!(150, 150));
+        _input.RaiseWindowGestureMoved(160, 150);
+        _input.RaiseWindowGestureEnded();
+
+        Assert.Equal(110, _api.Windows[root].X);
+        Assert.Equal(315, _api.Windows[member].X);
+    }
+
+    [Fact]
+    public void PlainAltLeftDrag_MovedApartWindowsStaySeparate()
+    {
+        IntPtr root = AddTrackedWindow(100, 100, 200, 100);
+        IntPtr far = (IntPtr)43;
+        _api.AddWindow(far, 600, 100, 200, 100, 1, ThickFrame);
+        _wm.RegisterWindow(far);
+        _api.HitTest = (_, _) => root;
+
+        Assert.True(_input.AltLeftDownFilter!(150, 150));
+        _input.RaiseWindowGestureMoved(160, 150);
+        _input.RaiseWindowGestureEnded();
+
+        Assert.Equal(110, _api.Windows[root].X);
+        Assert.Equal(600, _api.Windows[far].X);
+    }
+
+    [Fact]
+    public void CtrlAltLeftDrag_MovesOnlyTheGrabbedWindowOutOfTheCluster()
+    {
+        IntPtr root = AddTrackedWindow(100, 100, 200, 100);
+        IntPtr member = (IntPtr)43;
+        _api.AddWindow(member, 305, 100, 200, 100, 1, ThickFrame);
+        _wm.RegisterWindow(member);
+        _api.HitTest = (_, _) => root;
+        _ctrlPressed = true;
+
+        Assert.True(_input.AltLeftDownFilter!(150, 150));
+        // Farther than the 20px snap threshold, so the lone window does not
+        // get pulled back onto its neighbour on the way out.
+        _input.RaiseWindowGestureMoved(200, 150);
+        _input.RaiseWindowGestureEnded();
+
+        Assert.Equal(150, _api.Windows[root].X);
+        Assert.Equal(305, _api.Windows[member].X);
+    }
+
+    [Fact]
     public void BookmarkJumpDuringClusterDragMovesAllMembersAlongWithCamera()
     {
         IntPtr root = AddTrackedWindow(100, 100, 200, 100);

@@ -235,8 +235,9 @@ internal interface IAppConfig
     /// <summary>
     /// Window Shade (step 21, experimental): while on, a window can be
     /// clipped to a thin top strip (ShadeStripHeightPx) WITHOUT resizing,
-    /// with a compact plate floating over the strip. Off by default.
-    /// Persisted as EnableWindowShade= in config.ini.
+    /// with a compact plate floating over the strip. On by default; the tray
+    /// "Window Shade" submenu shades/expands. Persisted as
+    /// EnableWindowShade= in config.ini.
     /// </summary>
     bool EnableWindowShade { get; }
 
@@ -523,7 +524,7 @@ internal sealed class AppConfig : IAppConfig, IDisposable
         AntiOverlapGapPx = GetInt(values, "AntiOverlapGapPx",
             defaultValue: 5, min: 0, max: 50);
         EnableTabStacks = GetBool(values, "EnableTabStacks", defaultValue: false);
-        EnableWindowShade = GetBool(values, "EnableWindowShade", defaultValue: false);
+        EnableWindowShade = GetBool(values, "EnableWindowShade", defaultValue: true);
         ShadeStripHeightPx = GetInt(values, "ShadeStripHeightPx",
             defaultValue: 34, min: 0, max: 200);
         EnableIpc = GetBool(values, "EnableIpc", defaultValue: true);
@@ -899,8 +900,8 @@ internal sealed class AppConfig : IAppConfig, IDisposable
 ; to a thin top strip of ShadeStripHeightPx pixels without being resized,
 ; with a compact title/icon plate floating over the strip. Some apps
 ; (Electron, WinUI3, browsers) refuse to paint below their own minimum.
-; Off by default. Hot reload applies.
-;EnableWindowShade=false
+; On by default. Hot reload applies.
+;EnableWindowShade=true
 ;ShadeStripHeightPx=34
 
 ; IPC server: while on, the app listens on the CanvasDesktop named pipe for

@@ -138,16 +138,24 @@ internal sealed class WindowGestureCoordinator : IDisposable
         _clusterHwnds.Clear();
         _clusterOriginalRects.Clear();
         _gestureWindows = CurrentScreenWindows();
-        if (_isShiftPressed())
+        if (_isCtrlPressed())
+        {
+            // Ctrl+Alt+gesture drags the grabbed window alone — the way to
+            // pull one window out of its cluster without dissolving anything.
+            _clusterHwnds.Add(hWnd);
+        }
+        else if (_isShiftPressed())
         {
             foreach (IntPtr member in SnapCluster.FindCluster(_gestureWindows, hWnd))
                 _clusterHwnds.Add(member);
         }
         else if (!TryAddManualGroup(hWnd))
         {
-            // The manual group did not offer a second eligible member — drag
-            // the window on its own.
-            _clusterHwnds.Clear();
+            // No manual group: windows snapped to this one travel with it —
+            // snap-to-neighbour IS the cluster of two (user report step 11).
+            // Moved apart, the pair is no longer a cluster.
+            foreach (IntPtr member in SnapCluster.FindCluster(_gestureWindows, hWnd))
+                _clusterHwnds.Add(member);
         }
         if (_clusterHwnds.Count == 0)
             _clusterHwnds.Add(hWnd);
