@@ -131,6 +131,20 @@ internal sealed class OverviewManager : IDisposable, IOverviewController
     private const int ZoomAnimTickMs = 16;
     private const int ClickSlopPx = 4;
 
+    // Hold-and-dive (step 15): a long Alt+Q dives the camera into the target
+    // under the cursor. The FSM is pure; WM_HOTKEY gives no key-up, so this
+    // timer polls the physical key state — the same pattern the MRU switcher
+    // and the edge trigger use.
+    private readonly HoldDiveController _holdDive;
+    private readonly Timer _holdDiveTimer;
+    private const int HoldDivePollMs = 30;
+    private const int HoldDiveVkQ = 0x51;
+    private const int HoldDiveVkMenu = 0x10;
+    private const int HoldDiveKeyStateDownBit = 0x8000;
+    private const double HoldDiveBookmarkRadiusPx = 24;
+    private OverviewMode _holdDiveModeAtPress;
+    private double _holdDiveCamX, _holdDiveCamY, _holdDiveZoom;
+
     // RMB hold-to-resize state (virtual-screen coords). Top-left anchored: only
     // W/H change. _resizeTargetHwnd lets a destroyed target cancel the gesture,
     // and survives list rebuilds so the index can be re-resolved after a Refresh.
@@ -166,6 +180,14 @@ internal sealed class OverviewManager : IDisposable, IOverviewController
         _zoomAnimTimer = new Timer { Interval = ZoomAnimTickMs };
         _zoomAnimTimer.Tick += OnZoomAnimTick;
 
+        _holdDive = new HoldDiveController();
+        _holdDive.HoldThresholdReached += OnHoldDiveThreshold;
+        _holdDive.TapReleased += OnHoldDiveTap;
+        _holdDive.DiveCommitted += OnHoldDiveCommitted;
+        _holdDive.DiveCancelled += OnHoldDiveCancelled;
+        _holdDiveTimer = new Timer { Interval = HoldDivePollMs };
+        _holdDiveTimer.Tick += OnHoldDivePoll;
+
         Microsoft.Win32.SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged;
 
 
@@ -181,6 +203,7 @@ internal sealed class OverviewManager : IDisposable, IOverviewController
         // overview list / thumbnails in sync when a tracked window dies mid-zoom
         // (and cancels an in-flight resize whose target was destroyed).
         _input.CloseWindowHotkey += OnCloseWindowHotkey;
+        _input.AltTabStarted += OnHoldDiveAltTab;
         _mainCanvas.WindowRemoved += OnCanvasWindowRemoved;
         _mainCanvas.SnapVisualsChanged += UpdateSnapVisuals;
     }
@@ -1297,6 +1320,220 @@ internal sealed class OverviewManager : IDisposable, IOverviewController
         return new WorldRect { X = x, Y = y, W = w, H = h };
     }
 
+    // ==================== HOLD-AND-DIVE (step 15) ====================
+
+    public bool IsHoldDiveActive { get { return _holdDive.IsActive; } }
+
+    /// <summary>
+    /// Consume an Alt+Q press as the start of a hold-and-dive gesture.
+    /// Returns false when the feature is off — the caller then runs the
+    /// legacy overview toggle. While a gesture is in flight, extra presses
+    /// (Windows auto-repeat never reaches WM_HOTKEY, but a second physical
+    /// tap could) are swallowed.
+    /// </summary>
+    public bool TryBeginHoldAndDive()
+    {
+        if (!_appConfig.EnableHoldAndDive) return false;
+        if (_holdDive.IsActive) return true;
+
+        _holdDiveCamX = _mainCanvas.CamX;
+        _holdDiveCamY = _mainCanvas.CamY;
+        _holdDiveZoom = _mainCanvas.Zoom;
+        _holdDiveModeAtPress = CurrentMode;
+        _holdDive.OnKeyDown(isRepeat: false);
+        _holdDiveTimer.Start();
+        return true;
+    }
+
+    public void CancelHoldAndDive()
+    {
+        _holdDive.Cancel();
+    }
+
+    private void OnHoldDiveAltTab()
+    {
+        CancelHoldAndDive();
+    }
+
+    private void OnHoldDivePoll(object? sender, EventArgs e)
+    {
+        // Alt released: the combo no longer holds, so the gesture is dead —
+        // cancelling also covers the focus-loss case where Q stays pressed.
+        if ((PInvoke.GetAsyncKeyState(HoldDiveVkMenu) & HoldDiveKeyStateDownBit) == 0)
+            _holdDive.Cancel();
+        else if ((PInvoke.GetAsyncKeyState(HoldDiveVkQ) & HoldDiveKeyStateDownBit) == 0)
+            _holdDive.OnKeyUp();
+        else
+            _holdDive.Tick();
+
+        // Safety net: any terminal path (tap, commit, cancel, timeout) leaves
+        // the FSM inactive — never let the poll spin without a gesture.
+        if (!_holdDive.IsActive)
+            _holdDiveTimer.Stop();
+    }
+
+    private void OnHoldDiveThreshold()
+    {
+        // The fly-out: from the desktop, open the overview while the key is
+        // still held; then ease the camera toward the point under the cursor
+        // as visible anticipation of the dive.
+        if (CurrentMode != OverviewMode.Zooming)
+            TransitionTo(OverviewMode.Zooming);
+
+        var pos = Control.MousePosition;
+        var (wx, wy) = _camera.WorldFromVirtual(pos.X, pos.Y);
+        StartDiveZoom(1.0, wx, wy);
+    }
+
+    private void OnHoldDiveTap()
+    {
+        // Short tap: the legacy overview toggle, unchanged.
+        if (CurrentMode == OverviewMode.Zooming)
+            TransitionTo(OverviewMode.Hidden);
+        else
+            TransitionTo(OverviewMode.Zooming);
+    }
+
+    private void OnHoldDiveCommitted()
+    {
+        try
+        {
+            CommitDive();
+        }
+        finally
+        {
+            _holdDive.Complete();
+        }
+    }
+
+    /// <summary>
+    /// Restore the camera (and the overview mode) captured at press time and
+    /// stop any anticipation zoom.
+    /// </summary>
+    private void OnHoldDiveCancelled()
+    {
+        _zoomAnchor.Cancel();
+        _zoomAnimTimer.Stop();
+
+        if (CurrentMode != _holdDiveModeAtPress)
+            TransitionTo(_holdDiveModeAtPress, syncCameraOnClose: false);
+
+        if (_holdDiveModeAtPress == OverviewMode.Hidden)
+        {
+            _mainCanvas.SetView(_holdDiveCamX, _holdDiveCamY, _holdDiveZoom);
+            _mainCanvas.Commit();
+        }
+        else
+        {
+            _camera.SetTo(_holdDiveCamX, _holdDiveCamY, _holdDiveZoom);
+            foreach (var p in _passes)
+                p.Grid?.UpdateCamera(_camera.X, _camera.Y, _camera.Zoom);
+            SyncMarkerProjection();
+            _thumbnails.Reconcile();
+        }
+    }
+
+    /// <summary>
+    /// Pick the target under the cursor at release time and dive into it:
+    /// ghost card first (the existing precedence — a saved ghost rect may
+    /// overlap tracked windows, but the card is the only clickable thing
+    /// there), then a live window, then a bookmark pin, then a working-space
+    /// zone, else the empty spot centred at zoom 1.0. Every camera target
+    /// flies through the shared zoom-anchor animation.
+    /// </summary>
+    private void CommitDive()
+    {
+        if (CurrentMode != OverviewMode.Zooming)
+            TransitionTo(OverviewMode.Zooming);
+        if (_passes.Count == 0) return;
+
+        var pos = Control.MousePosition;
+        var (wx, wy) = _camera.WorldFromVirtual(pos.X, pos.Y);
+
+        int ghostHit = _ghosts.HitTest(wx, wy);
+        if (ghostHit >= 0)
+        {
+            ActivateGhost(ghostHit);
+            return;
+        }
+
+        int hit = _windows.HitTest(wx, wy);
+        if (hit >= 0)
+        {
+            WorldRect world = _windows.Windows[hit].World;
+            StartDiveZoom(1.0, world.X + world.W / 2.0, world.Y + world.H / 2.0);
+            return;
+        }
+
+        double radius = HoldDiveBookmarkRadiusPx / Math.Max(_camera.Zoom, 1e-6);
+        if (TryFindBookmark(wx, wy, radius, out double bx, out double by, out double bzoom))
+        {
+            StartDiveZoom(bzoom, bx, by);
+            return;
+        }
+
+        foreach (var (zx, zy, zw, zh) in WorkingSpaces.CurrentZones(_appConfig))
+        {
+            if (wx >= zx && wx < zx + zw && wy >= zy && wy < zy + zh)
+            {
+                StartDiveZoom(1.0, zx + zw / 2.0, zy + zh / 2.0);
+                return;
+            }
+        }
+
+        StartDiveZoom(1.0, wx, wy);
+    }
+
+    private bool TryFindBookmark(double wx, double wy, double radius,
+        out double x, out double y, out double zoom)
+    {
+        x = y = 0;
+        zoom = 1.0;
+        if (_positions is null) return false;
+
+        foreach (CameraPoint point in _positions.Bookmarks.Values)
+        {
+            double dx = point.X - wx;
+            double dy = point.Y - wy;
+            if (dx * dx + dy * dy <= radius * radius)
+            {
+                x = point.X;
+                y = point.Y;
+                zoom = point.Zoom;
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /// <summary>
+    /// Smoothly zoom toward <paramref name="targetZoom"/> with the anchor
+    /// world point landing centred in the pass under the cursor — the same
+    /// run shape as the step-8.3 click-zoom.
+    /// </summary>
+    private void StartDiveZoom(double targetZoom, double anchorWorldX, double anchorWorldY)
+    {
+        OverviewOverlay? pass = PassUnderCursor() ?? (_passes.Count > 0 ? _passes[0] : null);
+        if (pass is null) return;
+
+        _zoomAnchor.Start(_camera.Zoom, targetZoom, anchorWorldX, anchorWorldY,
+            pass.Width / 2, pass.Height / 2,
+            OverviewCamera.ZoomMin, OverviewCamera.ZoomMax);
+        _zoomAnimTimer.Start();
+    }
+
+    private OverviewOverlay? PassUnderCursor()
+    {
+        var pos = Control.MousePosition;
+        foreach (var p in _passes)
+        {
+            var b = p.Screen.Bounds;
+            if (pos.X >= b.X && pos.X < b.Right && pos.Y >= b.Y && pos.Y < b.Bottom)
+                return p;
+        }
+        return null;
+    }
+
     private void GoToWindow(IntPtr hWnd, WorldRect world)
     {
         if (_mainCanvas.IsCollapsed(hWnd))
@@ -1312,8 +1549,11 @@ internal sealed class OverviewManager : IDisposable, IOverviewController
         Microsoft.Win32.SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
         _appConfig.Changed -= OnConfigChanged;
         _input.CloseWindowHotkey -= OnCloseWindowHotkey;
+        _input.AltTabStarted -= OnHoldDiveAltTab;
         _mainCanvas.WindowRemoved -= OnCanvasWindowRemoved;
         _mainCanvas.SnapVisualsChanged -= UpdateSnapVisuals;
+        _holdDiveTimer.Stop();
+        _holdDiveTimer.Dispose();
 
         if (CurrentMode != OverviewMode.Hidden)
             TransitionTo(OverviewMode.Hidden, syncCameraOnClose: false);

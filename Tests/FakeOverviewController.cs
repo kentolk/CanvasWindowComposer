@@ -16,6 +16,26 @@ internal sealed class FakeOverviewController : IOverviewController
     public List<(int dx, int dy)> RecordedDeltas = new();
     public List<OverviewMode> Transitions = new();
 
+    /// <summary>What TryBeginHoldAndDive answers; false keeps the legacy toggle.</summary>
+    public bool HoldAndDiveConsumes;
+    public int TryBeginHoldAndDiveCalls;
+    public int CancelHoldAndDiveCalls;
+    public bool HoldDiveActive;
+
+    public bool TryBeginHoldAndDive()
+    {
+        TryBeginHoldAndDiveCalls++;
+        return HoldAndDiveConsumes;
+    }
+
+    public void CancelHoldAndDive()
+    {
+        CancelHoldAndDiveCalls++;
+        HoldDiveActive = false;
+    }
+
+    public bool IsHoldDiveActive { get { return HoldDiveActive; } }
+
     public IReadOnlyList<IntPtr> MonitorHandles { get { return Monitors; } }
 
     public void TransitionTo(OverviewMode target, bool syncCameraOnClose = true)

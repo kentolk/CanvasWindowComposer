@@ -72,6 +72,14 @@ internal sealed class OverviewInputs : IDisposable
 
     private void OnEscPressed()
     {
+        // Esc first abandons an in-flight hold-and-dive gesture (step 15);
+        // only when nothing is held does it close the zooming overview.
+        if (_overview.IsHoldDiveActive)
+        {
+            _overview.CancelHoldAndDive();
+            return;
+        }
+
         if (_overview.CurrentMode == OverviewMode.Zooming)
             _overview.TransitionTo(OverviewMode.Hidden);
     }
@@ -91,6 +99,11 @@ internal sealed class OverviewInputs : IDisposable
 
     private void OnOverviewHotkey()
     {
+        // Hold-and-dive (step 15) consumes the press when enabled; the
+        // controller decides tap-vs-hold on release. Off = legacy toggle.
+        if (_overview.TryBeginHoldAndDive())
+            return;
+
         if (_overview.CurrentMode == OverviewMode.Zooming)
             _overview.TransitionTo(OverviewMode.Hidden);
         else

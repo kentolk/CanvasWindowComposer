@@ -94,6 +94,17 @@ internal interface IAppConfig
     bool EnableFuzzyLauncher { get; }
 
     /// <summary>
+    /// Hold-and-dive (step 15): when on, holding the Alt+Q overview hotkey
+    /// past 180ms arms a dive — on release the camera dives into the target
+    /// under the cursor (live window, ghost card, bookmark, working space, or
+    /// the empty spot at zoom 1.0); a short tap stays the plain overview
+    /// toggle. Esc restores the pre-hold camera. Default false; persisted as
+    /// EnableHoldAndDive= in config.ini. Requires the Alt+Q hotkey itself
+    /// (DisableZoomHotkey=false).
+    /// </summary>
+    bool EnableHoldAndDive { get; }
+
+    /// <summary>
     /// Named-pipe IPC server: when on, the app listens for one-line JSON
     /// commands from external tools (the --msg CLI). Read at startup only —
     /// flipping it in config.ini needs an app restart. Default true;
@@ -244,6 +255,7 @@ internal sealed class AppConfig : IAppConfig, IDisposable
     public bool FollowFocusedWindows { get; private set; }
     public bool EnableCursorPan { get; private set; }
     public bool EnableFuzzyLauncher { get; private set; } = true;
+    public bool EnableHoldAndDive { get; private set; }
     public bool EnableIpc { get; private set; } = true;
     public string WindowPlacement { get; private set; } = "default";
     public bool DisableFitHotkey { get; private set; }
@@ -303,6 +315,7 @@ internal sealed class AppConfig : IAppConfig, IDisposable
         FollowFocusedWindows = GetBool(values, "FollowFocusedWindows", defaultValue: false);
         EnableCursorPan = GetBool(values, "EnableCursorPan", defaultValue: false);
         EnableFuzzyLauncher = GetBool(values, "EnableFuzzyLauncher", defaultValue: true);
+        EnableHoldAndDive = GetBool(values, "EnableHoldAndDive", defaultValue: false);
         EnableIpc = GetBool(values, "EnableIpc", defaultValue: true);
         WindowPlacement = ParseWindowPlacement(values);
         DisableFitHotkey = GetBool(values, "DisableFitHotkey", defaultValue: false);
@@ -576,6 +589,12 @@ internal sealed class AppConfig : IAppConfig, IDisposable
 ; suspended apps, bookmarks, working spaces, anchors, Start Menu shortcuts
 ; and quick commands; Ctrl+Alt+L opens the same overlay. On by default.
 ;EnableFuzzyLauncher=true
+
+; Hold-and-dive (step 15): while on, holding Alt+Q past 180ms dives the
+; camera into the target under the cursor on release (window, ghost card,
+; bookmark, working space, or empty spot); a short tap stays the plain
+; overview toggle. Needs the Alt+Q hotkey (DisableZoomHotkey=false).
+;EnableHoldAndDive=false
 
 ; IPC server: while on, the app listens on the CanvasDesktop named pipe for
 ; one-line JSON commands from external tools (--msg CLI). On by default;

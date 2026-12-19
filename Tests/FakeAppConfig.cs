@@ -17,6 +17,7 @@ internal sealed class FakeAppConfig : IAppConfig
     public bool FollowFocusedWindows { get; set; }
     public bool EnableCursorPan { get; set; }
     public bool EnableFuzzyLauncher { get; set; } = true;
+    public bool EnableHoldAndDive { get; set; }
     public bool EnableIpc { get; set; } = true;
     public string WindowPlacement { get; set; } = "default";
     public bool DisableFitHotkey { get; set; }

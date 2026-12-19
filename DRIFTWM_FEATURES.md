@@ -16,7 +16,9 @@
   (работает даже при выключенном edge-pan).
 - **Overview (Alt+Q)**: DWM-миниатюры окон и рабочего стола, стрелочная
   навигация, кластерный фильтр `C`, F15-close, ghost-карточки усыплённых окон,
-  маркеры мониторов/закладок/Home (шаг 8.1).
+  маркеры мониторов/закладок/Home (шаг 8.1), hold-and-dive: удержание Alt+Q
+  ныряет в цель под курсором — окно, ghost, закладку, Working Space или
+  пустую точку при zoom 1.0 (`EnableHoldAndDive`, шаг 15).
 - **Zoom**: плавный колесный zoom с якорем под курсором (шаг 8.3),
   click-to-zoom (`ZoomClickThreshold`).
 - **Жесты окон**: Alt+ЛКМ-драг с live-snap, Alt+ПКМ-resize, Shift+Alt-кластеры,
@@ -143,6 +145,7 @@
 | `ShowScreenFixedWindowsDuringPan` | `true` | Показывать pinned/maximized/screen-fixed панели во время панорамирования. |
 | `DisableMouseCurve` | `false` | `true` = сырые HID-дельты панорамирования без кривой ускорения Windows. |
 | `DisableZoomHotkey` | `false` | Отключает Alt+Q (overview остаётся доступен через панорамирование). |
+| `EnableHoldAndDive` | `false` | Hold-and-dive (шаг 15): удержание Alt+Q дольше 180ms ныряет в цель под курсором; короткий тап — обычный toggle. Требует Alt+Q (`DisableZoomHotkey=false`). Hot reload. |
 | `GridColumns` | `3` | Колонки сетки для Ctrl+Alt+G. Кламп 1–32. Каждая ячейка — рабочая область одного монитора. |
 | `EnableDragEdgeNavigation` | `false` | Опционально: удержание ЛКМ у края экрана переходит к следующему окну (для перетаскивания файлов в off-screen окно). Срабатывает и при любом другом удержании у края — чужой drag отсюда не виден. |
 | `AutoGridNewWindows` | `true` | Новые окна падают в следующую свободную ячейку, только если канвас уже сетка. Диалоги и fixed-size окна не автопланируются. |
@@ -247,7 +250,7 @@ fixed-widget, исключённым из навигации, и получае�
 | Комбинация | ID | Действие |
 |---|---|---|
 | Alt+S | 1 | Поиск окон (`DisableSearch`); при `EnableFuzzyLauncher=true` — единый fuzzy-лаунчер (шаг 14) |
-| Alt+Q | 2 | Overview / zoom (`DisableZoomHotkey`); также Alt+колесо над рабочим столом/таскбаром |
+| Alt+Q | 2 | Overview / zoom (`DisableZoomHotkey`); также Alt+колесо над рабочим столом/таскбаром. Удержание >180ms — hold-and-dive (шаг 15, `EnableHoldAndDive`): короткое нажатие — обычный toggle |
 | Esc | 3 | Отмена жеста / закрытие overview и поиска |
 | Ctrl+Alt+стрелки | 4–7 | Направленная навигация (cone search по окнам и anchors) |
 | Ctrl+Alt+G | 8 | Разложить сеткой (`GridColumns`) |

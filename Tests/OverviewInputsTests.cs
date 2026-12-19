@@ -142,6 +142,56 @@ public class OverviewInputsTests
         Assert.Equal(OverviewMode.Hidden, h.Overview.CurrentMode);
     }
 
+    [Fact]
+    public void OverviewHotkey_HoldAndDiveEnabled_ConsumesThePress()
+    {
+        var h = new Harness();
+        h.Overview.HoldAndDiveConsumes = true;
+
+        h.Input.RaiseOverviewHotkey();
+
+        Assert.Equal(1, h.Overview.TryBeginHoldAndDiveCalls);
+        Assert.Empty(h.Overview.Transitions);
+    }
+
+    [Fact]
+    public void OverviewHotkey_HoldAndDiveDisabled_FallsBackToTheToggle()
+    {
+        var h = new Harness();
+
+        h.Input.RaiseOverviewHotkey();
+
+        Assert.Equal(1, h.Overview.TryBeginHoldAndDiveCalls);
+        Assert.Equal(OverviewMode.Zooming, h.Overview.CurrentMode);
+    }
+
+    [Fact]
+    public void Esc_DuringHoldDive_CancelsTheGestureInsteadOfClosing()
+    {
+        var h = new Harness();
+        h.Overview.HoldDiveActive = true;
+        h.Overview.TransitionTo(OverviewMode.Zooming);
+        h.Overview.Transitions.Clear();
+
+        h.Input.RaiseEscPressed();
+
+        Assert.Equal(1, h.Overview.CancelHoldAndDiveCalls);
+        Assert.Empty(h.Overview.Transitions);
+        Assert.Equal(OverviewMode.Zooming, h.Overview.CurrentMode);
+    }
+
+    [Fact]
+    public void Esc_WithoutAHoldDive_StillClosesZooming()
+    {
+        var h = new Harness();
+        h.Overview.TransitionTo(OverviewMode.Zooming);
+
+        h.Input.RaiseEscPressed();
+
+        Assert.Equal(0, h.Overview.CancelHoldAndDiveCalls);
+        Assert.Equal(OverviewMode.Hidden, h.Overview.CurrentMode);
+    }
+
     // ==================== CAMERA SYNC ====================
 
     [Fact]

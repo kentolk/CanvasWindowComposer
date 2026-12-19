@@ -114,6 +114,7 @@ public class AppConfigTests
         Assert.False(config.FollowFocusedWindows);
         Assert.False(config.EnableCursorPan);
         Assert.True(config.EnableFuzzyLauncher);
+        Assert.False(config.EnableHoldAndDive);
         Assert.True(config.EnableIpc);
         Assert.Equal("off", config.RestoreWindowsMode);
         Assert.False(config.SuspendOnClose);
@@ -144,6 +145,7 @@ public class AppConfigTests
             "EnableMruSwitcher=true",
             "EnableCursorPan=true",
             "EnableFuzzyLauncher=false",
+            "EnableHoldAndDive=true",
             "EnableIpc=false",
             "RestoreWindowsMode=relaunch",
             "SuspendOnClose=true",
@@ -168,6 +170,7 @@ public class AppConfigTests
         Assert.True(config.EnableMruSwitcher);
         Assert.True(config.EnableCursorPan);
         Assert.False(config.EnableFuzzyLauncher);
+        Assert.True(config.EnableHoldAndDive);
         Assert.False(config.EnableIpc);
         Assert.Equal("relaunch", config.RestoreWindowsMode);
         Assert.True(config.SuspendOnClose);
