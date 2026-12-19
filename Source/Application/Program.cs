@@ -28,8 +28,12 @@ internal static class Program
     private const int PROCESS_TERMINATE = 0x0001;
 
     [STAThread]
-    static void Main()
+    static void Main(string[] args)
     {
+        // --msg CLI client mode: runs before UI, mutex, and tray creation so
+        // it never competes with the single instance and never pops a window.
+        if (MsgClient.TryRun(args)) return;
+
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         AllowNonElevatedTerminate();
 
