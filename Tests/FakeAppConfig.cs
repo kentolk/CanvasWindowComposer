@@ -28,6 +28,7 @@ internal sealed class FakeAppConfig : IAppConfig
     public string WallpaperImagePath { get; set; } = "";
     public bool WallpaperMirrorTile { get; set; }
     public string WallpaperShaderPath { get; set; } = "";
+    public double ZoomClickThreshold { get; set; } = 0.5;
 
     private readonly Dictionary<int, (double X, double Y)> _workspaces = new();
 

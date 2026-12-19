@@ -122,6 +122,15 @@ internal sealed class OverviewManager : IDisposable, IOverviewController
     private readonly HashSet<IntPtr> _dragClusterHwnds = new();
     private bool _draggingCluster;
 
+    // Smooth cursor-anchored zoom (step 8.3): the wheel retargets the anchor
+    // animation, the timer applies the frames. A stationary left-click on a
+    // window while the camera zoom is below ZoomClickThreshold drives the
+    // same animation toward 1.0 centred on that window.
+    private readonly ZoomAnimationAnchor _zoomAnchor;
+    private readonly Timer _zoomAnimTimer;
+    private const int ZoomAnimTickMs = 16;
+    private const int ClickSlopPx = 4;
+
     // RMB hold-to-resize state (virtual-screen coords). Top-left anchored: only
     // W/H change. _resizeTargetHwnd lets a destroyed target cancel the gesture,
     // and survives list rebuilds so the index can be re-resolved after a Refresh.
@@ -152,6 +161,10 @@ internal sealed class OverviewManager : IDisposable, IOverviewController
 
         _refreshTimer = new Timer { Interval = GhostRefreshIntervalMs };
         _refreshTimer.Tick += (_, _) => { MaybeRefreshGhosts(); SyncMarkerProjection(); };
+
+        _zoomAnchor = new ZoomAnimationAnchor();
+        _zoomAnimTimer = new Timer { Interval = ZoomAnimTickMs };
+        _zoomAnimTimer.Tick += OnZoomAnimTick;
 
         Microsoft.Win32.SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged;
 
@@ -457,6 +470,8 @@ internal sealed class OverviewManager : IDisposable, IOverviewController
         _draggingCluster = false;
         _dragClusterHwnds.Clear();
         _panning = false;
+        _zoomAnimTimer.Stop();
+        _zoomAnchor.Cancel();
         _mainCanvas.SetSnapVisuals(Array.Empty<SnapGuide>(), Array.Empty<WorldRect>());
 
         foreach (var p in _passes)
@@ -933,14 +948,47 @@ internal sealed class OverviewManager : IDisposable, IOverviewController
 
         if (_draggingWindow)
         {
+            int vx = e.X + pass.OriginX;
+            int vy = e.Y + pass.OriginY;
+            int clickedIndex = _dragIndex;
+            bool stationaryClick = !_draggingCluster
+                && Math.Abs(vx - _dragStartVx) <= ClickSlopPx
+                && Math.Abs(vy - _dragStartVy) <= ClickSlopPx;
+
             _wm.Reproject(true);
             _draggingWindow = false;
             _dragIndex = -1;
             _draggingCluster = false;
             _dragClusterHwnds.Clear();
             RefreshClusterVisuals();
+
+            if (stationaryClick)
+                TryClickZoomToWindow(clickedIndex, pass);
         }
         _panning = false;
+    }
+
+    /// <summary>
+    /// Step 8.3 click-through threshold: a stationary left-click on a window
+    /// while the camera is zoomed below ZoomClickThreshold zooms the overview
+    /// to 1.0 centred on that window (the drag the mouse-down armed still
+    /// applies — the click only adds the zoom). At or above the threshold the
+    /// click stays drag-only.
+    /// </summary>
+    private void TryClickZoomToWindow(int index, OverviewOverlay pass)
+    {
+        if (index < 0 || index >= _windows.Count) return;
+        if (_camera.Zoom >= _appConfig.ZoomClickThreshold) return;
+        if (_zoomAnchor.IsAnimating) return;
+
+        WorldRect world = _windows.Windows[index].World;
+        // Anchor the window centre under the pass centre so the run ends at
+        // zoom 1.0 with the window centred on the monitor.
+        _zoomAnchor.Start(_camera.Zoom, 1.0,
+            world.X + world.W / 2.0, world.Y + world.H / 2.0,
+            pass.Width / 2, pass.Height / 2,
+            OverviewCamera.ZoomMin, OverviewCamera.ZoomMax);
+        _zoomAnimTimer.Start();
     }
 
     /// <summary>
@@ -976,8 +1024,29 @@ internal sealed class OverviewManager : IDisposable, IOverviewController
         int vx = e.X + pass.OriginX;
         int vy = e.Y + pass.OriginY;
 
-        if (!_camera.ZoomToCursor(vx, vy, notches)) return;
+        // Smooth zoom (step 8.3): retarget the anchored animation from
+        // wherever the zoom currently sits; OnZoomAnimTick applies the frames.
+        // Rapid wheel events stack because Start() restarts from the reached
+        // zoom with a fresh cursor anchor.
+        double target = _camera.ZoomAfterNotches(notches);
+        if (Math.Abs(target - _camera.Zoom) < OverviewCamera.ZoomEpsilon) return;
 
+        var (wx, wy) = _camera.WorldFromVirtual(vx, vy);
+        _zoomAnchor.Start(_camera.Zoom, target, wx, wy, vx, vy,
+            OverviewCamera.ZoomMin, OverviewCamera.ZoomMax);
+        _zoomAnimTimer.Start();
+    }
+
+    private void OnZoomAnimTick(object? sender, EventArgs e)
+    {
+        ZoomFrame? frame = _zoomAnchor.Tick();
+        if (frame is null)
+        {
+            _zoomAnimTimer.Stop();
+            return;
+        }
+
+        _camera.SetTo(frame.Value.X, frame.Value.Y, frame.Value.Zoom);
         foreach (var p in _passes)
             p.Grid?.UpdateCamera(_camera.X, _camera.Y, _camera.Zoom);
 
@@ -1254,6 +1323,8 @@ internal sealed class OverviewManager : IDisposable, IOverviewController
         _panningWatchdog.Dispose();
         _refreshTimer.Stop();
         _refreshTimer.Dispose();
+        _zoomAnimTimer.Stop();
+        _zoomAnimTimer.Dispose();
         _ghostCards.Clear();
         foreach (var p in _passes)
         {

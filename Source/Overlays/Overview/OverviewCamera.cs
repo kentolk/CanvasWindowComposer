@@ -53,7 +53,7 @@ internal sealed class OverviewCamera
     /// </summary>
     public bool ZoomToCursor(int virtualX, int virtualY, double notches)
     {
-        double newZoom = Math.Clamp(Zoom + notches * ZoomStep * Zoom, ZoomMin, ZoomMax);
+        double newZoom = ZoomAfterNotches(notches);
         if (Math.Abs(newZoom - Zoom) < ZoomEpsilon) return false;
 
         var (wx, wy) = WorldFromVirtual(virtualX, virtualY);
@@ -62,6 +62,14 @@ internal sealed class OverviewCamera
         Y = wy - virtualY / Zoom;
         return true;
     }
+
+    /// <summary>
+    /// The zoom a wheel delta would land on without moving the camera (step
+    /// 8.3: shared by <see cref="ZoomToCursor"/> and the smooth zoom
+    /// animation's target computation).
+    /// </summary>
+    public double ZoomAfterNotches(double notches) =>
+        Math.Clamp(Zoom + notches * ZoomStep * Zoom, ZoomMin, ZoomMax);
 
     /// <summary>Center on a world rect (does not change zoom).</summary>
     public void CenterOnWorld(double worldX, double worldY, double worldW, double worldH)

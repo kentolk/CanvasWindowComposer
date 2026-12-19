@@ -121,6 +121,7 @@ public class AppConfigTests
         Assert.Equal("", config.WallpaperImagePath);
         Assert.False(config.WallpaperMirrorTile);
         Assert.Equal("", config.WallpaperShaderPath);
+        Assert.Equal(0.5, config.ZoomClickThreshold);
     }
 
     [Fact]
@@ -146,7 +147,8 @@ public class AppConfigTests
             "WallpaperMode=tile",
             "WallpaperImagePath=wallpapers\\bg.png",
             "WallpaperMirrorTile=true",
-            "WallpaperShaderPath=shaders\\custom.hlsl"));
+            "WallpaperShaderPath=shaders\\custom.hlsl",
+            "ZoomClickThreshold=0.25"));
 
         Assert.True(config.DisableSearch);
         Assert.True(config.DisableAltPan);
@@ -167,6 +169,7 @@ public class AppConfigTests
         Assert.Equal(@"wallpapers\bg.png", config.WallpaperImagePath);
         Assert.True(config.WallpaperMirrorTile);
         Assert.Equal(@"shaders\custom.hlsl", config.WallpaperShaderPath);
+        Assert.Equal(0.25, config.ZoomClickThreshold);
     }
 
     // ==================== GRID COLUMNS (non-boolean setting) ====================
@@ -297,5 +300,25 @@ public class AppConfigTests
 
         Assert.Equal(@"C:\bg.png", config.WallpaperImagePath);
         Assert.Equal("", config.WallpaperShaderPath);
+    }
+
+    [Theory]
+    [InlineData("0.25", 0.25)]
+    [InlineData("  0.75  ", 0.75)]
+    [InlineData("garbage", 0.5)]
+    [InlineData("", 0.5)]
+    public void ApplyValues_ZoomClickThreshold_ParsesOrFallsBack(string raw, double expected)
+    {
+        var config = new AppConfig();
+        config.ApplyValues(Parse($"ZoomClickThreshold={raw}"));
+        Assert.Equal(expected, config.ZoomClickThreshold);
+    }
+
+    [Fact]
+    public void GetDouble_ReadsAValueAndFallsBackOnGarbage()
+    {
+        Assert.Equal(0.2, AppConfig.GetDouble(Parse("k=0.2"), "k", 0.5));
+        Assert.Equal(0.5, AppConfig.GetDouble(Parse("k=oops"), "k", 0.5));
+        Assert.Equal(0.5, AppConfig.GetDouble(Parse("other=1"), "k", 0.5));
     }
 }

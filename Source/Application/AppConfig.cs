@@ -173,6 +173,13 @@ internal interface IAppConfig
     string WallpaperShaderPath { get; }
 
     /// <summary>
+    /// Overview zoom level below which a stationary left-click on a window
+    /// zooms the camera to 1.0 centred on it (drags are unaffected at any
+    /// zoom). Persisted as ZoomClickThreshold=; default 0.5.
+    /// </summary>
+    double ZoomClickThreshold { get; }
+
+    /// <summary>
     /// Raised after the backing config has been re-read, on the thread that owns
     /// the app (the UI thread for <see cref="AppConfig"/>). Flags that are only
     /// consulted once — hotkey registration, whether the mouse curve exists —
@@ -222,6 +229,7 @@ internal sealed class AppConfig : IAppConfig, IDisposable
     public string WallpaperImagePath { get; private set; } = "";
     public bool WallpaperMirrorTile { get; private set; }
     public string WallpaperShaderPath { get; private set; } = "";
+    public double ZoomClickThreshold { get; private set; } = 0.5;
 
     // Reassigned Working Space positions, indexed by slot-1; null = default layout.
     private readonly (double X, double Y)?[] _workspacePositions =
@@ -277,6 +285,7 @@ internal sealed class AppConfig : IAppConfig, IDisposable
         WallpaperImagePath = values.TryGetValue("WallpaperImagePath", out string? imgPath) ? imgPath.Trim() : "";
         WallpaperMirrorTile = GetBool(values, "WallpaperMirrorTile", defaultValue: false);
         WallpaperShaderPath = values.TryGetValue("WallpaperShaderPath", out string? shaderPath) ? shaderPath.Trim() : "";
+        ZoomClickThreshold = GetDouble(values, "ZoomClickThreshold", defaultValue: 0.5);
 
         for (int slot = 1; slot <= WorkingSpaces.SlotCount; slot++)
             _workspacePositions[slot - 1] = ParseWorkspacePosition(values, slot);
@@ -571,6 +580,11 @@ internal sealed class AppConfig : IAppConfig, IDisposable
 ; Anything unrecognised falls back to 'dot_grid'.
 ;WallpaperMode=dot_grid
 
+; Overview click-to-zoom threshold: a stationary left-click on an overview
+; window while the camera zoom is below this value zooms to 1.0 centred on
+; the window (drags are unaffected at any zoom). Unparseable falls back 0.5.
+;ZoomClickThreshold=0.5
+
 ; Image for 'tile' mode - absolute, or relative to this config directory.
 ; A missing/unreadable file disables tiling (logged, dot-grid fallback).
 ;WallpaperImagePath=
@@ -645,6 +659,20 @@ internal sealed class AppConfig : IAppConfig, IDisposable
                 System.Globalization.CultureInfo.InvariantCulture, out int parsed))
             return defaultValue;
         return Math.Clamp(parsed, min, max);
+    }
+
+    /// <summary>
+    /// Read a floating-point setting; anything unparseable falls back to the
+    /// default rather than throwing — same contract as <see cref="GetInt"/>.
+    /// </summary>
+    internal static double GetDouble(Dictionary<string, string> values, string key, double defaultValue)
+    {
+        if (!values.TryGetValue(key, out string? raw))
+            return defaultValue;
+        if (!double.TryParse(raw.Trim(), System.Globalization.NumberStyles.Float,
+                System.Globalization.CultureInfo.InvariantCulture, out double parsed))
+            return defaultValue;
+        return parsed;
     }
 
     private static void WriteBool(string key, bool value) =>
