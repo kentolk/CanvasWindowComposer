@@ -32,8 +32,12 @@ internal enum HoldDivePhase
 /// </summary>
 internal sealed class HoldDiveController
 {
-    /// <summary>Hold longer than this and the release commits a dive.</summary>
-    public const long HoldThresholdMs = 180;
+    /// <summary>
+    /// Hold longer than this and the release commits a dive. Was 180ms: a
+    /// normal Alt+Q press (not an intentional hold) already crosses it, so
+    /// every tap read as a dive. 300ms separates a press from a hold.
+    /// </summary>
+    public const long HoldThresholdMs = 300;
 
     /// <summary>
     /// Safety timeout: a key held past this long without release abandons the

@@ -4,7 +4,7 @@ using Xunit;
 namespace CanvasDesktop.Tests;
 
 /// <summary>
-/// The pure hold-and-dive FSM (step 15): short tap vs hold past the 180ms
+/// The pure hold-and-dive FSM (step 15): short tap vs hold past the
 /// threshold, auto-repeat and duplicate presses ignored, Esc/timeout cancel,
 /// and the commit lifecycle.
 /// </summary>
@@ -106,9 +106,10 @@ public class HoldDiveControllerTests
         h.Clock.Advance(100);
         h.Controller.OnKeyDown(isRepeat: true); // Windows repeat — must be ignored
 
-        // 180ms after the FIRST press the threshold hits even though the
-        // repeat arrived at 100ms; a restarted timer would still be WaitingHold.
-        h.Clock.Advance(80);
+        // The threshold hits HoldThresholdMs after the FIRST press even
+        // though the repeat arrived at 100ms; a restarted timer would still
+        // be WaitingHold.
+        h.Clock.Advance(HoldDiveController.HoldThresholdMs - 100);
         h.Controller.Tick();
 
         Assert.Equal(HoldDivePhase.Diving, h.Controller.Phase);
