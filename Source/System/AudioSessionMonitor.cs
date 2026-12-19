@@ -10,6 +10,14 @@ namespace CanvasDesktop;
 // after it. Interfaces whose parameters reference types not declared here
 // (notification clients, property stores, simple volumes) use IntPtr slots —
 // pointer-sized either way, and those methods are never invoked.
+//
+// Every derived interface is declared FLAT (base methods repeated inline,
+// no ComImport inheritance): composing the vtable through interface
+// inheritance produced misaligned slots on .NET 8 — GetSessionEnumerator
+// called the wrong function and failed with E_INVALIDARG on every device,
+// and GetProcessId returned garbage. Verified against a live sounding
+// session: the flat declarations enumerate sessions and report the correct
+// pid and peak.
 
 [ComImport, Guid("a95664d2-9614-4f35-a746-de8db63617e6")]
 [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
@@ -64,23 +72,18 @@ internal interface IMMDevice
     int GetState(out uint state);
 }
 
-// IAudioSessionManager base slots of IAudioSessionManager2 — never called,
-// declared only to keep the vtable positions honest.
-[ComImport, Guid("bfa971f1-4d5e-40bb-935e-967039bfbee4")]
+// Flat: the two IAudioSessionManager base slots come first, then the
+// IAudioSessionManager2 slots. Never called, declared for position honesty.
+[ComImport, Guid("77aa99a0-1bd6-484f-8bc7-2c654c9a9b6f")]
 [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-internal interface IAudioSessionManager
+internal interface IAudioSessionManager2
 {
     [PreserveSig]
     int GetAudioSessionControl(IntPtr guid, uint flags, IntPtr sessionControl);
 
     [PreserveSig]
     int GetSimpleAudioVolume(IntPtr guid, uint flags, IntPtr volume);
-}
 
-[ComImport, Guid("77aa99a0-1bd6-484f-8bc7-2c654c9a9b6f")]
-[InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-internal interface IAudioSessionManager2 : IAudioSessionManager
-{
     [PreserveSig]
     int GetSessionEnumerator(out IAudioSessionEnumerator sessions);
 
@@ -147,10 +150,40 @@ internal interface IAudioSessionControl
     int UnregisterAudioSessionNotification(IntPtr notifier);
 }
 
+// Flat: the nine IAudioSessionControl base slots come first, then the
+// IAudioSessionControl2 slots (see the header note — inheritance
+// composition misaligned this vtable on .NET 8).
 [ComImport, Guid("bfb7ff88-7239-4fc9-8fa2-07c950be9c6d")]
 [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-internal interface IAudioSessionControl2 : IAudioSessionControl
+internal interface IAudioSessionControl2
 {
+    [PreserveSig]
+    int GetState(out AudioSessionState state);
+
+    [PreserveSig]
+    int GetDisplayName([MarshalAs(UnmanagedType.LPWStr)] out string name);
+
+    [PreserveSig]
+    int SetDisplayName([MarshalAs(UnmanagedType.LPWStr)] string name);
+
+    [PreserveSig]
+    int GetIconPath([MarshalAs(UnmanagedType.LPWStr)] out string path);
+
+    [PreserveSig]
+    int SetIconPath([MarshalAs(UnmanagedType.LPWStr)] string path);
+
+    [PreserveSig]
+    int GetGroupingParam(out Guid groupingId);
+
+    [PreserveSig]
+    int SetGroupingParam(ref Guid groupingId);
+
+    [PreserveSig]
+    int RegisterAudioSessionNotification(IntPtr notifier);
+
+    [PreserveSig]
+    int UnregisterAudioSessionNotification(IntPtr notifier);
+
     [PreserveSig]
     int GetSessionIdentifier([MarshalAs(UnmanagedType.LPWStr)] out string id);
 
