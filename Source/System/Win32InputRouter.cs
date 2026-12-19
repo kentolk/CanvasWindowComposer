@@ -142,10 +142,10 @@ internal sealed class Win32InputRouter : IInputRouter, IDisposable
     public event Action? AltTabStarted;
     public event Action? AltTabEnded;
 
-    public Win32InputRouter(IAppConfig config)
+    public Win32InputRouter(IAppConfig config, Action<string>? log = null)
     {
         _config = config;
-        _mouse = new RawMouseInput(config, OnInputFrame);
+        _mouse = new RawMouseInput(config, OnInputFrame, log);
 
         _msgWindow = new MessageWindow();
         _msgWindow.RegisterNavigationHandlers(

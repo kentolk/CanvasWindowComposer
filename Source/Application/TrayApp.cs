@@ -71,7 +71,7 @@ internal sealed class TrayApp : ApplicationContext
         var winApi = new Win32WindowApi(_screens);
         _vds = new VirtualDesktopService();
         _canvas = new Canvas();
-        _input = new Win32InputRouter(_config);
+        _input = new Win32InputRouter(_config, Log);
         var rulesStore = new WindowRulesStore();
         rulesStore.Load();
         var positionsStore = new WindowPositionStore();

@@ -30,6 +30,10 @@ internal sealed class RawMouseInput : IDisposable
     private static readonly IntPtr HWND_MESSAGE = new(-3);
 
     private readonly IAppConfig _config;
+    // Optional diagnostics sink (TrayApp.Log in the app, null in tests):
+    // one line per middle-button press so a dead pan gesture can be told
+    // apart from a predicate miss in canvas_debug.log.
+    private readonly Action<string>? _log;
 
     // Swapped (not mutated) when DisableMouseCurve changes or Windows pointer
     // settings change. The polling thread only ever reads it, and a reference
@@ -110,9 +114,10 @@ internal sealed class RawMouseInput : IDisposable
     /// <see cref="SynchronizationContext.Current"/> at ctor time so the polling
     /// thread can marshal the per-frame callback back.
     /// </remarks>
-    public RawMouseInput(IAppConfig config, Action onFrame)
+    public RawMouseInput(IAppConfig config, Action onFrame, Action<string>? log = null)
     {
         _config = config;
+        _log = log;
         _uiContext = SynchronizationContext.Current
             ?? throw new InvalidOperationException("RawMouseInput must be constructed on the UI thread.");
         _onFrame = onFrame;
@@ -398,13 +403,19 @@ internal sealed class RawMouseInput : IDisposable
     private void OnMiddleDown(long ts)
     {
         Point pt = GetCursor();
+        bool onMap = _minimapHitTest?.Invoke(pt.X, pt.Y) == true;
+
+        // Diagnostic line per press: with the inputs of every branch decision
+        // in canvas_debug.log, a "pan does nothing" report becomes
+        // decidable (predicate miss vs dead raw stream vs consumption bug).
+        _log?.Invoke($"mmb@{pt.X},{pt.Y} map={onMap} alt={IsAltDown()} ctrl={IsCtrlDown()} shift={IsShiftDown()}");
 
         // Middle-button over the minimap pans the camera — bare and under
         // Ctrl+Alt alike: on the map the deliberate pan wins over the centre
         // request that Ctrl+Alt+MMB means everywhere else. The router's hook
         // blocks the normal-queue delivery, so the app under the map never
         // sees this click either.
-        if (_minimapHitTest?.Invoke(pt.X, pt.Y) == true)
+        if (onMap)
         {
             _dragging = true;
             Events.TryEnqueue(new MouseEvent(MouseEventType.DragStarted, timestamp: ts));
