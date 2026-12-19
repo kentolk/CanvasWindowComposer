@@ -32,6 +32,10 @@ public sealed class IpcServerTests : IDisposable
     private readonly WindowManager _wm;
     private readonly WindowPositionStore _positions;
     private readonly WorkspaceManager _workspaces;
+    private readonly SessionStore _sessions;
+    private readonly FakeSnapshotCapture _capture = new();
+    private readonly FakeProcessLauncher _launcher = new();
+    private readonly SuspendService _suspend;
 
     public IpcServerTests()
     {
@@ -41,6 +45,9 @@ public sealed class IpcServerTests : IDisposable
         _positions = new WindowPositionStore(_tempDir);
         _workspaces = new WorkspaceManager(_canvas, _wm, _input, _screens, _config,
             positions: _positions);
+        _sessions = new SessionStore(_tempDir);
+        _suspend = new SuspendService(_canvas, _api, new TrackedWindowMetadata(), null,
+            _sessions, _capture, _launcher, _config);
     }
 
     public void Dispose()
@@ -51,7 +58,7 @@ public sealed class IpcServerTests : IDisposable
         catch (IOException) { /* best effort */ }
     }
 
-    private IpcDispatcher NewDispatcher() => new(_canvas, _workspaces, _positions);
+    private IpcDispatcher NewDispatcher() => new(_canvas, _workspaces, _positions, _suspend);
 
     private static string NewPipeName() => "CWC_Test_" + Guid.NewGuid().ToString("N");
 
@@ -170,10 +177,12 @@ public sealed class IpcServerTests : IDisposable
         string pipe = NewPipeName();
         using var server = new IpcServer(NewDispatcher(), pipe);
 
+        // suspend/restore became wired in 7.2 — the remaining not-implemented
+        // commands stand in for the whole unwired set.
         string[] responses = await ExchangeAsync(pipe,
             "{\"command\":\"screenshot\"}",
-            "{\"command\":\"suspend\"}",
-            "{\"command\":\"restore\"}");
+            "{\"command\":\"rules.reload\"}",
+            "{\"command\":\"focus\"}");
 
         Assert.Equal(IpcProtocol.NotImplemented, ErrorOf(responses[0]));
         Assert.Equal(IpcProtocol.NotImplemented, ErrorOf(responses[1]));
@@ -287,6 +296,108 @@ public sealed class IpcServerTests : IDisposable
             "{\"command\":\"bookmark.set\",\"args\":{\"slot\":1,\"x\":\"left\"}}");
 
         Assert.Equal(IpcProtocol.BadRequest, ErrorOf(responses[0]));
+    }
+
+    // ==================== suspend / restore (7.2) ====================
+
+    [Fact]
+    public async Task Suspend_FrontTrackedWindow_RecordsAnEntryAndClosesIt()
+    {
+        _api.AddWindow((IntPtr)11, 10, 20, 300, 200, pid: 55, title: "Docs");
+        _api.ExePaths[55] = @"C:\Apps\docs.exe";
+        _api.ForegroundWindow = (IntPtr)11;
+        _canvas.SetWindow((IntPtr)11, 0, 0, 100, 100);
+        string pipe = NewPipeName();
+        using var server = new IpcServer(NewDispatcher(), pipe);
+
+        string[] responses = await ExchangeAsync(pipe, "{\"command\":\"suspend\"}");
+
+        using (JsonDocument ok = JsonDocument.Parse(responses[0]))
+            Assert.True(ok.RootElement.GetProperty("ok").GetBoolean());
+        Assert.Contains((IntPtr)11, _api.ClosedWindows);
+        SuspendedWindowEntry entry = Assert.Single(_suspend.Entries);
+        Assert.Equal(55, entry.Pid);
+        Assert.Equal(@"C:\Apps\docs.exe", entry.ExePath);
+        Assert.Equal("Docs", entry.Title);
+        Assert.Equal(new WindowRect(10, 20, 300, 200), entry.Rect);
+    }
+
+    [Fact]
+    public async Task Suspend_ForegroundNotTracked_ReturnsNotFound()
+    {
+        _api.AddWindow((IntPtr)11, 0, 0, 100, 100, title: "Untracked");
+        _api.ForegroundWindow = (IntPtr)11;
+        string pipe = NewPipeName();
+        using var server = new IpcServer(NewDispatcher(), pipe);
+
+        string[] responses = await ExchangeAsync(pipe, "{\"command\":\"suspend\"}");
+
+        Assert.Equal(IpcProtocol.NotFound, ErrorOf(responses[0]));
+        Assert.Empty(_suspend.Entries);
+    }
+
+    [Fact]
+    public async Task Restore_WithPid_RelaunchesTheExeAndRekeysTheEntry()
+    {
+        string exe = Path.Combine(_tempDir, "app.exe");
+        File.WriteAllBytes(exe, new byte[] { 0 });
+        _sessions.Add(new SuspendedWindowEntry(77, exe, "App", new WindowRect(1, 2, 3, 4)));
+        _launcher.Pids.Enqueue(600u);
+        string pipe = NewPipeName();
+        using var server = new IpcServer(NewDispatcher(), pipe);
+
+        string[] responses = await ExchangeAsync(pipe, "{\"command\":\"restore\",\"args\":{\"pid\":77}}");
+
+        JsonElement data = DataOf(responses[0]);
+        Assert.Equal(1, data.GetProperty("restored").GetInt32());
+        Assert.Equal(new[] { exe }, _launcher.Launched);
+        SuspendedWindowEntry entry = Assert.Single(_suspend.Entries);
+        Assert.Equal(600, entry.Pid);
+    }
+
+    [Fact]
+    public async Task Restore_UnknownPid_ReturnsNotFound()
+    {
+        string pipe = NewPipeName();
+        using var server = new IpcServer(NewDispatcher(), pipe);
+
+        string[] responses = await ExchangeAsync(pipe, "{\"command\":\"restore\",\"args\":{\"pid\":999}}");
+
+        Assert.Equal(IpcProtocol.NotFound, ErrorOf(responses[0]));
+    }
+
+    [Theory]
+    [InlineData("{\"command\":\"restore\",\"args\":{\"pid\":\"seven\"}}")]
+    [InlineData("{\"command\":\"restore\",\"args\":{\"pid\":1.5}}")]
+    public async Task Restore_NonIntegerPid_IsBadRequest(string line)
+    {
+        string pipe = NewPipeName();
+        using var server = new IpcServer(NewDispatcher(), pipe);
+
+        string[] responses = await ExchangeAsync(pipe, line);
+
+        Assert.Equal(IpcProtocol.BadRequest, ErrorOf(responses[0]));
+    }
+
+    [Fact]
+    public async Task Restore_WithoutPid_RestoresEveryEntryAndDropsTheUnlaunchable()
+    {
+        string exe = Path.Combine(_tempDir, "app.exe");
+        File.WriteAllBytes(exe, new byte[] { 0 });
+        _sessions.Add(new SuspendedWindowEntry(77, exe, "App", new WindowRect(0, 0, 1, 1)));
+        _sessions.Add(new SuspendedWindowEntry(78, Path.Combine(_tempDir, "gone.exe"),
+            "Gone", new WindowRect(0, 0, 1, 1)));
+        _launcher.Pids.Enqueue(601u);
+        string pipe = NewPipeName();
+        using var server = new IpcServer(NewDispatcher(), pipe);
+
+        string[] responses = await ExchangeAsync(pipe, "{\"command\":\"restore\"}");
+
+        JsonElement data = DataOf(responses[0]);
+        Assert.Equal(1, data.GetProperty("restored").GetInt32());
+        Assert.Equal(new[] { exe }, _launcher.Launched);
+        SuspendedWindowEntry entry = Assert.Single(_suspend.Entries);
+        Assert.Equal(601, entry.Pid);
     }
 
     // ==================== connection handling ====================

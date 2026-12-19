@@ -90,8 +90,8 @@ coordinates, the same space as `bookmarks.json` / `window_positions.json`.
 | `camera.set` | — | `not_implemented` | planned |
 | `bookmark.move` | — | `not_implemented` | planned |
 | `rules.reload` | — | `not_implemented` | planned |
-| `suspend` | — | `not_implemented` | phase 7.2 |
-| `restore` | — | `not_implemented` | phase 7.2 |
+| `suspend` | — | implemented | suspends the **front-most tracked window**: snapshot PNG, `session.json` entry, polite `WM_CLOSE`; `not_found` when no tracked window is in the foreground |
+| `restore` | optional `pid` (int) | implemented | relaunches the suspended exe(s) and re-keys the entry to the new process; `data`: `restored` (count launched). With `pid`: `not_found` when no entry carries it; an entry whose exe is gone is dropped. Without `pid`: every entry |
 | `screenshot` | — | `not_implemented` | planned |
 
 ## Examples
@@ -106,6 +106,8 @@ CanvasDesktop.exe --msg state
 CanvasDesktop.exe --msg pan "{\"dx\":100,\"dy\":0}"
 CanvasDesktop.exe --msg bookmark.set "{\"slot\":1,\"name\":\"Docs\",\"x\":800,\"y\":600,\"zoom\":1}"
 CanvasDesktop.exe --msg bookmark.jump "{\"slot\":1}"
+CanvasDesktop.exe --msg suspend
+CanvasDesktop.exe --msg restore "{\"pid\":1234}"
 echo %ERRORLEVEL%
 ```
 

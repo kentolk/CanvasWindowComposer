@@ -135,6 +135,20 @@ internal sealed class Win32WindowApi : IWindowApi
         }
     }
 
+    public string? GetProcessExePath(uint pid)
+    {
+        try
+        {
+            using var proc = Process.GetProcessById((int)pid);
+            return proc.MainModule?.FileName;
+        }
+        catch
+        {
+            // Exited, access denied, 32/64-bit mismatch: relaunch simply skips it.
+            return null;
+        }
+    }
+
     public byte[]? GetProcessIconBgra(uint pid, int sizePx)
     {
         try

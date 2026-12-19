@@ -32,6 +32,7 @@ internal sealed class TrayApp : ApplicationContext
     private readonly WorkspaceManager _workspaces;
     private readonly WindowGestureCoordinator _gestures;
     private readonly EdgePanService _edgePan;
+    private readonly SuspendService _suspend;
     private readonly IpcServer? _ipc;
     private bool _enabled = true;
 
@@ -53,9 +54,14 @@ internal sealed class TrayApp : ApplicationContext
         rulesStore.Load();
         var positionsStore = new WindowPositionStore();
         positionsStore.Load();
+        var sessionStore = new SessionStore();
+        sessionStore.Load();
         var windowMetadata = new TrackedWindowMetadata();
+        _suspend = new SuspendService(_canvas, winApi, windowMetadata, rulesStore, sessionStore,
+            new WindowSnapshotCapture(), new ProcessLauncher(), _config);
         _wm = new WindowManager(_canvas, winApi, _config, _input, _clock, _vds, useAsyncProjection: true,
-            rules: rulesStore, metadata: windowMetadata, positions: positionsStore);
+            rules: rulesStore, metadata: windowMetadata, positions: positionsStore,
+            sessionRestore: _suspend.ConsumeMatch);
         _overview = new OverviewManager(_canvas, _wm, winApi, _input, _config, _screens, windowMetadata);
         _overview.Warmup();
         _foreground = new ForegroundCoordinator(
@@ -70,7 +76,7 @@ internal sealed class TrayApp : ApplicationContext
         _input.ToggleCursorPanHotkey += OnToggleCursorPan;
         // Startup-gated (EnableIpc): flipping the flag needs an app restart.
         if (_config.EnableIpc)
-            _ipc = new IpcServer(new IpcDispatcher(_canvas, _workspaces, positionsStore));
+            _ipc = new IpcServer(new IpcDispatcher(_canvas, _workspaces, positionsStore, _suspend));
 
         // Constructed last so they can self-subscribe to canvas/input/desktops events.
         _minimap = new MinimapOverlay(_canvas, _input, _desktops, winApi, _screens, _workspaces);
@@ -125,6 +131,10 @@ internal sealed class TrayApp : ApplicationContext
             ContextMenuStrip = menu,
             Visible = true
         };
+
+        // Relaunch mode restarts suspended exes before discovery runs, so the
+        // spawned windows match through the PID tier when they appear.
+        _suspend.RestoreStartup();
 
         _wm.DiscoverNewWindows();
         _wm.Reproject();
@@ -247,6 +257,10 @@ internal sealed class TrayApp : ApplicationContext
         _gestures.Dispose();
         _foreground.Dispose();
         _input.Dispose();
+        // SuspendOnClose: record (and politely close) the tracked windows
+        // BEFORE Reset hands them back to the monitors.
+        if (_config.SuspendOnClose)
+            _suspend.SuspendTrackedWindows();
         _wm.SavePositions();
         _wm.Reset();
         _wm.Dispose();

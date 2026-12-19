@@ -26,6 +26,14 @@ internal sealed class WindowManager : IDisposable
     private readonly TrackedWindowMetadata? _metadata;
     private readonly WindowPositionStore? _positions;
 
+    /// <summary>
+    /// Session hook (7.2): called for every freshly registered window; returns
+    /// the screen rect to land it on when it matches a suspended entry (the
+    /// entry is then consumed by the hook), or null to fall through to the
+    /// #16 position store.
+    /// </summary>
+    private readonly Func<IntPtr, WindowRect?>? _sessionRestore;
+
     // Windows whose opacity was rule-driven; alpha=255 restores their
     // original GWL_EXSTYLE on Reset/Dispose.
     private readonly HashSet<IntPtr> _opacityApplied = new();
@@ -99,7 +107,8 @@ internal sealed class WindowManager : IDisposable
         bool useAsyncProjection = false,
         WindowRulesStore? rules = null,
         TrackedWindowMetadata? metadata = null,
-        WindowPositionStore? positions = null)
+        WindowPositionStore? positions = null,
+        Func<IntPtr, WindowRect?>? sessionRestore = null)
     {
         _canvas = canvas;
         _win32 = win32;
@@ -111,6 +120,7 @@ internal sealed class WindowManager : IDisposable
         _rules = rules;
         _metadata = metadata;
         _positions = positions;
+        _sessionRestore = sessionRestore;
 
         canvas.Committed       += OnCommitted;
         canvas.CameraChanged   += OnCameraChanged;
@@ -741,9 +751,28 @@ internal sealed class WindowManager : IDisposable
         foreach (var hWnd in toAdd)
         {
             RegisterWindow(hWnd);
-            RestoreSavedPosition(hWnd);
+            // A window matching a suspended session entry lands back on its
+            // saved rect and consumes the entry; everything else falls through
+            // to the #16 position store.
+            WindowRect? sessionRect = _sessionRestore?.Invoke(hWnd);
+            if (sessionRect is WindowRect rect)
+                ApplySessionRect(hWnd, rect);
+            else
+                RestoreSavedPosition(hWnd);
             ApplyWindowRules(hWnd);
         }
+    }
+
+    /// <summary>
+    /// Places a freshly discovered window at a screen rect supplied by the
+    /// session hook — a suspended window coming back to where it sat.
+    /// </summary>
+    private void ApplySessionRect(IntPtr hWnd, WindowRect rect)
+    {
+        const uint moveFlags = (uint)(SET_WINDOW_POS_FLAGS.SWP_NOZORDER | SET_WINDOW_POS_FLAGS.SWP_NOACTIVATE);
+        _win32.SetWindowPosition(hWnd, rect.X, rect.Y, rect.W, rect.H, moveFlags);
+        _lastScreen[hWnd] = (rect.X, rect.Y, rect.W, rect.H);
+        _canvas.SetWindowFromScreen(hWnd, rect.X, rect.Y, rect.W, rect.H);
     }
 
     // ==================== POSITION PERSISTENCE ====================

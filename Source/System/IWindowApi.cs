@@ -46,6 +46,13 @@ internal interface IWindowApi
     (string name, string exe) GetProcessInfo(uint pid);
 
     /// <summary>
+    /// Full path of the process's main module, or null when it cannot be
+    /// read (exited, access denied, bitness mismatch). Session relaunch needs
+    /// the full path — GetProcessInfo's exe is a bare filename.
+    /// </summary>
+    string? GetProcessExePath(uint pid);
+
+    /// <summary>
     /// The application icon for <paramref name="pid"/>, rasterised to
     /// <paramref name="sizePx"/> square as straight-alpha BGRA bytes, or
     /// null if it can't be read (protected process, exited, no icon).

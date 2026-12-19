@@ -79,6 +79,12 @@ internal sealed class FakeWindowApi : IWindowApi
         return Processes.TryGetValue(pid, out var info) ? info : ProcessFallback;
     }
 
+    /// <summary>Full exe paths per pid; absent pid = unreadable (null).</summary>
+    public Dictionary<uint, string> ExePaths = new();
+
+    public string? GetProcessExePath(uint pid) =>
+        ExePaths.TryGetValue(pid, out string? path) ? path : null;
+
     public Dictionary<uint, byte[]> ProcessIcons = new();
 
     public byte[]? GetProcessIconBgra(uint pid, int sizePx)
@@ -115,7 +121,15 @@ internal sealed class FakeWindowApi : IWindowApi
     /// <summary>hWnds passed to <see cref="CloseWindow"/>, in call order.</summary>
     public readonly List<IntPtr> ClosedWindows = new();
 
-    public void CloseWindow(IntPtr hWnd) => ClosedWindows.Add(hWnd);
+    /// <summary>Test hook: when set, CloseWindow throws it (simulates a
+    /// UIPI/elevated-target denial) instead of recording the close.</summary>
+    public Exception? CloseWindowThrows { get; set; }
+
+    public void CloseWindow(IntPtr hWnd)
+    {
+        if (CloseWindowThrows is not null) throw CloseWindowThrows;
+        ClosedWindows.Add(hWnd);
+    }
 
     public void ClipWindow(IntPtr hWnd) => ClippedWindows.Add(hWnd);
 

@@ -15,8 +15,8 @@ namespace CanvasDesktop;
 /// connection or crashing the process. Without a captured context (tests,
 /// headless runs) actions execute inline on the caller's thread.
 ///
-/// Wired commands: ping, state, pan, bookmark.get/set/jump. Every other
-/// protocol command answers <see cref="IpcProtocol.NotImplemented"/>.
+/// Wired commands: ping, state, pan, bookmark.get/set/jump, suspend, restore.
+/// Every other protocol command answers <see cref="IpcProtocol.NotImplemented"/>.
 /// </summary>
 internal sealed class IpcDispatcher
 {
@@ -25,13 +25,16 @@ internal sealed class IpcDispatcher
     private readonly Canvas _canvas;
     private readonly WorkspaceManager _workspaces;
     private readonly WindowPositionStore _positions;
+    private readonly SuspendService _suspend;
     private readonly SynchronizationContext? _uiContext;
 
-    public IpcDispatcher(Canvas canvas, WorkspaceManager workspaces, WindowPositionStore positions)
+    public IpcDispatcher(Canvas canvas, WorkspaceManager workspaces, WindowPositionStore positions,
+        SuspendService suspend)
     {
         _canvas = canvas;
         _workspaces = workspaces;
         _positions = positions;
+        _suspend = suspend;
         _uiContext = SynchronizationContext.Current;
     }
 
@@ -58,6 +61,12 @@ internal sealed class IpcDispatcher
 
             case "bookmark.jump":
                 return BookmarkJump(request);
+
+            case "suspend":
+                return SuspendFront();
+
+            case "restore":
+                return Restore(request);
 
             default:
                 return IpcProtocol.Fail(IpcProtocol.NotImplemented);
@@ -142,6 +151,44 @@ internal sealed class IpcDispatcher
             int slot = int.Parse(key, CultureInfo.InvariantCulture);
             _workspaces.JumpToBookmark(slot);
             return IpcProtocol.Ok();
+        });
+    }
+
+    /// <summary>'suspend': the front-most window when the canvas tracks it.</summary>
+    private IpcResponse SuspendFront()
+    {
+        return RunOnUi(() =>
+            _suspend.SuspendFrontWindow()
+                ? IpcProtocol.Ok()
+                : IpcProtocol.Fail(IpcProtocol.NotFound));
+    }
+
+    /// <summary>
+    /// 'restore': with an int 'pid' argument, that one entry (not-found when
+    /// no entry carries it); without, every entry. Data carries the number of
+    /// processes actually relaunched.
+    /// </summary>
+    private IpcResponse Restore(IpcRequest request)
+    {
+        if (TryGetArg(request, "pid", out JsonElement pidElement))
+        {
+            if (pidElement.ValueKind != JsonValueKind.Number ||
+                !pidElement.TryGetInt32(out int pid))
+                return IpcProtocol.Fail(IpcProtocol.BadRequest);
+
+            return RunOnUi(() =>
+            {
+                if (!_suspend.Exists(pid))
+                    return IpcProtocol.Fail(IpcProtocol.NotFound);
+                int restored = _suspend.Restore(pid);
+                return IpcProtocol.Ok(CloneElement(JsonSerializer.Serialize(new { restored })));
+            });
+        }
+
+        return RunOnUi(() =>
+        {
+            int restored = _suspend.RestoreAll();
+            return IpcProtocol.Ok(CloneElement(JsonSerializer.Serialize(new { restored })));
         });
     }
 

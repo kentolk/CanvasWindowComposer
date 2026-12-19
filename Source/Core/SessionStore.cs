@@ -102,6 +102,20 @@ internal sealed class SessionStore
     }
 
     /// <summary>
+    /// Re-keys an entry to a new process id — relaunch records the spawned
+    /// process so its window matches through the PID tier. False when no
+    /// entry carries <paramref name="oldPid"/>.
+    /// </summary>
+    public bool ReplacePid(int oldPid, int newPid)
+    {
+        int index = _entries.FindIndex(e => e.Pid == oldPid);
+        if (index < 0) return false;
+        _entries[index] = _entries[index] with { Pid = newPid };
+        Save();
+        return true;
+    }
+
+    /// <summary>
     /// Matches a window the app just discovered — one it relaunched, or one
     /// the user reopened by hand — back to a suspended entry. Specificity
     /// order: the exact recorded PID (relaunch mode knows the new process),

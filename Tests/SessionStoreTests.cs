@@ -195,6 +195,34 @@ public sealed class SessionStoreTests : IDisposable
         Assert.Single(store.Entries);
     }
 
+    // ==================== ReplacePid (relaunch re-key, 7.2) ====================
+
+    [Fact]
+    public void ReplacePid_RekeysTheEntryAndPersists()
+    {
+        SessionStore store = NewStore();
+        store.Load();
+        store.Add(Entry(1, "a.exe", "A"));
+
+        Assert.True(store.ReplacePid(1, 2));
+        Assert.Equal(2, store.Entries[0].Pid);
+
+        SessionStore reloaded = NewStore();
+        reloaded.Load();
+        Assert.Equal(2, reloaded.Entries[0].Pid);
+    }
+
+    [Fact]
+    public void ReplacePid_UnknownOldPid_ReturnsFalse()
+    {
+        SessionStore store = NewStore();
+        store.Load();
+        store.Add(Entry(1, "a.exe", "A"));
+
+        Assert.False(store.ReplacePid(99, 2));
+        Assert.Equal(1, store.Entries[0].Pid);
+    }
+
     // ==================== TryMatchDiscovered ====================
 
     [Fact]

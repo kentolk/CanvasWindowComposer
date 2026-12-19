@@ -25,6 +25,8 @@ public sealed class MsgClientTests : IDisposable
     private readonly WindowManager _wm;
     private readonly WindowPositionStore _positions;
     private readonly WorkspaceManager _workspaces;
+    private readonly SessionStore _sessions;
+    private readonly SuspendService _suspend;
 
     public MsgClientTests()
     {
@@ -34,6 +36,9 @@ public sealed class MsgClientTests : IDisposable
         _positions = new WindowPositionStore(_tempDir);
         _workspaces = new WorkspaceManager(_canvas, _wm, _input, _screens, _config,
             positions: _positions);
+        _sessions = new SessionStore(_tempDir);
+        _suspend = new SuspendService(_canvas, _api, new TrackedWindowMetadata(), null,
+            _sessions, new FakeSnapshotCapture(), new FakeProcessLauncher(), _config);
     }
 
     public void Dispose()
@@ -114,7 +119,7 @@ public sealed class MsgClientTests : IDisposable
     public void Run_Ping_PrintsOkAndExitsZero()
     {
         string pipe = "CWC_Msg_" + Guid.NewGuid().ToString("N");
-        using var server = new IpcServer(new IpcDispatcher(_canvas, _workspaces, _positions), pipe);
+        using var server = new IpcServer(new IpcDispatcher(_canvas, _workspaces, _positions, _suspend), pipe);
 
         (string stdout, string stderr, int code) = Run(pipe, "--msg", "ping");
 
@@ -127,7 +132,7 @@ public sealed class MsgClientTests : IDisposable
     public void Run_UnknownCommand_PrintsServerErrorAndExitsOne()
     {
         string pipe = "CWC_Msg_" + Guid.NewGuid().ToString("N");
-        using var server = new IpcServer(new IpcDispatcher(_canvas, _workspaces, _positions), pipe);
+        using var server = new IpcServer(new IpcDispatcher(_canvas, _workspaces, _positions, _suspend), pipe);
 
         (string stdout, _, int code) = Run(pipe, "--msg", "bogus");
 
@@ -139,7 +144,7 @@ public sealed class MsgClientTests : IDisposable
     public void Run_UnwiredCommand_ExitsOne()
     {
         string pipe = "CWC_Msg_" + Guid.NewGuid().ToString("N");
-        using var server = new IpcServer(new IpcDispatcher(_canvas, _workspaces, _positions), pipe);
+        using var server = new IpcServer(new IpcDispatcher(_canvas, _workspaces, _positions, _suspend), pipe);
 
         (_, _, int code) = Run(pipe, "--msg", "screenshot");
 
@@ -151,7 +156,7 @@ public sealed class MsgClientTests : IDisposable
     {
         _canvas.SetView(0, 0, 1);
         string pipe = "CWC_Msg_" + Guid.NewGuid().ToString("N");
-        using var server = new IpcServer(new IpcDispatcher(_canvas, _workspaces, _positions), pipe);
+        using var server = new IpcServer(new IpcDispatcher(_canvas, _workspaces, _positions, _suspend), pipe);
 
         (_, _, int code) = Run(pipe, "--msg", "pan", "{\"dx\":100,\"dy\":50}");
 
@@ -164,7 +169,7 @@ public sealed class MsgClientTests : IDisposable
     public void Run_BookmarkSetThenJump_MovesTheCameraAndExitsZero()
     {
         string pipe = "CWC_Msg_" + Guid.NewGuid().ToString("N");
-        using var server = new IpcServer(new IpcDispatcher(_canvas, _workspaces, _positions), pipe);
+        using var server = new IpcServer(new IpcDispatcher(_canvas, _workspaces, _positions, _suspend), pipe);
 
         (_, _, int setCode) = Run(pipe, "--msg", "bookmark.set",
             "{\"slot\":7,\"name\":\"Docs\",\"x\":300,\"y\":200,\"zoom\":1}");
