@@ -134,7 +134,7 @@ public class AppConfigTests
         Assert.Equal(15, config.EcoQosDelaySec);
         Assert.False(config.EcoQosLowerPriority);
         Assert.Equal("", config.EcoQosExcludeProcesses);
-        Assert.False(config.EnableAudioHighlight);
+        Assert.True(config.EnableAudioHighlight);
         Assert.Equal(250, config.AudioPollIntervalMs);
         Assert.Equal(0.02, config.AudioPeakThreshold);
         Assert.Equal(0, config.AutoSuspendIdleMinutes);

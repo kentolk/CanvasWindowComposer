@@ -158,7 +158,7 @@ internal interface IAppConfig
     /// plays audio get a soft pulsing frame in the overview grid and a
     /// pulsing dot in the minimap. A pid must sound continuously for 800ms
     /// to light up and stays lit through pauses shorter than 1200ms.
-    /// Default false; persisted as EnableAudioHighlight= in config.ini.
+    /// Default true; persisted as EnableAudioHighlight= in config.ini.
     /// </summary>
     bool EnableAudioHighlight { get; }
 
@@ -507,7 +507,7 @@ internal sealed class AppConfig : IAppConfig, IDisposable
         EcoQosLowerPriority = GetBool(values, "EcoQosLowerPriority", defaultValue: false);
         EcoQosExcludeProcesses = values.TryGetValue("EcoQosExcludeProcesses", out string? ecoExclude)
             ? ecoExclude.Trim() : "";
-        EnableAudioHighlight = GetBool(values, "EnableAudioHighlight", defaultValue: false);
+        EnableAudioHighlight = GetBool(values, "EnableAudioHighlight", defaultValue: true);
         AudioPollIntervalMs = GetInt(values, "AudioPollIntervalMs",
             defaultValue: 250, min: 50, max: 2000);
         AudioPeakThreshold = Math.Clamp(GetDouble(values, "AudioPeakThreshold", defaultValue: 0.02), 0.0, 1.0);
@@ -664,6 +664,12 @@ internal sealed class AppConfig : IAppConfig, IDisposable
     {
         EnableEcoQos = value;
         WriteBool("EnableEcoQos", value);
+    }
+
+    public void SetEnableAudioHighlight(bool value)
+    {
+        EnableAudioHighlight = value;
+        WriteBool("EnableAudioHighlight", value);
     }
 
     public void SetUnfocusedOpacity(double value)
@@ -851,7 +857,7 @@ internal sealed class AppConfig : IAppConfig, IDisposable
 ; lit through pauses shorter than 1200ms, so track gaps never flicker.
 ; AudioPeakThreshold is the meter peak level (0..1) above which a session
 ; counts as sounding. Hot reload applies — no restart needed.
-;EnableAudioHighlight=false
+;EnableAudioHighlight=true
 ;AudioPollIntervalMs=250
 ;AudioPeakThreshold=0.02
 

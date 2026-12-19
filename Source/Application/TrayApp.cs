@@ -243,6 +243,10 @@ internal sealed class TrayApp : ApplicationContext
         // every time the menu opens instead of trusting the last click.
         ecoQosItem.DropDown.Opening += (_, _) =>
             ecoQosItem.Checked = _config.EnableEcoQos;
+        var audioHighlightItem = new ToolStripMenuItem(
+            "Audio Highlight (pulse sounding windows)", null, OnToggleAudioHighlight);
+        audioHighlightItem.DropDown.Opening += (_, _) =>
+            audioHighlightItem.Checked = _config.EnableAudioHighlight;
         var scenesItem = new ToolStripMenuItem("Scenes");
         scenesItem.DropDownItems.Add(new ToolStripMenuItem("Save Current Scene", null, OnSaveScene));
         scenesItem.DropDownItems.Add(new ToolStripSeparator());
@@ -269,6 +273,7 @@ internal sealed class TrayApp : ApplicationContext
         menu.Items.Add(autoGridItem);
         menu.Items.Add(followFocusItem);
         menu.Items.Add(interactiveMinimapItem);
+        menu.Items.Add(audioHighlightItem);
         menu.Items.Add(ecoQosItem);
         menu.Items.Add(scenesItem);
         menu.Items.Add(clustersItem);
@@ -508,6 +513,22 @@ internal sealed class TrayApp : ApplicationContext
         bool next = _eco.ToggleEnabled();
         Log($"EcoQoS: {(next ? "enabled" : "disabled")} (user toggle)");
         ShowHud(next ? "EcoQoS: enabled" : "EcoQoS: disabled");
+    }
+
+    /// <summary>
+    /// Toggle the step-17 audio highlight (pulsing overview frame + minimap
+    /// dot for windows whose process sounds). Persisted to config.ini; the
+    /// service re-applies itself through the config Changed event.
+    /// </summary>
+    private void OnToggleAudioHighlight(object? sender, EventArgs e)
+    {
+        bool enabled = !_config.EnableAudioHighlight;
+        _config.SetEnableAudioHighlight(enabled);
+
+        if (sender is ToolStripMenuItem item)
+            item.Checked = enabled;
+
+        ShowHud(enabled ? "Audio Highlight: enabled" : "Audio Highlight: disabled");
     }
 
     /// <summary>
