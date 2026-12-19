@@ -42,6 +42,21 @@ public class GridRendererTests
     }
 
     [Fact]
+    public void WallpaperSetters_BeforeInitialize_InvalidInputsAreIgnored()
+    {
+        using var renderer = new GridRenderer();
+
+        renderer.SetWallpaperTile(System.Array.Empty<byte>(), 0, 10, false);
+        renderer.SetWallpaperTile(new byte[100], 10, 10, true); // too short for 10x10
+        renderer.SetWallpaperPixelShader(System.Array.Empty<byte>());
+
+        // Valid-shaped jobs queue without a device and simply never drain.
+        renderer.SetWallpaperTile(new byte[4 * 4 * 4], 4, 4, false);
+        renderer.SetWallpaperPixelShader(new byte[] { 1, 2, 3 });
+        renderer.ClearWallpaper();
+    }
+
+    [Fact]
     public void SetGhostCard_BeforeInitialize_InvalidInputsAreIgnored()
     {
         using var renderer = new GridRenderer();

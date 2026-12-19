@@ -50,6 +50,10 @@ internal sealed class GridRenderer : IDisposable
     private ID3D11ShaderResourceView? _outlineSrv;
     private ID3D11Buffer? _markerBuffer;
     private ID3D11ShaderResourceView? _markerSrv;
+    private ID3D11Texture2D? _wallpaperTex;
+    private ID3D11ShaderResourceView? _wallpaperTexSrv;
+    private ID3D11SamplerState? _wallpaperSampler;
+    private ID3D11PixelShader? _wallpaperShader;
     private int _width, _height;
 
     private const int MonitorBufferCapacity = 16;
@@ -92,6 +96,7 @@ internal sealed class GridRenderer : IDisposable
         public float DpiScale;
         public float PanAccumX, PanAccumY;
         public float PassOffX, PassOffY;
+        public float TileW, TileH;
         public int MonitorCount;
         public int IsPrimary;
         public int ZoneCount;
@@ -102,6 +107,7 @@ internal sealed class GridRenderer : IDisposable
         public int GhostCount;
         public int MarkerCount;
         public int OutlineCount;
+        public int WallpaperMode;
     }
 
     private readonly System.Diagnostics.Stopwatch _clock = System.Diagnostics.Stopwatch.StartNew();
@@ -151,6 +157,8 @@ cbuffer GridCB : register(b0)
     float panAccumY;
     float passOffX;
     float passOffY;
+    float tileW;
+    float tileH;
     int monitorCount;
     int isPrimary;
     int zoneCount;
@@ -161,6 +169,7 @@ cbuffer GridCB : register(b0)
     int ghostCount;
     int markerCount;
     int outlineCount;
+    int wallpaperMode;
 };
 
 struct MonitorRect
@@ -225,6 +234,9 @@ struct MarkerPointData
     float kind; // 0 = bookmark pin, 1 = Home crosshair
 };
 StructuredBuffer<MarkerPointData> markers : register(t7);
+
+Texture2D wallpaperTex : register(t8);
+SamplerState wallpaperSampler : register(s1);
 
 static const float GHOST_CARD_W = 512.0;
 static const float GHOST_CARD_H = 384.0;
@@ -397,6 +409,16 @@ float4 PSMain(VSOut input) : SV_Target
     float2 worldPos = (screenPos + float2(passOffX, passOffY)) / zoom + camPos;
     float3 color = float3(0.0, 0.0, 0.0);
     float visualAlpha = 0.0;
+
+    if (wallpaperMode == 1)
+    {
+        // Tiled wallpaper image, sampled in world space; the sampler's
+        // addressing (wrap vs mirror) was chosen when the texture was made.
+        float2 tuv = worldPos / float2(tileW, tileH);
+        color = wallpaperTex.Sample(wallpaperSampler, tuv).rgb;
+        visualAlpha = 1.0;
+    }
+
     if (drawGrid != 0)
     {
 
@@ -629,7 +651,7 @@ float4 PSMain(VSOut input) : SV_Target
         }
     }
 
-    return float4(color, drawGrid != 0 ? 1.0 : visualAlpha);
+    return float4(color, (drawGrid != 0 || wallpaperMode != 0) ? 1.0 : visualAlpha);
 }
 ";
 
@@ -889,6 +911,16 @@ float4 PSMain(VSOut input) : SV_Target
     private volatile int _markerCount;
     private readonly object _markersLock = new();
 
+    // Wallpaper (step 8.2): jobs arrive on the UI thread and are applied on
+    // the render thread, same pattern as the ghost-card queue. Mode 0 = off,
+    // 1 = tiled image, 2 = external pixel shader.
+    private enum WallpaperOp { SetTile, SetShader, Clear }
+
+    private readonly object _wallpaperLock = new();
+    private readonly Queue<(WallpaperOp Op, byte[]? Data, int Width, int Height, bool Mirror)> _pendingWallpaper = new();
+    private volatile int _wallpaperMode;
+    private volatile float _tileW = 1, _tileH = 1;
+
     // Card pixels arrive on the UI thread but the D3D context belongs to the
     // render thread and is not thread-safe, so uploads are queued and drained
     // inside RenderFrame (same pattern as the minimap icon atlas).
@@ -1032,6 +1064,138 @@ float4 PSMain(VSOut input) : SV_Target
             }
             _markerCount = markerCount;
         }
+    }
+
+    /// <summary>
+    /// Queue a tiled wallpaper image (BGRA, <paramref name="width"/>x<paramref name="height"/>)
+    /// for the background. <paramref name="mirror"/> picks mirror-wrap sampling
+    /// (flipped tiles) over plain wrapping. Safe from any thread; applied on
+    /// the render thread. Invalid inputs are ignored.
+    /// </summary>
+    public void SetWallpaperTile(byte[] bgra, int width, int height, bool mirror)
+    {
+        if (width <= 0 || height <= 0 || bgra.Length < width * height * 4) return;
+        lock (_wallpaperLock)
+        {
+            _pendingWallpaper.Enqueue((WallpaperOp.SetTile, bgra, width, height, mirror));
+        }
+    }
+
+    /// <summary>
+    /// Queue compiled ps_5_0 pixel-shader bytecode to draw the wallpaper
+    /// instead of the default pixel shader. Safe from any thread; empty
+    /// bytecode and creation failures are ignored (previous state kept).
+    /// </summary>
+    public void SetWallpaperPixelShader(byte[] bytecode)
+    {
+        if (bytecode.Length == 0) return;
+        lock (_wallpaperLock)
+        {
+            _pendingWallpaper.Enqueue((WallpaperOp.SetShader, bytecode, 0, 0, false));
+        }
+    }
+
+    /// <summary>Queue clearing the wallpaper: textures and the external shader go, mode back to 0.</summary>
+    public void ClearWallpaper()
+    {
+        lock (_wallpaperLock)
+        {
+            _pendingWallpaper.Enqueue((WallpaperOp.Clear, null, 0, 0, false));
+        }
+    }
+
+    private void DrainWallpaperJobs()
+    {
+        while (true)
+        {
+            (WallpaperOp Op, byte[]? Data, int Width, int Height, bool Mirror) job;
+            lock (_wallpaperLock)
+            {
+                if (_pendingWallpaper.Count == 0) return;
+                job = _pendingWallpaper.Dequeue();
+            }
+
+            switch (job.Op)
+            {
+                case WallpaperOp.Clear:
+                    DisposeWallpaperTexture();
+                    DisposeWallpaperShader();
+                    _wallpaperMode = 0;
+                    break;
+
+                case WallpaperOp.SetTile:
+                    if (_device is null || job.Data is null) break;
+                    CreateWallpaperTexture(job.Data!, job.Width, job.Height, job.Mirror);
+                    if (_wallpaperTex is null || _wallpaperSampler is null) break;
+                    _tileW = job.Width;
+                    _tileH = job.Height;
+                    _wallpaperMode = 1;
+                    break;
+
+                case WallpaperOp.SetShader:
+                    if (_device is null || job.Data is null || job.Data.Length == 0) break;
+                    ID3D11PixelShader? created = null;
+                    try { created = _device.CreatePixelShader(job.Data); }
+                    catch (Exception) { /* bad bytecode: keep the previous shader */ }
+                    if (created is null) break;
+                    DisposeWallpaperShader();
+                    _wallpaperShader = created;
+                    _wallpaperMode = 2;
+                    break;
+            }
+        }
+    }
+
+    private void CreateWallpaperTexture(byte[] bgra, int width, int height, bool mirror)
+    {
+        DisposeWallpaperTexture();
+
+        _wallpaperTex = _device!.CreateTexture2D(new Texture2DDescription
+        {
+            Width = (uint)width,
+            Height = (uint)height,
+            MipLevels = 1,
+            ArraySize = 1,
+            Format = Format.B8G8R8A8_UNorm,
+            SampleDescription = new SampleDescription(1, 0),
+            Usage = ResourceUsage.Dynamic,
+            BindFlags = BindFlags.ShaderResource,
+            CPUAccessFlags = CpuAccessFlags.Write
+        });
+        if (_wallpaperTex is null) return;
+        _wallpaperTexSrv = _device.CreateShaderResourceView(_wallpaperTex);
+
+        TextureAddressMode addressing = mirror
+            ? TextureAddressMode.Mirror
+            : TextureAddressMode.Wrap;
+        _wallpaperSampler = _device.CreateSamplerState(new SamplerDescription
+        {
+            Filter = Filter.MinMagMipLinear,
+            AddressU = addressing,
+            AddressV = addressing,
+            AddressW = TextureAddressMode.Clamp,
+            MaxLOD = float.MaxValue
+        });
+
+        var region = new Vortice.Mathematics.Box(0, 0, 0, width, height, 1);
+        _context!.UpdateSubresource(bgra, _wallpaperTex!, 0,
+            (uint)(width * 4), (uint)(width * height * 4), region);
+    }
+
+    private void DisposeWallpaperTexture()
+    {
+        _wallpaperTexSrv?.Dispose();
+        _wallpaperTexSrv = null;
+        _wallpaperTex?.Dispose();
+        _wallpaperTex = null;
+        _wallpaperSampler?.Dispose();
+        _wallpaperSampler = null;
+    }
+
+    private void DisposeWallpaperShader()
+    {
+        _wallpaperShader?.Dispose();
+        _wallpaperShader = null;
     }
 
     /// <summary>
@@ -1227,6 +1391,7 @@ float4 PSMain(VSOut input) : SV_Target
         }
 
         DrainGhostCards();
+        DrainWallpaperJobs();
 
         int ghostCount;
         lock (_ghostsLock)
@@ -1282,7 +1447,10 @@ float4 PSMain(VSOut input) : SV_Target
             DrawGrid = DrawGrid ? 1 : 0,
             GhostCount = ghostCount,
             MarkerCount = markerCount,
-            OutlineCount = outlineCount
+            OutlineCount = outlineCount,
+            WallpaperMode = _wallpaperMode,
+            TileW = _tileW,
+            TileH = _tileH
         };
         Marshal.StructureToPtr(constants, cbMapped.DataPointer, false);
         _context.Unmap(_constantBuffer!);
@@ -1310,10 +1478,10 @@ float4 PSMain(VSOut input) : SV_Target
         _context.OMSetRenderTargets(_rtv!);
         _context.RSSetViewport(0, 0, _width, _height);
 
-        if (DrawGrid || guideCount > 0 || clusterCount > 0 || ghostCount > 0 || markerCount > 0 || outlineCount > 0)
+        if (DrawGrid || guideCount > 0 || clusterCount > 0 || ghostCount > 0 || markerCount > 0 || outlineCount > 0 || _wallpaperMode != 0)
         {
             _context.VSSetShader(_vertexShader);
-            _context.PSSetShader(_pixelShader);
+            _context.PSSetShader(_wallpaperMode == 2 && _wallpaperShader is not null ? _wallpaperShader : _pixelShader);
             _context.PSSetConstantBuffer(0, _constantBuffer);
             _context.PSSetShaderResource(0, _monitorSrv!);
             _context.PSSetShaderResource(1, _zoneSrv!);
@@ -1327,6 +1495,11 @@ float4 PSMain(VSOut input) : SV_Target
             }
             if (outlineCount > 0) _context.PSSetShaderResource(6, _outlineSrv!);
             if (markerCount > 0) _context.PSSetShaderResource(7, _markerSrv!);
+            if (_wallpaperMode == 1 && _wallpaperTexSrv is not null)
+            {
+                _context.PSSetShaderResource(8, _wallpaperTexSrv!);
+                _context.PSSetSampler(1, _wallpaperSampler!);
+            }
             _context.IASetPrimitiveTopology(PrimitiveTopology.TriangleList);
             _context.Draw(FullscreenTriangleVertexCount, 0);
         }
@@ -1377,6 +1550,8 @@ float4 PSMain(VSOut input) : SV_Target
         _outlineBuffer?.Dispose();
         _markerSrv?.Dispose();
         _markerBuffer?.Dispose();
+        DisposeWallpaperTexture();
+        DisposeWallpaperShader();
         _pixelShader?.Dispose();
         _vertexShader?.Dispose();
         _swapChain?.Dispose();

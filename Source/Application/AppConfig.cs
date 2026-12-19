@@ -136,6 +136,43 @@ internal interface IAppConfig
     bool SuspendOnClose { get; }
 
     /// <summary>
+    /// Opt-in: an infinite-canvas wallpaper behind the desktop icons, hosted
+    /// in the shell's WorkerW window (0x052C to Progman). Read at startup
+    /// only — flipping it in config.ini needs an app restart, same as
+    /// EnableIpc. Persisted as EnableInfiniteWallpaper=; default false.
+    /// </summary>
+    bool EnableInfiniteWallpaper { get; }
+
+    /// <summary>
+    /// Wallpaper content: 'dot_grid' (default — the canvas dot grid), 'tile'
+    /// (WallpaperImagePath tiled across the canvas), or 'shader'
+    /// (WallpaperShaderPath — a user HLSL pixel shader). Anything
+    /// unrecognised falls back to 'dot_grid'. Persisted as WallpaperMode=.
+    /// </summary>
+    string WallpaperMode { get; }
+
+    /// <summary>
+    /// Image for 'tile' mode: an absolute path, or one relative to the config
+    /// directory. A missing/unreadable file disables tiling (logged, with a
+    /// dot-grid fallback). Persisted as WallpaperImagePath=.
+    /// </summary>
+    string WallpaperImagePath { get; }
+
+    /// <summary>
+    /// When true, 'tile' mode mirrors alternate tiles (mirror-wrap sampling)
+    /// instead of plain wrapping. Persisted as WallpaperMirrorTile=.
+    /// </summary>
+    bool WallpaperMirrorTile { get; }
+
+    /// <summary>
+    /// HLSL source for 'shader' mode, compiled as the wallpaper pixel shader
+    /// (entry point PSMain, ps_5_0). Absolute or config-directory-relative
+    /// path; a compile failure falls back to 'dot_grid' (logged). Persisted
+    /// as WallpaperShaderPath=.
+    /// </summary>
+    string WallpaperShaderPath { get; }
+
+    /// <summary>
     /// Raised after the backing config has been re-read, on the thread that owns
     /// the app (the UI thread for <see cref="AppConfig"/>). Flags that are only
     /// consulted once — hotkey registration, whether the mouse curve exists —
@@ -180,6 +217,11 @@ internal sealed class AppConfig : IAppConfig, IDisposable
     public bool EnableMruSwitcher { get; private set; }
     public string RestoreWindowsMode { get; private set; } = "off";
     public bool SuspendOnClose { get; private set; }
+    public bool EnableInfiniteWallpaper { get; private set; }
+    public string WallpaperMode { get; private set; } = "dot_grid";
+    public string WallpaperImagePath { get; private set; } = "";
+    public bool WallpaperMirrorTile { get; private set; }
+    public string WallpaperShaderPath { get; private set; } = "";
 
     // Reassigned Working Space positions, indexed by slot-1; null = default layout.
     private readonly (double X, double Y)?[] _workspacePositions =
@@ -230,6 +272,11 @@ internal sealed class AppConfig : IAppConfig, IDisposable
         EnableMruSwitcher = GetBool(values, "EnableMruSwitcher", defaultValue: false);
         RestoreWindowsMode = ParseRestoreWindowsMode(values);
         SuspendOnClose = GetBool(values, "SuspendOnClose", defaultValue: false);
+        EnableInfiniteWallpaper = GetBool(values, "EnableInfiniteWallpaper", defaultValue: false);
+        WallpaperMode = ParseWallpaperMode(values);
+        WallpaperImagePath = values.TryGetValue("WallpaperImagePath", out string? imgPath) ? imgPath.Trim() : "";
+        WallpaperMirrorTile = GetBool(values, "WallpaperMirrorTile", defaultValue: false);
+        WallpaperShaderPath = values.TryGetValue("WallpaperShaderPath", out string? shaderPath) ? shaderPath.Trim() : "";
 
         for (int slot = 1; slot <= WorkingSpaces.SlotCount; slot++)
             _workspacePositions[slot - 1] = ParseWorkspacePosition(values, slot);
@@ -262,6 +309,22 @@ internal sealed class AppConfig : IAppConfig, IDisposable
                 return "relaunch";
         }
         return "off";
+    }
+
+    /// <summary>
+    /// 'tile' or 'shader' when config.ini says so (case-insensitive);
+    /// anything else, including a missing or misspelled value, is 'dot_grid'.
+    /// </summary>
+    private static string ParseWallpaperMode(Dictionary<string, string> values)
+    {
+        if (values.TryGetValue("WallpaperMode", out string? raw))
+        {
+            if (raw.Equals("tile", StringComparison.OrdinalIgnoreCase))
+                return "tile";
+            if (raw.Equals("shader", StringComparison.OrdinalIgnoreCase))
+                return "shader";
+        }
+        return "dot_grid";
     }
 
     private static (double X, double Y)? ParseWorkspacePosition(Dictionary<string, string> values, int slot)
@@ -495,6 +558,29 @@ internal sealed class AppConfig : IAppConfig, IDisposable
 ; tracked windows into session.json on exit.
 ;RestoreWindowsMode=off
 ;SuspendOnClose=false
+
+; Opt-in infinite-canvas wallpaper behind the desktop icons: the app hosts
+; its D3D11 grid renderer in the shell's WorkerW window (0x052C sent to
+; Progman). Off by default; changing it needs an app restart. If the shell
+; layout is not found, the wallpaper is logged and skipped safely.
+;EnableInfiniteWallpaper=false
+
+; Wallpaper content: 'dot_grid' (default - the canvas dot grid), 'tile'
+; (WallpaperImagePath tiled across the canvas), or 'shader'
+; (WallpaperShaderPath - a user HLSL pixel shader, entry point PSMain).
+; Anything unrecognised falls back to 'dot_grid'.
+;WallpaperMode=dot_grid
+
+; Image for 'tile' mode - absolute, or relative to this config directory.
+; A missing/unreadable file disables tiling (logged, dot-grid fallback).
+;WallpaperImagePath=
+
+; Mirror alternate tiles instead of plain wrapping ('tile' mode only).
+;WallpaperMirrorTile=false
+
+; HLSL source for 'shader' mode - absolute, or relative to this config
+; directory. Compile failure falls back to 'dot_grid' (logged).
+;WallpaperShaderPath=
 
 ; Working Spaces: five 5760x1080 zones (a three-monitor span) the camera
 ; teleports to with Shift+Alt+1-5. Shift+Ctrl+Alt+1-5 reassigns a zone to

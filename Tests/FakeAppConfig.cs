@@ -23,6 +23,11 @@ internal sealed class FakeAppConfig : IAppConfig
     public bool EnableMruSwitcher { get; set; }
     public string RestoreWindowsMode { get; set; } = "off";
     public bool SuspendOnClose { get; set; }
+    public bool EnableInfiniteWallpaper { get; set; }
+    public string WallpaperMode { get; set; } = "dot_grid";
+    public string WallpaperImagePath { get; set; } = "";
+    public bool WallpaperMirrorTile { get; set; }
+    public string WallpaperShaderPath { get; set; } = "";
 
     private readonly Dictionary<int, (double X, double Y)> _workspaces = new();
 

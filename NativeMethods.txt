@@ -57,6 +57,7 @@ SetForegroundWindow
 GetForegroundWindow
 GetParent
 GetWindow
+SetParent
 GET_WINDOW_CMD
 GetAncestor
 GetWindowThreadProcessId

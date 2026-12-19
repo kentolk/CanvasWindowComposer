@@ -116,6 +116,11 @@ public class AppConfigTests
         Assert.True(config.EnableIpc);
         Assert.Equal("off", config.RestoreWindowsMode);
         Assert.False(config.SuspendOnClose);
+        Assert.False(config.EnableInfiniteWallpaper);
+        Assert.Equal("dot_grid", config.WallpaperMode);
+        Assert.Equal("", config.WallpaperImagePath);
+        Assert.False(config.WallpaperMirrorTile);
+        Assert.Equal("", config.WallpaperShaderPath);
     }
 
     [Fact]
@@ -136,7 +141,12 @@ public class AppConfigTests
             "EnableCursorPan=true",
             "EnableIpc=false",
             "RestoreWindowsMode=relaunch",
-            "SuspendOnClose=true"));
+            "SuspendOnClose=true",
+            "EnableInfiniteWallpaper=true",
+            "WallpaperMode=tile",
+            "WallpaperImagePath=wallpapers\\bg.png",
+            "WallpaperMirrorTile=true",
+            "WallpaperShaderPath=shaders\\custom.hlsl"));
 
         Assert.True(config.DisableSearch);
         Assert.True(config.DisableAltPan);
@@ -152,6 +162,11 @@ public class AppConfigTests
         Assert.False(config.EnableIpc);
         Assert.Equal("relaunch", config.RestoreWindowsMode);
         Assert.True(config.SuspendOnClose);
+        Assert.True(config.EnableInfiniteWallpaper);
+        Assert.Equal("tile", config.WallpaperMode);
+        Assert.Equal(@"wallpapers\bg.png", config.WallpaperImagePath);
+        Assert.True(config.WallpaperMirrorTile);
+        Assert.Equal(@"shaders\custom.hlsl", config.WallpaperShaderPath);
     }
 
     // ==================== GRID COLUMNS (non-boolean setting) ====================
@@ -256,5 +271,31 @@ public class AppConfigTests
         var config = new AppConfig();
         config.ApplyValues(Parse($"RestoreWindowsMode={raw}"));
         Assert.Equal(expected, config.RestoreWindowsMode);
+    }
+
+    [Theory]
+    [InlineData("tile", "tile")]
+    [InlineData("TILE", "tile")]
+    [InlineData("Shader", "shader")]
+    [InlineData("SHADER", "shader")]
+    [InlineData("dot_grid", "dot_grid")]
+    [InlineData("Dot_Grid", "dot_grid")]
+    [InlineData("garbage", "dot_grid")]
+    [InlineData("", "dot_grid")]
+    public void ApplyValues_WallpaperMode_OnlyRecognizedValuesApply(string raw, string expected)
+    {
+        var config = new AppConfig();
+        config.ApplyValues(Parse($"WallpaperMode={raw}"));
+        Assert.Equal(expected, config.WallpaperMode);
+    }
+
+    [Fact]
+    public void ApplyValues_WallpaperPaths_AreTrimmedAndDefaultToEmpty()
+    {
+        var config = new AppConfig();
+        config.ApplyValues(Parse("WallpaperImagePath=  C:\\bg.png  ", "WallpaperShaderPath=  "));
+
+        Assert.Equal(@"C:\bg.png", config.WallpaperImagePath);
+        Assert.Equal("", config.WallpaperShaderPath);
     }
 }

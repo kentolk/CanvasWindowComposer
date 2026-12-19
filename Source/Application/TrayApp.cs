@@ -34,6 +34,7 @@ internal sealed class TrayApp : ApplicationContext
     private readonly EdgePanService _edgePan;
     private readonly SuspendService _suspend;
     private readonly IpcServer? _ipc;
+    private readonly DesktopWallpaperHost? _wallpaper;
     private bool _enabled = true;
 
     public TrayApp(IClock? clock = null, IScreens? screens = null)
@@ -77,6 +78,17 @@ internal sealed class TrayApp : ApplicationContext
         // Startup-gated (EnableIpc): flipping the flag needs an app restart.
         if (_config.EnableIpc)
             _ipc = new IpcServer(new IpcDispatcher(_canvas, _workspaces, positionsStore, _suspend));
+
+        // Startup-gated (EnableInfiniteWallpaper): flipping the flag needs an
+        // app restart, same as IPC. Failures log and leave the desktop alone.
+        if (_config.EnableInfiniteWallpaper)
+        {
+            var wallpaper = new DesktopWallpaperHost(_canvas, _config);
+            if (wallpaper.TryStart())
+                _wallpaper = wallpaper;
+            else
+                wallpaper.Dispose();
+        }
 
         // Constructed last so they can self-subscribe to canvas/input/desktops events.
         _minimap = new MinimapOverlay(_canvas, _input, _desktops, winApi, _screens, _workspaces);
@@ -270,6 +282,7 @@ internal sealed class TrayApp : ApplicationContext
         _desktops.Dispose();
         _search.Dispose();
         _minimap.Dispose();
+        _wallpaper?.Dispose();
         _vds.Dispose();
         _config.Dispose();
         _trayIcon.Visible = false;
