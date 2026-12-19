@@ -100,15 +100,16 @@ internal sealed class OverviewManager : IDisposable, IOverviewController
 
     private readonly OverviewInputs _inputs;
 
-    // Suspended-window ghost cards (step 7.3). The timer polls the session
-    // entry set while the overview is zoomed: entries change without any
-    // manager-side event (relaunch consumption after a restore click, an
-    // external IPC suspend, a re-key), so a cheap pid-signature compare is
-    // the honest way to notice.
+    // Suspended-window ghost cards (step 7.3) and overlay markers (step 8.1).
+    // The timer drives both while the overview is zoomed: session entries and
+    // bookmarks change without any manager-side event (relaunch consumption
+    // after a restore click, an external IPC suspend, a re-key, a hotkey or
+    // IPC bookmark write), so a cheap poll is the honest way to notice.
     private readonly SuspendService? _suspend;
     private readonly OverviewGhostList _ghosts = new();
     private readonly GhostCardComposer _ghostCards = new();
-    private readonly Timer _ghostTimer;
+    private readonly WindowPositionStore? _positions;
+    private readonly Timer _refreshTimer;
     private string? _ghostSignature;
     private const int GhostRefreshIntervalMs = 500;
 
@@ -131,7 +132,7 @@ internal sealed class OverviewManager : IDisposable, IOverviewController
     private double _resizeStartW, _resizeStartH;
     private Dictionary<IntPtr, WindowRect> _resizeClusterRects = new();
 
-    public OverviewManager(Canvas mainCanvas, WindowManager wm, IWindowApi win32, IInputRouter input, IAppConfig appConfig, IScreens? screens = null, TrackedWindowMetadata? metadata = null, SuspendService? suspend = null)
+    public OverviewManager(Canvas mainCanvas, WindowManager wm, IWindowApi win32, IInputRouter input, IAppConfig appConfig, IScreens? screens = null, TrackedWindowMetadata? metadata = null, SuspendService? suspend = null, WindowPositionStore? positions = null)
     {
         _mainCanvas = mainCanvas;
         _wm = wm;
@@ -139,6 +140,7 @@ internal sealed class OverviewManager : IDisposable, IOverviewController
         _appConfig = appConfig;
         _metadata = metadata;
         _suspend = suspend;
+        _positions = positions;
         _input = input;
         _screens = screens ?? WinFormsScreens.Instance;
         _camera = new OverviewCamera(_screens);
@@ -148,8 +150,8 @@ internal sealed class OverviewManager : IDisposable, IOverviewController
         _panningWatchdog = new Timer { Interval = PanningWatchdogMs };
         _panningWatchdog.Tick += OnPanningWatchdogTick;
 
-        _ghostTimer = new Timer { Interval = GhostRefreshIntervalMs };
-        _ghostTimer.Tick += (_, _) => MaybeRefreshGhosts();
+        _refreshTimer = new Timer { Interval = GhostRefreshIntervalMs };
+        _refreshTimer.Tick += (_, _) => { MaybeRefreshGhosts(); SyncMarkerProjection(); };
 
         Microsoft.Win32.SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged;
 
@@ -384,6 +386,7 @@ internal sealed class OverviewManager : IDisposable, IOverviewController
 
         foreach (var p in _passes)
             p.Grid?.UpdateCamera(_camera.X, _camera.Y, _camera.Zoom);
+        SyncMarkerProjection();
         _thumbnails.Reconcile();
     }
 
@@ -479,8 +482,9 @@ internal sealed class OverviewManager : IDisposable, IOverviewController
             p.Hide();
         _windows.Clear();
 
-        _ghostTimer.Stop();
+        _refreshTimer.Stop();
         ClearGhostVisuals();
+        ClearMarkerVisuals();
 
         if (_mmcssHandle != IntPtr.Zero)
         {
@@ -507,6 +511,7 @@ internal sealed class OverviewManager : IDisposable, IOverviewController
             p.SetClickThrough(!_cfg.InputEnabled);
         }
         _thumbnails.Reconcile();
+        SyncMarkerProjection();
         if (ShouldShowScreenFixedWindowsDuringPan && AnyPassVisible())
             RaiseMyDockFinderWindowsAboveOverview();
         else if (CurrentMode == OverviewMode.Zooming && AnyPassVisible())
@@ -520,14 +525,16 @@ internal sealed class OverviewManager : IDisposable, IOverviewController
 
         // Ghost cards are interactive in Zooming only: Panning is click-through
         // and grid-free, so there is nothing to click and nothing to draw on.
+        // The refresh timer (ghost poll + marker re-projection) runs in Zooming
+        // only too — Panning re-projects markers on every camera move anyway.
         if (CurrentMode == OverviewMode.Zooming)
         {
-            _ghostTimer.Start();
+            _refreshTimer.Start();
             MaybeRefreshGhosts();
         }
         else
         {
-            _ghostTimer.Stop();
+            _refreshTimer.Stop();
             ClearGhostVisuals();
         }
     }
@@ -717,6 +724,7 @@ internal sealed class OverviewManager : IDisposable, IOverviewController
 
         foreach (var p in _passes)
             p.Grid?.UpdateCamera(_camera.X, _camera.Y, _camera.Zoom);
+        SyncMarkerProjection();
         _thumbnails.Reconcile();
     }
 
@@ -913,6 +921,7 @@ internal sealed class OverviewManager : IDisposable, IOverviewController
                 p.Grid?.AccumulatePan(worldDx, worldDy);
                 p.Grid?.UpdateCamera(_camera.X, _camera.Y, _camera.Zoom);
             }
+            SyncMarkerProjection();
             _thumbnails.Reconcile();
         }
     }
@@ -972,6 +981,7 @@ internal sealed class OverviewManager : IDisposable, IOverviewController
         foreach (var p in _passes)
             p.Grid?.UpdateCamera(_camera.X, _camera.Y, _camera.Zoom);
 
+        SyncMarkerProjection();
         _thumbnails.Reconcile();
     }
 
@@ -1177,6 +1187,35 @@ internal sealed class OverviewManager : IDisposable, IOverviewController
             p.Grid?.SetGhostVisuals(empty);
     }
 
+    // ==================== OVERLAY MARKERS (monitor outlines, bookmarks, Home) ====================
+
+    /// <summary>
+    /// Re-project monitor outlines, bookmark pins, and the Home crosshair for
+    /// every pass (step 8.1). Called on every camera change and on the refresh
+    /// tick: bookmarks and Home are written by hotkeys and IPC straight into
+    /// <see cref="WindowPositionStore"/>, which the manager gets no events from.
+    /// </summary>
+    private void SyncMarkerProjection()
+    {
+        if (_positions is null || CurrentMode == OverviewMode.Hidden) return;
+
+        IReadOnlyList<ScreenRect> screens = _screens.AllBounds;
+        foreach (var p in _passes)
+        {
+            var camera = new MarkerCamera(_camera.X, _camera.Y, _camera.Zoom, p.OriginX, p.OriginY);
+            p.Grid?.SetMarkerVisuals(
+                OverlayMarkerProjector.MonitorOutlines(camera, screens),
+                OverlayMarkerProjector.BookmarkPins(camera, _positions.Bookmarks),
+                OverlayMarkerProjector.ProjectHome(camera, _positions.Home));
+        }
+    }
+
+    private void ClearMarkerVisuals()
+    {
+        foreach (var p in _passes)
+            p.Grid?.SetMarkerVisuals(null, null, null);
+    }
+
     /// <summary>
     /// Saved screen rect to world rect under the current canvas camera — the
     /// same conversion <see cref="SuspendService.ConsumeMatch"/> lands on, so
@@ -1213,8 +1252,8 @@ internal sealed class OverviewManager : IDisposable, IOverviewController
         _inertiaTarget = null;
         _panningWatchdog.Stop();
         _panningWatchdog.Dispose();
-        _ghostTimer.Stop();
-        _ghostTimer.Dispose();
+        _refreshTimer.Stop();
+        _refreshTimer.Dispose();
         _ghostCards.Clear();
         foreach (var p in _passes)
         {

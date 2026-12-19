@@ -136,7 +136,7 @@ Branch: `feat/driftwm-parity` | Base commit: `ed41128` | Started: 2026-12-17
   - Tests: +19 `Tests\SuspendServiceTests.cs` (record+close+PNG, capture null/throws, close denied, tracked-suspend skip rules, ConsumeMatch gating/tiers, real `DiscoverNewWindows` landing rect, RestoreStartup relaunch/rekey/widget/missing-exe, Restore/RestoreAll/Delete semantics, SuspendFrontWindow) + 7 `IpcServerTests` (suspend/restore wiring incl. pid variants) + 2 `SessionStoreTests` (ReplacePid) + `Tests\FakeSessionServices.cs` (fake capture/launcher). Retargeted: `IpcServerTests.UnwiredCommands` — `suspend`/`restore` removed from it because both are wired now (legitimate spec change, listed per rules).
   - Build succeeds; **730 passed**, 0 failed/skipped.
 
-- [x] **7.3** — Interactive ghost placeholders on overlay (`feat(overlay): render interactive ghost placeholders for suspended windows`) — COMMIT: this commit
+- [x] **7.3** — Interactive ghost placeholders on overlay (`feat(overlay): render interactive ghost placeholders for suspended windows`) — COMMIT: 2ee0f51
   - Render suspended placeholders in `OverviewOverlay`/`OverviewThumbnails` (translucent card with cached PNG or fallback rect, title, restore hint).
   - Left-click restores entry; right/middle-click deletes entry and PNG. Dispose cached images/textures cleanly on removal and `Dispose()`.
   - Add Manual Check entry below.
@@ -149,10 +149,14 @@ Branch: `feat/driftwm-parity` | Base commit: `ed41128` | Started: 2026-12-17
 
 #### Phase 8 — Overlays, Live Wallpaper & Smooth Zoom
 
-- [ ] **8.1** — Monitor outlines, bookmark pins, and Home marker on overlay (`feat(overlay): draw monitor outlines, bookmark pins, and Home marker`)
+- [x] **8.1** — Monitor outlines, bookmark pins, and Home marker on overlay (`feat(overlay): draw monitor outlines, bookmark pins, and Home marker`) — COMMIT: this commit
   - Pure overlay coordinate projection helper for monitor outlines (all screens, including negative coordinates), bookmark pins, and `Home` crosshair.
   - Draw them in `OverviewOverlay` using the existing renderer.
   - Tests: xUnit tests (multi-monitor, negative coords, zoom scaling).
+  - Implementation: new `Source\Core\OverlayMarkerProjector.cs` (pure): `MarkerCamera(CamX, CamY, Zoom, PassOffX, PassOffY)` / `MarkerRect` / `MarkerPoint` + a static projector mirroring the grid shader's mapping `screenPos = (world - cam) * zoom - passOff` — `Project` (the raw formula), `MonitorOutlines(camera, screens)` (one rect per screen in `IScreens.AllBounds` order; screens left of the primary keep negative coords, projection handles them without special-casing), `BookmarkPins(camera, bookmarks)` (slot-key order, non-numeric keys last; X/Y only — a bookmark's stored zoom is camera state), `ProjectHome`.
+  - `GridRenderer`: two new structured buffers — `outlines` (t6; left/top/right/bottom, stride 16 — the visual stride via `CreateVisualBuffer`, capacity 16) and `markers` (t7; x/y/kind, stride 12, capacity 32). Cbuffer `_pad3` → `markerCount` + `outlineCount` (the C# struct rounds to a 16-byte multiple in `CreateConstantBuffer`). Shader: 1px screen-space outline rects (box SDF) plus marker points — kind 0 an amber ring+dot bookmark pin, kind 1 a cyan Home crosshair (±12px arms + small ring); both contribute to `visualAlpha`. `SetMarkerVisuals(outlines, pins, home)` clamps to capacity and appends Home after the pins; the draw condition and SRV bindings (t6/t7 only when count > 0) gained both counts. Disposed in `Dispose()`.
+  - `OverviewManager`: optional 9th ctor param `WindowPositionStore? positions` (TrayApp passes `positionsStore`). `SyncMarkerProjection()` re-projects markers per pass (overview camera + pass origin) — called from all four camera-change paths (`SyncCamera`, `NavigateToSelected`, pan drag, wheel zoom), from `ApplyConfig` (initial push in both modes), and from the 500ms refresh timer (renamed from `_ghostTimer`: it now polls ghosts AND re-projects markers, because hotkeys and IPC write bookmarks/Home straight into the store with no manager-visible events). `HideInternal` clears markers like ghosts.
+  - Tests: +12 `Tests\OverlayMarkerProjectorTests.cs` (identity/scale/shift projection, multi-monitor with negative coords, zoom scaling, passOff subtraction, empty inputs, slot ordering, stored-zoom ignored, non-numeric key last, Home under camera), +1 `Tests\GridRendererTests.cs` (SetMarkerVisuals null/over-capacity). The existing `CompileShaders` test recompiles the edited shader source. Build succeeds; **763 passed**, 0 failed/skipped.
 
 - [ ] **8.2** — Optional `WorkerW` infinite canvas background host (`feat(wallpaper): add optional WorkerW infinite canvas background host`)
   - `DesktopWallpaperHost : IDisposable` gated by `IAppConfig.EnableInfiniteWallpaper` (default `false`; update all implementations and fakes).
@@ -247,6 +251,7 @@ Branch: `feat/driftwm-parity` | Base commit: `ed41128` | Started: 2026-12-17
 - xUnit tests (post-step-7.1, 2026-12-19): 702 passed, 0 failed, 0 skipped (+18 SessionStoreTests, +7 AppConfigTests RestoreWindowsMode theory cases).
 - xUnit tests (post-step-7.2, 2026-12-19): 730 passed, 0 failed, 0 skipped (+19 SuspendServiceTests, +7 IpcServerTests suspend/restore wiring, +2 SessionStoreTests ReplacePid; retargeted: IpcServerTests UnwiredCommands — suspend/restore removed, both wired in 7.2).
 - xUnit tests (post-step-7.3, 2026-12-19): 750 passed, 0 failed, 0 skipped (+9 OverviewGhostListTests, +9 GhostCardComposerTests, +2 GridRendererTests).
+- xUnit tests (post-step-8.1, 2026-12-19): 763 passed, 0 failed, 0 skipped (+12 OverlayMarkerProjectorTests, +1 GridRendererTests).
 - Build: `dotnet build --nologo -v q` succeeded, 0 warnings, 0 errors.
 
 ## Whole-codebase audit

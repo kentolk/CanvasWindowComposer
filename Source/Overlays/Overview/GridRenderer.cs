@@ -46,6 +46,10 @@ internal sealed class GridRenderer : IDisposable
     private ID3D11Texture2D? _ghostAtlas;
     private ID3D11ShaderResourceView? _ghostAtlasSrv;
     private ID3D11SamplerState? _ghostSampler;
+    private ID3D11Buffer? _outlineBuffer;
+    private ID3D11ShaderResourceView? _outlineSrv;
+    private ID3D11Buffer? _markerBuffer;
+    private ID3D11ShaderResourceView? _markerSrv;
     private int _width, _height;
 
     private const int MonitorBufferCapacity = 16;
@@ -70,6 +74,14 @@ internal sealed class GridRenderer : IDisposable
     private const int GhostAtlasWidth = GhostSlotsPerRow * GhostCardWidth;      // 2048
     private const int GhostAtlasHeight = (GhostBufferCapacity / GhostSlotsPerRow) * GhostCardHeight; // 1536
 
+    // Overlay markers (step 8.1): monitor outline rects (left, top, right,
+    // bottom — already projected to pass-local screen px) and marker points
+    // (x, y, kind; kind 0 = bookmark pin, 1 = Home crosshair).
+    public const int OutlineBufferCapacity = 16;
+    public const int MarkerBufferCapacity = 32;
+    private const int MarkerStructBytes = 12;
+    private const int MarkerStructFloats = 3;
+
     [StructLayout(LayoutKind.Sequential)]
     private struct GridConstants
     {
@@ -88,7 +100,8 @@ internal sealed class GridRenderer : IDisposable
         public int ClusterCount;
         public int DrawGrid;
         public int GhostCount;
-        public int _pad3;
+        public int MarkerCount;
+        public int OutlineCount;
     }
 
     private readonly System.Diagnostics.Stopwatch _clock = System.Diagnostics.Stopwatch.StartNew();
@@ -146,7 +159,8 @@ cbuffer GridCB : register(b0)
     int clusterCount;
     int drawGrid;
     int ghostCount;
-    int _pad3;
+    int markerCount;
+    int outlineCount;
 };
 
 struct MonitorRect
@@ -194,6 +208,23 @@ StructuredBuffer<GhostData> ghosts : register(t4);
 
 Texture2D ghostAtlas : register(t5);
 SamplerState ghostSampler : register(s0);
+
+struct OutlineRect
+{
+    float left;
+    float top;
+    float right;
+    float bottom;
+};
+StructuredBuffer<OutlineRect> outlines : register(t6);
+
+struct MarkerPointData
+{
+    float x;
+    float y;
+    float kind; // 0 = bookmark pin, 1 = Home crosshair
+};
+StructuredBuffer<MarkerPointData> markers : register(t7);
 
 static const float GHOST_CARD_W = 512.0;
 static const float GHOST_CARD_H = 384.0;
@@ -553,6 +584,51 @@ float4 PSMain(VSOut input) : SV_Target
         }
     }
 
+    if (outlineCount > 0)
+    {
+        // Monitor outlines: 1px screen-space rects at their projected positions.
+        for (int oi = 0; oi < outlineCount; oi++)
+        {
+            float2 o0 = float2(outlines[oi].left, outlines[oi].top);
+            float2 o1 = float2(outlines[oi].right, outlines[oi].bottom);
+            float2 oc = 0.5 * (o0 + o1);
+            float2 oh = 0.5 * (o1 - o0);
+            float2 oq = abs(screenPos - oc) - oh;
+            float osd = max(oq.x, oq.y) + length(max(oq, float2(0.0, 0.0)));
+            float omask = 1.0 - smoothstep(0.5, 1.5, abs(osd));
+            color += float3(0.50, 0.55, 0.62) * omask * 0.75;
+            visualAlpha = max(visualAlpha, omask * 0.75);
+        }
+    }
+
+    if (markerCount > 0)
+    {
+        for (int mk = 0; mk < markerCount; mk++)
+        {
+            float2 d = screenPos - float2(markers[mk].x, markers[mk].y);
+            if (markers[mk].kind < 0.5)
+            {
+                // Bookmark pin: amber ring + center dot.
+                float dist = length(d);
+                float ring = 1.0 - smoothstep(0.7, 1.7, abs(dist - 5.0));
+                float dot = 1.0 - smoothstep(1.0, 2.0, dist);
+                float mask = saturate(ring + dot);
+                color += float3(1.0, 0.72, 0.18) * mask * 0.9;
+                visualAlpha = max(visualAlpha, mask * 0.9);
+            }
+            else
+            {
+                // Home crosshair: 1px arms plus a small ring, cyan.
+                float armX = (1.0 - smoothstep(0.5, 1.5, abs(d.y))) * step(abs(d.x), 12.0);
+                float armY = (1.0 - smoothstep(0.5, 1.5, abs(d.x))) * step(abs(d.y), 12.0);
+                float hring = 1.0 - smoothstep(0.7, 1.7, abs(length(d) - 3.5));
+                float mask = saturate(armX + armY + hring);
+                color += float3(0.4, 0.85, 1.0) * mask * 0.9;
+                visualAlpha = max(visualAlpha, mask * 0.9);
+            }
+        }
+    }
+
     return float4(color, drawGrid != 0 ? 1.0 : visualAlpha);
 }
 ";
@@ -588,6 +664,8 @@ float4 PSMain(VSOut input) : SV_Target
         CreateClusterBuffer();
         CreateGhostBuffer();
         CreateGhostAtlas();
+        CreateOutlineBuffer();
+        CreateMarkerBuffer();
         return true;
     }
 
@@ -690,6 +768,32 @@ float4 PSMain(VSOut input) : SV_Target
         _ghostBuffer = buffer;
     }
 
+    private void CreateOutlineBuffer()
+    {
+        _outlineBuffer = CreateVisualBuffer(OutlineBufferCapacity, out _outlineSrv);
+    }
+
+    private void CreateMarkerBuffer()
+    {
+        // MarkerPointData is 3 floats (12 bytes) — not the 16-byte visual stride.
+        var buffer = _device!.CreateBuffer(new BufferDescription
+        {
+            ByteWidth = (uint)(MarkerBufferCapacity * MarkerStructBytes),
+            BindFlags = BindFlags.ShaderResource,
+            Usage = ResourceUsage.Dynamic,
+            CPUAccessFlags = CpuAccessFlags.Write,
+            MiscFlags = ResourceOptionFlags.BufferStructured,
+            StructureByteStride = MarkerStructBytes
+        });
+        _markerSrv = _device.CreateShaderResourceView(buffer, new ShaderResourceViewDescription
+        {
+            Format = Format.Unknown,
+            ViewDimension = ShaderResourceViewDimension.Buffer,
+            Buffer = new BufferShaderResourceView { FirstElement = 0, NumElements = (uint)MarkerBufferCapacity }
+        });
+        _markerBuffer = buffer;
+    }
+
     private void CreateGhostAtlas()
     {
         var desc = new Texture2DDescription
@@ -777,6 +881,13 @@ float4 PSMain(VSOut input) : SV_Target
     private readonly float[] _ghosts = new float[GhostBufferCapacity * GhostStructFloats];
     private volatile int _ghostCount;
     private readonly object _ghostsLock = new();
+
+    private readonly float[] _outlineRects = new float[OutlineBufferCapacity * 4];
+    private volatile int _outlineCount;
+    private readonly object _outlinesLock = new();
+    private readonly float[] _markerPts = new float[MarkerBufferCapacity * MarkerStructFloats];
+    private volatile int _markerCount;
+    private readonly object _markersLock = new();
 
     // Card pixels arrive on the UI thread but the D3D context belongs to the
     // render thread and is not thread-safe, so uploads are queued and drained
@@ -879,6 +990,47 @@ float4 PSMain(VSOut input) : SV_Target
                 _ghosts[i * GhostStructFloats + 4] = ghosts[i].Slot;
             }
             _ghostCount = count;
+        }
+    }
+
+    /// <summary>
+    /// Pre-projected overlay markers (step 8.1): monitor outline rects and
+    /// bookmark pin / Home crosshair points in pass-local screen pixels —
+    /// <see cref="OverlayMarkerProjector"/> has already applied the camera.
+    /// Null clears; capacity is clamped. Home (when non-null) is appended
+    /// after the pins as kind 1.
+    /// </summary>
+    public void SetMarkerVisuals(MarkerRect[]? outlines, MarkerPoint[]? pins, MarkerPoint? home)
+    {
+        int outlineCount = Math.Min(outlines?.Length ?? 0, OutlineBufferCapacity);
+        int pinCount = Math.Min(pins?.Length ?? 0, MarkerBufferCapacity);
+        int markerCount = Math.Min(pinCount + (home is null ? 0 : 1), MarkerBufferCapacity);
+        lock (_outlinesLock)
+        {
+            for (int i = 0; i < outlineCount; i++)
+            {
+                _outlineRects[i * 4 + 0] = (float)outlines![i].Left;
+                _outlineRects[i * 4 + 1] = (float)outlines[i].Top;
+                _outlineRects[i * 4 + 2] = (float)outlines[i].Right;
+                _outlineRects[i * 4 + 3] = (float)outlines[i].Bottom;
+            }
+            _outlineCount = outlineCount;
+        }
+        lock (_markersLock)
+        {
+            for (int i = 0; i < pinCount; i++)
+            {
+                _markerPts[i * MarkerStructFloats + 0] = (float)pins![i].X;
+                _markerPts[i * MarkerStructFloats + 1] = (float)pins[i].Y;
+                _markerPts[i * MarkerStructFloats + 2] = 0f;
+            }
+            if (home is not null && pinCount < markerCount)
+            {
+                _markerPts[pinCount * MarkerStructFloats + 0] = (float)home.Value.X;
+                _markerPts[pinCount * MarkerStructFloats + 1] = (float)home.Value.Y;
+                _markerPts[pinCount * MarkerStructFloats + 2] = 1f;
+            }
+            _markerCount = markerCount;
         }
     }
 
@@ -1088,6 +1240,30 @@ float4 PSMain(VSOut input) : SV_Target
             }
         }
 
+        int outlineCount;
+        lock (_outlinesLock)
+        {
+            outlineCount = _outlineCount;
+            if (outlineCount > 0)
+            {
+                var mapped = _context.Map(_outlineBuffer!, MapMode.WriteDiscard);
+                Marshal.Copy(_outlineRects, 0, mapped.DataPointer, outlineCount * 4);
+                _context.Unmap(_outlineBuffer!);
+            }
+        }
+
+        int markerCount;
+        lock (_markersLock)
+        {
+            markerCount = _markerCount;
+            if (markerCount > 0)
+            {
+                var mapped = _context.Map(_markerBuffer!, MapMode.WriteDiscard);
+                Marshal.Copy(_markerPts, 0, mapped.DataPointer, markerCount * MarkerStructFloats);
+                _context.Unmap(_markerBuffer!);
+            }
+        }
+
         var cbMapped = _context.Map(_constantBuffer!, MapMode.WriteDiscard);
         var constants = new GridConstants
         {
@@ -1104,7 +1280,9 @@ float4 PSMain(VSOut input) : SV_Target
             GuideCount = guideCount,
             ClusterCount = clusterCount,
             DrawGrid = DrawGrid ? 1 : 0,
-            GhostCount = ghostCount
+            GhostCount = ghostCount,
+            MarkerCount = markerCount,
+            OutlineCount = outlineCount
         };
         Marshal.StructureToPtr(constants, cbMapped.DataPointer, false);
         _context.Unmap(_constantBuffer!);
@@ -1132,7 +1310,7 @@ float4 PSMain(VSOut input) : SV_Target
         _context.OMSetRenderTargets(_rtv!);
         _context.RSSetViewport(0, 0, _width, _height);
 
-        if (DrawGrid || guideCount > 0 || clusterCount > 0 || ghostCount > 0)
+        if (DrawGrid || guideCount > 0 || clusterCount > 0 || ghostCount > 0 || markerCount > 0 || outlineCount > 0)
         {
             _context.VSSetShader(_vertexShader);
             _context.PSSetShader(_pixelShader);
@@ -1147,6 +1325,8 @@ float4 PSMain(VSOut input) : SV_Target
                 _context.PSSetShaderResource(5, _ghostAtlasSrv!);
                 _context.PSSetSampler(0, _ghostSampler!);
             }
+            if (outlineCount > 0) _context.PSSetShaderResource(6, _outlineSrv!);
+            if (markerCount > 0) _context.PSSetShaderResource(7, _markerSrv!);
             _context.IASetPrimitiveTopology(PrimitiveTopology.TriangleList);
             _context.Draw(FullscreenTriangleVertexCount, 0);
         }
@@ -1193,6 +1373,10 @@ float4 PSMain(VSOut input) : SV_Target
         _ghostAtlasSrv?.Dispose();
         _ghostAtlas?.Dispose();
         _ghostSampler?.Dispose();
+        _outlineSrv?.Dispose();
+        _outlineBuffer?.Dispose();
+        _markerSrv?.Dispose();
+        _markerBuffer?.Dispose();
         _pixelShader?.Dispose();
         _vertexShader?.Dispose();
         _swapChain?.Dispose();

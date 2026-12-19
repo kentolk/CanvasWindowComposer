@@ -30,6 +30,18 @@ public class GridRendererTests
     }
 
     [Fact]
+    public void SetMarkerVisuals_AcceptsNullAndOverCapacityState()
+    {
+        using var renderer = new GridRenderer();
+
+        renderer.SetMarkerVisuals(null, null, null);
+        renderer.SetMarkerVisuals(
+            new MarkerRect[GridRenderer.OutlineBufferCapacity + 4],
+            new MarkerPoint[GridRenderer.MarkerBufferCapacity + 4],
+            new MarkerPoint(10, 20));
+    }
+
+    [Fact]
     public void SetGhostCard_BeforeInitialize_InvalidInputsAreIgnored()
     {
         using var renderer = new GridRenderer();
