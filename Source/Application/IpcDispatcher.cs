@@ -894,11 +894,11 @@ internal sealed class IpcDispatcher
         return document.RootElement.Clone();
     }
 
-    /// <summary>Slot arguments are the 1–9 bookmark keys, normalized to strings.</summary>
+    /// <summary>Slot arguments are the 1–5 bookmark keys, normalized to strings.</summary>
     private static bool TryGetSlotArg(IpcRequest request, out string key)
     {
         key = string.Empty;
-        if (!TryGetIntArg(request, "slot", out int slot) || slot < 1 || slot > 9) return false;
+        if (!TryGetIntArg(request, "slot", out int slot) || slot < 1 || slot > WorkingSpaces.SlotCount) return false;
         key = slot.ToString(CultureInfo.InvariantCulture);
         return true;
     }

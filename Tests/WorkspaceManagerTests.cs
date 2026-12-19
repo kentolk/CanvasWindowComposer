@@ -194,6 +194,49 @@ public class WorkspaceManagerTests
     }
 
     [Fact]
+    public void Teleport_WithHoldToPeekOn_ArmsTheGestureInsteadOfJumping()
+    {
+        using var h = new Harness();
+        h.Config.EnableHoldToPeek = true;
+
+        h.Input.RaiseWorkspaceTeleport(2);
+
+        // The press only arms the hold gesture; the teleport itself waits for
+        // the physical key release, which a headless harness cannot deliver.
+        // The camera must stay put until then.
+        Assert.Equal(0, h.Canvas.CamX);
+        Assert.Equal(0, h.Canvas.CamY);
+    }
+
+    [Fact]
+    public void BookmarkSlots_BeyondTheSpaceCount_AreNoOps()
+    {
+        string dir = Path.Combine(Path.GetTempPath(), "cwc_bmslots_" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var positions = new WindowPositionStore(dir);
+            positions.Load();
+            using var h = new Harness(positions);
+
+            // Bookmarks track WorkingSpaces.SlotCount - five, not nine. A slot
+            // beyond that is a no-op even when the store would accept it.
+            positions.SaveBookmark("5", "Five", 500, 400, 1);
+            h.Canvas.SetView(0, 0, 1);
+
+            h.Input.RaiseBookmarkJump(6);
+            Assert.Equal(0, h.Canvas.CamX);
+
+            h.Input.RaiseBookmarkJump(5);
+            Assert.Equal(500, h.Canvas.CamX);
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    [Fact]
     public void HomeToggle_AlternatesBetweenHomeAndPreviousCameraView()
     {
         string dir = Path.Combine(Path.GetTempPath(), "cwc_home_" + Guid.NewGuid().ToString("N"));

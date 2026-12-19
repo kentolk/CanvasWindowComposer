@@ -141,7 +141,7 @@ internal sealed class LauncherService
         var candidates = new List<LauncherCandidate>();
         foreach (var (key, point) in _positions.Bookmarks)
         {
-            if (!int.TryParse(key, out int slot) || slot < 1 || slot > 9) continue;
+            if (!int.TryParse(key, out int slot) || slot < 1 || slot > WorkingSpaces.SlotCount) continue;
 
             string name = string.IsNullOrWhiteSpace(point.Name) ? $"Bookmark {slot}" : $"{point.Name}";
             candidates.Add(new LauncherCandidate(

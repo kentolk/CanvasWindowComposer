@@ -6,7 +6,9 @@ namespace CanvasDesktop;
 /// <summary>
 /// Working Spaces: five predefined 5760x1080 zones (see <see cref="WorkingSpaces"/>).
 ///
-/// - Shift+Alt+1-5 snaps the camera so the zone fills/centers the viewport.
+/// - Shift+Alt+1-5 snaps the camera so the zone fills/centers the viewport;
+///   with EnableHoldToPeek on, holding the same combo previews the zone and
+///   releasing flies back, a short tap still teleports.
 /// - Ctrl+Alt+1-5 moves the focused window into the zone (move only — the
 ///   camera stays put).
 /// - Shift+Ctrl+Alt+1-5 reassigns the zone to the current camera position,
@@ -107,20 +109,19 @@ internal sealed class WorkspaceManager : IDisposable
         return (dx, dy, WorkingSpaces.ZoneW, WorkingSpaces.ZoneH);
     }
 
-    private void OnTeleport(int slot) => Teleport(slot);
+    private void OnTeleport(int slot)
+    {
+        // Hold-to-peek rides on the space-move binding (step 16 rework): with
+        // the flag on, a press arms the gesture - a tap teleports on release,
+        // a hold previews the zone and the release flies back. The flag off
+        // keeps the legacy instant teleport.
+        if (_config.EnableHoldToPeek && !_peek.IsGestureActive && TryBeginSpacePeek(slot))
+            return;
+        Teleport(slot);
+    }
     private void OnMoveWindow(int slot) => MoveFocusedWindow(slot);
     private void OnReassign(int slot) => Reassign(slot);
-    private void OnBookmarkJump(int slot)
-    {
-        if (_config.EnableHoldToPeek)
-        {
-            // A press during a live gesture is a nested press — ignore it
-            // instead of jumping out from under the peek.
-            if (_peek.IsGestureActive) return;
-            if (TryBeginBookmarkPeek(slot)) return;
-        }
-        JumpToBookmark(slot);
-    }
+    private void OnBookmarkJump(int slot) => JumpToBookmark(slot);
     private void OnBookmarkSave(int slot) => SaveBookmark(slot);
     private void OnHomeToggle() => ToggleHome();
 
@@ -135,6 +136,20 @@ internal sealed class WorkspaceManager : IDisposable
     {
         if (slot < 1 || slot > WorkingSpaces.SlotCount) return;
 
+        var (camX, camY) = ZoneCamera(slot);
+
+        // ApplyLayout pushes position AND size, so the snap is immediate even
+        // though the camera-changed reproject is throttled.
+        ApplyCameraJump(new CameraPoint("Workspace", camX, camY, _canvas.Zoom), moveDraggedWindow: true);
+    }
+
+    /// <summary>
+    /// Camera position that lands zone <paramref name="slot"/> in the primary
+    /// view at the current zoom. Shared by the teleport and its hold-to-peek
+    /// preview so both target exactly the same point.
+    /// </summary>
+    private (double X, double Y) ZoneCamera(int slot)
+    {
         var zone = Zone(slot);
         var view = _screens.PrimaryWorkingArea;
 
@@ -143,22 +158,19 @@ internal sealed class WorkspaceManager : IDisposable
         // one monitor-width left of zone center puts it in the view's left corner.
         double camX = zone.X + zone.W / 2 - view.Width / (2 * zoom) - 1920;
         double camY = zone.Y + zone.H / 2 - view.Height / (2 * zoom);
-
-        // ApplyLayout pushes position AND size, so the snap is immediate even
-        // though the camera-changed reproject is throttled.
-        ApplyCameraJump(new CameraPoint("Workspace", camX, camY, zoom), moveDraggedWindow: true);
+        return (camX, camY);
     }
 
     public void SaveBookmark(int slot)
     {
-        if (slot < 1 || slot > 9) return;
+        if (slot < 1 || slot > WorkingSpaces.SlotCount) return;
         _positions.SaveBookmark(slot.ToString(System.Globalization.CultureInfo.InvariantCulture),
             $"Bookmark {slot}", _canvas.CamX, _canvas.CamY, _canvas.Zoom);
     }
 
     public void JumpToBookmark(int slot)
     {
-        if (slot < 1 || slot > 9) return;
+        if (slot < 1 || slot > WorkingSpaces.SlotCount) return;
         var target = _positions.GetBookmark(slot.ToString(System.Globalization.CultureInfo.InvariantCulture));
         if (target is not null)
             ApplyCameraJump(target, moveDraggedWindow: true);
@@ -210,19 +222,19 @@ internal sealed class WorkspaceManager : IDisposable
     #region HOLD-TO-PEEK (step 16)
 
     /// <summary>
-    /// Hold bookmark <paramref name="slot"/> (Alt+1..9) to preview its camera
-    /// position and auto-return on release; a short tap falls through to the
-    /// plain jump. Returns false when the feature is off, the slot has no
-    /// bookmark, or another gesture is already live — every caller path then
-    /// does the legacy thing.
+    /// Arm the hold-to-peek gesture on the space-move binding (Shift+Alt+1-5):
+    /// hold past the threshold to preview where the zone teleport would land,
+    /// release to fly back, a short tap falls through to the teleport itself.
+    /// The preview never depends on saved state, so the gesture always works -
+    /// the old Alt+1..9 bookmark peek died silently whenever no bookmark had
+    /// been saved at the pressed slot.
     /// </summary>
-    private bool TryBeginBookmarkPeek(int slot)
+    private bool TryBeginSpacePeek(int slot)
     {
-        if (slot < 1 || slot > 9) return false;
-        var target = _positions.GetBookmark(slot.ToString(System.Globalization.CultureInfo.InvariantCulture));
-        if (target is null) return false;
-        return BeginPeekGesture(target.X, target.Y, target.Zoom,
-            PeekVkDigit1 + (uint)(slot - 1), () => JumpToBookmark(slot));
+        if (slot < 1 || slot > WorkingSpaces.SlotCount) return false;
+        var (x, y) = ZoneCamera(slot);
+        return BeginPeekGesture(x, y, _canvas.Zoom, PeekVkDigit1 + (uint)(slot - 1),
+            () => Teleport(slot));
     }
 
     /// <summary>
@@ -331,16 +343,22 @@ internal sealed class WorkspaceManager : IDisposable
     {
         if (!_peek.IsGestureActive) return;
 
-        // Wheel / pan / click during a peek: the preview becomes the
-        // permanent camera position — nothing is restored.
+        // Intervention before the threshold: the gesture is still just an
+        // armed press - nothing has been previewed, so the input is ignored
+        // and the hold keeps running. Killing the gesture here used to drop
+        // the short-press action too: a stray mouse move while tapping
+        // Shift+Alt+N silently swallowed the teleport.
+        if (_peek.Phase == PeekPhase.Holding)
+            return;
+
         _peekPollTimer.Stop();
         _peekFrameTimer.Stop();
         _peekAnimator.Cancel();
-        if (_peek.Phase != PeekPhase.Holding)
-        {
-            _canvas.Commit();
-            _wm.SuspendReconcile = false;
-        }
+
+        // Wheel / pan / click during a peek: the preview becomes the
+        // permanent camera position — nothing is restored.
+        _canvas.Commit();
+        _wm.SuspendReconcile = false;
         _peek.CommitPeek();
         _peekOnShortPress = null;
     }

@@ -450,7 +450,7 @@ public sealed class IpcServerTests : IDisposable
         string pipe = NewPipeName();
         using var server = new IpcServer(NewDispatcher(), pipe);
 
-        string[] responses = await ExchangeAsync(pipe, "{\"command\":\"bookmark.get\",\"args\":{\"slot\":9}}");
+        string[] responses = await ExchangeAsync(pipe, "{\"command\":\"bookmark.get\",\"args\":{\"slot\":5}}");
 
         Assert.Equal(IpcProtocol.NotFound, ErrorOf(responses[0]));
     }

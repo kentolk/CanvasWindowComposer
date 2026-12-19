@@ -235,11 +235,13 @@ internal sealed class WindowPositionStore
     private static void ValidateBookmarkKey(string key)
     {
         if (!IsBookmarkKey(key))
-            throw new ArgumentOutOfRangeException(nameof(key), "Bookmark keys must be strings from 1 through 9.");
+            throw new ArgumentOutOfRangeException(nameof(key), "Bookmark keys must be strings from 1 through 5.");
     }
 
+    // Five bookmark slots, matching WorkingSpaces.SlotCount - the user asked
+    // for parity: nine bookmarks against five spaces read as a bug.
     private static bool IsBookmarkKey(string? key) =>
-        key is { Length: 1 } && key[0] is >= '1' and <= '9';
+        key is { Length: 1 } && key[0] is >= '1' and <= '5';
 }
 
 internal sealed record CameraPoint(string Name, double X, double Y, double Zoom);

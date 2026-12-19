@@ -137,8 +137,8 @@ internal sealed class MessageWindow : NativeWindow, IDisposable
     private Action<int>? _onBookmarkJump;
     private Action<int>? _onBookmarkSave;
     private Action? _onHome;
-    private readonly bool[] _bookmarkJumpRegistered = new bool[9];
-    private readonly bool[] _bookmarkSaveRegistered = new bool[9];
+    private readonly bool[] _bookmarkJumpRegistered = new bool[WorkingSpaces.SlotCount];
+    private readonly bool[] _bookmarkSaveRegistered = new bool[WorkingSpaces.SlotCount];
     private bool _homeRegistered;
     private Action? _onMruSwitcher;
     private bool _mruSwitcherRegistered;
@@ -447,7 +447,7 @@ internal sealed class MessageWindow : NativeWindow, IDisposable
         const HOT_KEY_MODIFIERS saveMods =
             HOT_KEY_MODIFIERS.MOD_ALT | HOT_KEY_MODIFIERS.MOD_SHIFT | HOT_KEY_MODIFIERS.MOD_NOREPEAT;
 
-        for (int slot = 0; slot < 9; slot++)
+        for (int slot = 0; slot < WorkingSpaces.SlotCount; slot++)
         {
             _bookmarkJumpRegistered[slot] = ApplyHotkey(
                 _bookmarkJumpRegistered[slot], onJump != null, HOTKEY_BOOKMARK_JUMP + slot,
@@ -603,10 +603,10 @@ internal sealed class MessageWindow : NativeWindow, IDisposable
                 case HOTKEY_SNAP_STOP_DOWN:
                     _onSnapStop?.Invoke(NavDirection.Down);
                     return;
-                case >= HOTKEY_BOOKMARK_JUMP and <= HOTKEY_BOOKMARK_JUMP + 8:
+                case >= HOTKEY_BOOKMARK_JUMP and <= HOTKEY_BOOKMARK_JUMP + WorkingSpaces.SlotCount - 1:
                     _onBookmarkJump?.Invoke(m.WParam.ToInt32() - HOTKEY_BOOKMARK_JUMP + 1);
                     return;
-                case >= HOTKEY_BOOKMARK_SAVE and <= HOTKEY_BOOKMARK_SAVE + 8:
+                case >= HOTKEY_BOOKMARK_SAVE and <= HOTKEY_BOOKMARK_SAVE + WorkingSpaces.SlotCount - 1:
                     _onBookmarkSave?.Invoke(m.WParam.ToInt32() - HOTKEY_BOOKMARK_SAVE + 1);
                     return;
                 case >= HOTKEY_WS_TELEPORT and <= HOTKEY_WS_TELEPORT + WorkingSpaces.SlotCount - 1:

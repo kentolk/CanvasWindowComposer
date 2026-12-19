@@ -115,7 +115,9 @@ public class AppConfigTests
         Assert.False(config.EnableCursorPan);
         Assert.True(config.EnableFuzzyLauncher);
         Assert.False(config.EnableHoldAndDive);
-        Assert.False(config.EnableHoldToPeek);
+        // On by default since the step-16 rework (peek rides the space-move
+        // binding and needs no saved bookmark).
+        Assert.True(config.EnableHoldToPeek);
         Assert.Equal(PeekController.DefaultHoldDelayMs, config.PeekHoldDelayMs);
         Assert.True(config.EnableIpc);
         Assert.Equal("off", config.RestoreWindowsMode);

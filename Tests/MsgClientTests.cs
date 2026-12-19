@@ -184,8 +184,8 @@ public sealed class MsgClientTests : IDisposable
         using var server = new IpcServer(new IpcDispatcher(_canvas, _workspaces, _positions, _suspend), pipe);
 
         (_, _, int setCode) = Run(pipe, "--msg", "bookmark.set",
-            "{\"slot\":7,\"name\":\"Docs\",\"x\":300,\"y\":200,\"zoom\":1}");
-        (_, _, int jumpCode) = Run(pipe, "--msg", "bookmark.jump", "{\"slot\":7}");
+            "{\"slot\":3,\"name\":\"Docs\",\"x\":300,\"y\":200,\"zoom\":1}");
+        (_, _, int jumpCode) = Run(pipe, "--msg", "bookmark.jump", "{\"slot\":3}");
 
         Assert.Equal(0, setCode);
         Assert.Equal(0, jumpCode);

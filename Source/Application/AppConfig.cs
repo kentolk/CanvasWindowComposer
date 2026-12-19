@@ -105,18 +105,18 @@ internal interface IAppConfig
     bool EnableHoldAndDive { get; }
 
     /// <summary>
-    /// Hold-to-peek (step 16): when on, holding a bookmark key (Alt+1..9) past
-    /// PeekHoldDelayMs previews the bookmark with a smooth camera flight and
-    /// auto-returns on release; a short tap stays the plain jump. The same hold
-    /// on a window selected in the search overlay peeks at it without closing
-    /// the search. Wheel / pan / click during a peek makes it permanent. Esc
-    /// restores the pre-hold camera. Default false; persisted as
+    /// Hold-to-peek (step 16): when on, holding a space-move key (Shift+Alt+1-5)
+    /// past PeekHoldDelayMs previews that zone with a smooth camera flight and
+    /// auto-returns on release; a short tap stays the plain teleport. The same
+    /// hold on a window selected in the search overlay peeks at it without
+    /// closing the search. Wheel / pan / click during a peek makes it
+    /// permanent. Esc restores the pre-hold camera. Default true; persisted as
     /// EnableHoldToPeek= in config.ini.
     /// </summary>
     bool EnableHoldToPeek { get; }
 
     /// <summary>
-    /// How long a bookmark / search-overlay key must stay down before the
+    /// How long a space-move / search-overlay key must stay down before the
     /// press becomes a peek (milliseconds, clamped to 50..2000). Only read
     /// while EnableHoldToPeek is on. Default 220; persisted as
     /// PeekHoldDelayMs= in config.ini.
@@ -496,7 +496,10 @@ internal sealed class AppConfig : IAppConfig, IDisposable
         EnableCursorPan = GetBool(values, "EnableCursorPan", defaultValue: false);
         EnableFuzzyLauncher = GetBool(values, "EnableFuzzyLauncher", defaultValue: true);
         EnableHoldAndDive = GetBool(values, "EnableHoldAndDive", defaultValue: false);
-        EnableHoldToPeek = GetBool(values, "EnableHoldToPeek", defaultValue: false);
+        // Default on since the step-16 rework: the gesture now rides the
+        // space-move binding and needs no saved bookmark, so "off by default"
+        // only meant the feature never worked for anyone.
+        EnableHoldToPeek = GetBool(values, "EnableHoldToPeek", defaultValue: true);
         PeekHoldDelayMs = GetInt(values, "PeekHoldDelayMs",
             defaultValue: PeekController.DefaultHoldDelayMs, min: 50, max: 2000);
         EnableEcoQos = GetBool(values, "EnableEcoQos", defaultValue: false);
@@ -820,12 +823,13 @@ internal sealed class AppConfig : IAppConfig, IDisposable
 ; overview toggle. Needs the Alt+Q hotkey (DisableZoomHotkey=false).
 ;EnableHoldAndDive=false
 
-; Hold-to-peek (step 16): while on, holding Alt+1..9 past PeekHoldDelayMs
-; previews the bookmark with a smooth camera flight and auto-returns on
-; release (a short tap stays the plain jump); the same hold peeks at the
-; selected window in the search overlay. Wheel/pan/click during a peek makes
-; it permanent; Esc restores the pre-hold camera.
-;EnableHoldToPeek=false
+; Hold-to-peek (step 16): while on, holding a space-move key (Shift+Alt+1-5)
+; past PeekHoldDelayMs previews that working zone with a smooth camera flight
+; and auto-returns on release (a short tap stays the plain teleport); the same
+; hold peeks at the selected window in the search overlay. Wheel/pan/click
+; during a peek makes it permanent; Esc restores the pre-hold camera.
+; Bookmarks: Alt+1..5 jumps to a saved bookmark, Alt+Shift+F1..F5 saves one.
+;EnableHoldToPeek=true
 ;PeekHoldDelayMs=220
 
 ; EcoQoS (step 20): while on, a process whose every tracked window stays
