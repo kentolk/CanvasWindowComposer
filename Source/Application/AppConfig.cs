@@ -177,6 +177,14 @@ internal interface IAppConfig
     double AudioPeakThreshold { get; }
 
     /// <summary>
+    /// How long the minimap stays fully opaque after the last canvas change,
+    /// in seconds, before the fade-out starts (clamped to 0..60). Default 2;
+    /// persisted as MinimapHoldSeconds= in config.ini. A pinned minimap
+    /// (Ctrl+Alt+RMB settings) ignores the fade entirely.
+    /// </summary>
+    int MinimapHoldSeconds { get; }
+
+    /// <summary>
     /// Auto-suspend (step 26): minutes a window must stay unfocused, fully
     /// off every monitor, silent, unpinned, not a fixed widget and not
     /// rule-excluded before it is politely suspended (WM_CLOSE + snapshot);
@@ -257,6 +265,13 @@ internal interface IAppConfig
     int AntiOverlapGapPx { get; }
 
     void SetEnableEcoQos(bool value);
+
+    /// <summary>
+    /// Sets the minimap fade-hold time (clamped to 0..60 seconds), persists
+    /// it and fires <see cref="Changed"/> — the Ctrl+Alt+RMB settings popup
+    /// funnels through here.
+    /// </summary>
+    void SetMinimapHoldSeconds(int value);
 
     /// <summary>
     /// Sets the unfocused dim live (clamped to [0.1, 1.0]), persists it and
@@ -426,6 +441,7 @@ internal sealed class AppConfig : IAppConfig, IDisposable
     public bool EnableAudioHighlight { get; private set; }
     public int AudioPollIntervalMs { get; private set; } = 250;
     public double AudioPeakThreshold { get; private set; } = 0.02;
+    public int MinimapHoldSeconds { get; private set; } = 2;
     public int AutoSuspendIdleMinutes { get; private set; } = 0;
     public bool EnableFocusPulse { get; private set; }
     public int FocusPulseDurationMs { get; private set; } = 500;
@@ -512,6 +528,8 @@ internal sealed class AppConfig : IAppConfig, IDisposable
         AudioPollIntervalMs = GetInt(values, "AudioPollIntervalMs",
             defaultValue: 250, min: 50, max: 2000);
         AudioPeakThreshold = Math.Clamp(GetDouble(values, "AudioPeakThreshold", defaultValue: 0.02), 0.0, 1.0);
+        MinimapHoldSeconds = GetInt(values, "MinimapHoldSeconds",
+            defaultValue: 2, min: 0, max: 60);
         AutoSuspendIdleMinutes = GetInt(values, "AutoSuspendIdleMinutes",
             defaultValue: 0, min: 0, max: 10080);
         EnableFocusPulse = GetBool(values, "EnableFocusPulse", defaultValue: false);
@@ -671,6 +689,16 @@ internal sealed class AppConfig : IAppConfig, IDisposable
     {
         EnableAudioHighlight = value;
         WriteBool("EnableAudioHighlight", value);
+    }
+
+    public void SetMinimapHoldSeconds(int value)
+    {
+        MinimapHoldSeconds = Math.Clamp(value, 0, 60);
+        WriteValue("MinimapHoldSeconds",
+            MinimapHoldSeconds.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        // Explicit Changed like SetUnfocusedOpacity: the overlay's fade timer
+        // reads the new hold immediately, not via the file-watcher round trip.
+        Changed?.Invoke();
     }
 
     public void SetUnfocusedOpacity(double value)
@@ -861,6 +889,11 @@ internal sealed class AppConfig : IAppConfig, IDisposable
 ;EnableAudioHighlight=true
 ;AudioPollIntervalMs=250
 ;AudioPeakThreshold=0.02
+
+; Minimap fade: seconds the minimap stays fully opaque after the last canvas
+; change before it fades out (0-60). A pinned minimap (Ctrl+Alt+RMB settings
+; popup) ignores the fade entirely; Ctrl+Alt+L toggles its visibility.
+;MinimapHoldSeconds=2
 
 ; Auto-suspend (step 26): when > 0, once a minute every window that stays
 ; unfocused, fully off all monitors, silent, unpinned, not a fixed widget

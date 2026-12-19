@@ -136,4 +136,23 @@ internal interface IInputRouter
 
     /// <summary>The gesture button was released.</summary>
     event Action? WindowGestureEnded;
+
+    /// <summary>
+    /// Ctrl+Alt+LMB at a screen position. The consumer decides: over an
+    /// unpinned minimap this starts a move-the-map drag, anywhere else it
+    /// toggles the minimap's visibility.
+    /// </summary>
+    event Action<int, int>? MinimapLeftPressed;
+
+    /// <summary>Ctrl+Alt+RMB at a screen position: open the minimap settings.</summary>
+    event Action<int, int>? MinimapSettingsRequested;
+
+    /// <summary>
+    /// Cursor moved while a Ctrl+Alt+LMB minimap drag is active. The consumer
+    /// ignores moves when it did not start a drag (the press toggled instead).
+    /// </summary>
+    event Action<int, int>? MinimapDragMoved;
+
+    /// <summary>The Ctrl+Alt+LMB minimap drag was released.</summary>
+    event Action? MinimapDragEnded;
 }

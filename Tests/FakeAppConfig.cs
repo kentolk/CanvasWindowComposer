@@ -27,6 +27,7 @@ internal sealed class FakeAppConfig : IAppConfig
     public bool EnableAudioHighlight { get; set; }
     public int AudioPollIntervalMs { get; set; } = 250;
     public double AudioPeakThreshold { get; set; } = 0.02;
+    public int MinimapHoldSeconds { get; set; } = 2;
     public int AutoSuspendIdleMinutes { get; set; }
     public bool EnableFocusPulse { get; set; }
     public int FocusPulseDurationMs { get; set; } = 500;
@@ -82,6 +83,12 @@ internal sealed class FakeAppConfig : IAppConfig
     public void SetUnfocusedOpacity(double value)
     {
         UnfocusedOpacity = Math.Clamp(value, 0.1, 1.0);
+        RaiseChanged();
+    }
+
+    public void SetMinimapHoldSeconds(int value)
+    {
+        MinimapHoldSeconds = Math.Clamp(value, 0, 60);
         RaiseChanged();
     }
 

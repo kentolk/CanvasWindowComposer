@@ -137,6 +137,7 @@ public class AppConfigTests
         Assert.True(config.EnableAudioHighlight);
         Assert.Equal(250, config.AudioPollIntervalMs);
         Assert.Equal(0.02, config.AudioPeakThreshold);
+        Assert.Equal(2, config.MinimapHoldSeconds);
         Assert.Equal(0, config.AutoSuspendIdleMinutes);
         Assert.False(config.EnableFocusPulse);
         Assert.Equal(500, config.FocusPulseDurationMs);
@@ -327,6 +328,18 @@ public class AppConfigTests
         var high = new AppConfig();
         high.ApplyValues(Parse("EcoQosDelaySec=99999"));
         Assert.Equal(3600, high.EcoQosDelaySec);
+    }
+
+    [Fact]
+    public void ApplyValues_MinimapHoldSeconds_ClampsToDocumentedRange()
+    {
+        var low = new AppConfig();
+        low.ApplyValues(Parse("MinimapHoldSeconds=-5"));
+        Assert.Equal(0, low.MinimapHoldSeconds);
+
+        var high = new AppConfig();
+        high.ApplyValues(Parse("MinimapHoldSeconds=999"));
+        Assert.Equal(60, high.MinimapHoldSeconds);
     }
 
     // ==================== GRID COLUMNS (non-boolean setting) ====================

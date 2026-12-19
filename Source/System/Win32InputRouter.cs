@@ -82,6 +82,7 @@ internal sealed class Win32InputRouter : IInputRouter, IDisposable
     private const byte GestureNone = 0;
     private const byte GestureLeft = 1;
     private const byte GestureRight = 2;
+    private const byte GestureMinimapLeft = 3;
 
     // Set by the gesture coordinator; invoked on the UI thread from the hook.
     public Func<int, int, bool>? AltLeftDownFilter { get; set; }
@@ -89,6 +90,13 @@ internal sealed class Win32InputRouter : IInputRouter, IDisposable
 
     public event Action<int, int>? WindowGestureMoved;
     public event Action? WindowGestureEnded;
+
+    // ==================== Ctrl+Alt minimap gestures ====================
+
+    public event Action<int, int>? MinimapLeftPressed;
+    public event Action<int, int>? MinimapSettingsRequested;
+    public event Action<int, int>? MinimapDragMoved;
+    public event Action? MinimapDragEnded;
 
     // Which gesture button is held; only ever touched on the UI thread (the
     // hook callback runs in the context of the thread that installed it).
@@ -422,6 +430,14 @@ internal sealed class Win32InputRouter : IInputRouter, IDisposable
         switch (msg)
         {
             case PInvoke.WM_LBUTTONDOWN:
+                // Ctrl+Alt+LMB is the minimap gesture (toggle / move-drag) and
+                // takes precedence over the Alt window gesture.
+                if (IsCtrlAltDown())
+                {
+                    MinimapLeftPressed?.Invoke(CursorX(), CursorY());
+                    _gestureButton = GestureMinimapLeft;
+                    return true;
+                }
                 if (IsAltDown() && AltLeftDownFilter?.Invoke(CursorX(), CursorY()) == true)
                 {
                     _gestureButton = GestureLeft;
@@ -430,6 +446,11 @@ internal sealed class Win32InputRouter : IInputRouter, IDisposable
                 return false;
 
             case PInvoke.WM_RBUTTONDOWN:
+                if (IsCtrlAltDown())
+                {
+                    MinimapSettingsRequested?.Invoke(CursorX(), CursorY());
+                    return true;
+                }
                 if (IsAltDown() && AltRightDownFilter?.Invoke(CursorX(), CursorY()) == true)
                 {
                     _gestureButton = GestureRight;
@@ -438,7 +459,9 @@ internal sealed class Win32InputRouter : IInputRouter, IDisposable
                 return false;
 
             case PInvoke.WM_MOUSEMOVE:
-                if (_gestureButton != GestureNone)
+                if (_gestureButton == GestureMinimapLeft)
+                    MinimapDragMoved?.Invoke(CursorX(), CursorY());
+                else if (_gestureButton != GestureNone)
                     WindowGestureMoved?.Invoke(CursorX(), CursorY());
                 return false;
 
@@ -447,6 +470,11 @@ internal sealed class Win32InputRouter : IInputRouter, IDisposable
                 {
                     _gestureButton = GestureNone;
                     WindowGestureEnded?.Invoke();
+                }
+                else if (_gestureButton == GestureMinimapLeft)
+                {
+                    _gestureButton = GestureNone;
+                    MinimapDragEnded?.Invoke();
                 }
                 return false;
 
@@ -464,6 +492,9 @@ internal sealed class Win32InputRouter : IInputRouter, IDisposable
     }
 
     private static bool IsAltDown() => IsModifierDown(VK_MENU);
+
+    private static bool IsCtrlAltDown() =>
+        IsModifierDown(VK_MENU) && IsModifierDown(VK_CONTROL);
 
     private static int CursorX()
     {

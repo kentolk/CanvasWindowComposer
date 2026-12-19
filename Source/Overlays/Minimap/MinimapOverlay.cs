@@ -19,11 +19,22 @@ internal sealed class MinimapOverlay : Form
     private const int InnerPadding = 8;
     private const double MinimapOpacity = 0.75;
 
-    // Fade: hold full for HoldMs, then linear ramp to 0 over FadeMs. Driven on
-    // the render thread via OnFrameTick; mirrors the overview's inertia tick.
-    private const long HoldMs = 2000;
+    // Fade: hold full for FadeHoldMs, then linear ramp to 0 over FadeMs.
+    // Driven on the render thread via OnFrameTick; mirrors the overview's
+    // inertia tick. A pinned map ignores the fade entirely.
+    private long _fadeHoldMs = 2000;
     private const long FadeMs = 500;
     private const double OpacityQuantum = 0.02;
+
+    /// <summary>
+    /// How long the map stays fully opaque after the last touch, milliseconds.
+    /// TrayApp feeds this from config (MinimapHoldSeconds); clamped to 0..60s.
+    /// </summary>
+    public long FadeHoldMs
+    {
+        get => _fadeHoldMs;
+        set => _fadeHoldMs = Math.Clamp(value, 0, 60_000);
+    }
 
     private const int WS_EX_LAYERED = 0x80000;
     private const int WS_EX_TRANSPARENT = 0x20;
@@ -74,6 +85,15 @@ internal sealed class MinimapOverlay : Form
     private IntPtr _dragHWnd;
     private double _dragStartMapX, _dragStartMapY;
     private double _dragOrigX, _dragOrigY;
+
+    // Pinned: the map never fades away and stays where the user dragged it.
+    // Unpinning restores the fade and disables interactivity; pinning back
+    // re-enables it (user spec, Ctrl+Alt suite).
+    private bool _pinned;
+    private bool _screenDragging;
+    private Point _screenDragOffset;
+
+    public bool Pinned => _pinned;
 
     private readonly IconSlotCache _iconSlots;
     private readonly WorkspaceManager? _workspaces;
@@ -210,6 +230,66 @@ internal sealed class MinimapOverlay : Form
             _touchTicks = Environment.TickCount64;
         }
     }
+
+    /// <summary>
+    /// Pinning state (Ctrl+Alt+RMB settings). Pinned: the map never fades and
+    /// interactivity is on. Unpinned: the fade clock resumes and
+    /// interactivity goes off — the map is then only movable via the
+    /// Ctrl+Alt+LMB grab.
+    /// </summary>
+    public void SetPinned(bool pinned)
+    {
+        if (_pinned == pinned) return;
+        _pinned = pinned;
+        SetInteractive(pinned);
+
+        if (pinned)
+        {
+            Opacity = MinimapOpacity;
+            _lastAppliedOpacity = MinimapOpacity;
+        }
+        else
+        {
+            // Restart the fade clock so the unpinned map retires on schedule.
+            _touchTicks = Environment.TickCount64;
+        }
+    }
+
+    /// <summary>True when the screen point falls inside the map's bounds.</summary>
+    public bool IsOver(Point screenPoint) => Bounds.Contains(screenPoint);
+
+    /// <summary>Ctrl+Alt+LMB anywhere: hide the map, or bring it back.</summary>
+    public void ToggleVisible()
+    {
+        if (Visible)
+        {
+            Hide();
+            _renderer.Stop();
+            return;
+        }
+        NotifyCanvasChanged();
+    }
+
+    /// <summary>Starts moving the map with the Ctrl+Alt+LMB grab.</summary>
+    public void BeginScreenDrag(Point screenPoint)
+    {
+        if (Visible)
+        {
+            _screenDragOffset = new Point(Location.X - screenPoint.X, Location.Y - screenPoint.Y);
+            _screenDragging = true;
+        }
+    }
+
+    /// <summary>Moves the map while a Ctrl+Alt+LMB grab is active.</summary>
+    public void DragScreenTo(Point screenPoint)
+    {
+        if (!_screenDragging) return;
+        Location = new Point(screenPoint.X + _screenDragOffset.X, screenPoint.Y + _screenDragOffset.Y);
+        // Keep the fade clock away from the map while the user holds it.
+        _touchTicks = Environment.TickCount64;
+    }
+
+    public void EndScreenDrag() => _screenDragging = false;
 
     /// <summary>
     /// Adds or removes WS_EX_TRANSPARENT so the form either passes clicks
@@ -422,8 +502,9 @@ internal sealed class MinimapOverlay : Form
         _fadeUpdateQueued = 0;
         if (IsDisposed) return;
 
-        // Interactive mode never fades or hides: the user is actively using it.
-        if (_interactive)
+        // Interactive mode and pinned maps never fade or hide: the user is
+        // actively using them, or asked for the map to stay put.
+        if (_interactive || _pinned)
         {
             if (Opacity != MinimapOpacity)
             {
@@ -434,7 +515,7 @@ internal sealed class MinimapOverlay : Form
         }
 
         long elapsed = Environment.TickCount64 - _touchTicks;
-        double fadeProgress = Math.Clamp((elapsed - HoldMs) / (double)FadeMs, 0.0, 1.0);
+        double fadeProgress = Math.Clamp((elapsed - _fadeHoldMs) / (double)FadeMs, 0.0, 1.0);
         double target = MinimapOpacity * (1.0 - fadeProgress);
 
         if (target > 0.0 && Math.Abs(target - _lastAppliedOpacity) < OpacityQuantum) return;

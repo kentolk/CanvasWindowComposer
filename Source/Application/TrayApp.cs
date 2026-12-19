@@ -56,6 +56,7 @@ internal sealed class TrayApp : ApplicationContext
     private readonly IpcServer? _ipc;
     private readonly DesktopWallpaperHost? _wallpaper;
     private HudToast? _hud;
+    private MinimapSettingsPopup? _minimapSettings;
     private bool _enabled = true;
 
     public TrayApp(IClock? clock = null, IScreens? screens = null)
@@ -209,6 +210,13 @@ internal sealed class TrayApp : ApplicationContext
         // Constructed last so they can self-subscribe to canvas/input/desktops events.
         _minimap = new MinimapOverlay(_canvas, _input, _desktops, winApi, _screens, _workspaces,
             _wm, positionsStore, _suspend, _audio);
+        _minimap.FadeHoldMs = _config.MinimapHoldSeconds * 1000L;
+        // Ctrl+Alt minimap suite: LMB toggles visibility (or grabs the map
+        // while it is unpinned), RMB opens the settings popup.
+        _input.MinimapLeftPressed += OnMinimapLeftPressed;
+        _input.MinimapSettingsRequested += (_, _) => ToggleMinimapSettings();
+        _input.MinimapDragMoved += (x, y) => _minimap.DragScreenTo(new Point(x, y));
+        _input.MinimapDragEnded += () => _minimap.EndScreenDrag();
         _search = new SearchOverlay(_canvas, _wm, winApi, _input, _screens, _launcher, _config, ActivateLauncherItem);
 
         _bgTimer = new Timer { Interval = ReconcileTimerIntervalMs };
@@ -409,6 +417,44 @@ internal sealed class TrayApp : ApplicationContext
 
         if (sender is ToolStripMenuItem item)
             item.Checked = _minimap.Interactive;
+    }
+
+    /// <summary>
+    /// Ctrl+Alt+LMB: over an unpinned minimap this grabs the map for a
+    /// move-drag; anywhere else (or over a pinned map) it toggles the
+    /// map's visibility.
+    /// </summary>
+    private void OnMinimapLeftPressed(int x, int y)
+    {
+        var point = new Point(x, y);
+        if (!_minimap.Pinned && _minimap.IsOver(point))
+            _minimap.BeginScreenDrag(point);
+        else
+            _minimap.ToggleVisible();
+    }
+
+    /// <summary>
+    /// Ctrl+Alt+RMB: open (or close) the minimap settings popup, anchored
+    /// above the map and clamped into the working area.
+    /// </summary>
+    private void ToggleMinimapSettings()
+    {
+        if (_minimapSettings is { Visible: true })
+        {
+            _minimapSettings.Close();
+            return;
+        }
+        _minimapSettings?.Dispose();
+
+        var popup = new MinimapSettingsPopup(_minimap, _config);
+        var area = Screen.FromPoint(_minimap.Location).WorkingArea;
+        int px = Math.Clamp(_minimap.Location.X, area.Left, Math.Max(area.Left, area.Right - popup.Width));
+        int py = _minimap.Location.Y - popup.Height - 4;
+        if (py < area.Top)
+            py = Math.Min(area.Bottom - popup.Height, _minimap.Location.Y + _minimap.Height + 4);
+        popup.Location = new Point(px, py);
+        _minimapSettings = popup;
+        popup.Show();
     }
 
     /// <summary>
@@ -711,6 +757,7 @@ internal sealed class TrayApp : ApplicationContext
         SafeShutdown("desktops", () => _desktops.Dispose());
         SafeShutdown("search", () => _search.Dispose());
         SafeShutdown("hud", () => _hud?.Dispose());
+        SafeShutdown("minimapSettings", () => _minimapSettings?.Dispose());
         SafeShutdown("minimap", () => _minimap.Dispose());
         // Audio highlight dies with its consumers (overview grid, minimap):
         // the service stops its timer first, then the COM enumerator releases.
