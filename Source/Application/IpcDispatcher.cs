@@ -527,6 +527,9 @@ internal sealed class IpcDispatcher
         {
             _input!.ReloadWindowRules();
             _automation?.Reload();
+            // BorderMode lands at window registration; re-apply it to the
+            // windows already tracked (the same hook the file watcher uses).
+            _windows?.RefreshBorderModes();
             return IpcProtocol.Ok();
         });
     }

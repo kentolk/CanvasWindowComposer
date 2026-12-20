@@ -267,9 +267,8 @@ internal sealed class WindowManager : IDisposable
     /// Step 9.2 rule-change entry: re-evaluates BorderMode for every tracked
     /// window against the current rules — a window whose rule no longer asks
     /// for minimal gets its original style back, a newly minimal one is
-    /// stripped. (The app has no live window_rules.json reload pipeline yet —
-    /// ReloadWindowRules is dormant — so this is the hook a future reload
-    /// calls.)
+    /// stripped. Called by the window_rules.json hot reload (RulesFileWatcher)
+    /// and by the IPC 'rules.reload' command.
     /// </summary>
     public void RefreshBorderModes()
     {

@@ -55,6 +55,7 @@ internal sealed class TrayApp : ApplicationContext
     private readonly WindowShadeService _shade;
     private readonly IpcServer? _ipc;
     private readonly DesktopWallpaperHost? _wallpaper;
+    private readonly RulesFileWatcher _rulesWatcher;
     private HudToast? _hud;
     private MinimapSettingsPopup? _minimapSettings;
     private bool _enabled = true;
@@ -189,6 +190,17 @@ internal sealed class TrayApp : ApplicationContext
         _input.PortalHotkey += OnPortalHotkey;
         _input.PeekHotkey += OnPeekHotkey;
         _input.InputPauseHotkey += OnToggleInputPause;
+        // Hot reload for window_rules.json (same debounce idiom as the
+        // automation-rules and config.ini watchers): every consumer queries
+        // the store live, so one re-read reaches the app; border modes on
+        // already-tracked windows are re-applied through the hook
+        // RefreshBorderModes was built for.
+        _rulesWatcher = new RulesFileWatcher(rulesStore.FilePath, () =>
+        {
+            rulesStore.Load();
+            _wm.RefreshBorderModes();
+            Log($"rules: window_rules.json reloaded ({rulesStore.Rules.Count} rules)");
+        });
         // Startup-gated (EnableIpc): flipping the flag needs an app restart.
         // Step 25 wiring: window landing, layout toggles, pid resolution,
         // screenshot capture and rules reload all come from the live services;
@@ -886,6 +898,7 @@ internal sealed class TrayApp : ApplicationContext
         SafeShutdown("audio", () => _audio.Dispose());
         SafeShutdown("audioMonitor", () => _audioMonitor.Dispose());
         SafeShutdown("wallpaper", () => _wallpaper?.Dispose());
+        SafeShutdown("rulesWatcher", () => _rulesWatcher.Dispose());
         SafeShutdown("vds", () => _vds.Dispose());
         SafeShutdown("config", () => _config.Dispose());
         _trayIcon.Visible = false;
