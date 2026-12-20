@@ -16,8 +16,8 @@ public class EcoQosPolicyTests
 
     private static EcoQosWindowFact Fact(uint? pid = null, bool offScreen = true,
         bool foreground = false, bool pinned = false, bool excluded = false,
-        string name = "app") =>
-        new(pid ?? Pid, offScreen, foreground, pinned, excluded, name);
+        string name = "app", bool hidden = false) =>
+        new(pid ?? Pid, offScreen, foreground, pinned, excluded, name, hidden);
 
     private static EcoQosPolicy NewPolicy(IEnumerable<string>? whitelist = null) =>
         new(Own, whitelist: whitelist);
@@ -38,6 +38,43 @@ public class EcoQosPolicyTests
         Assert.Equal(new uint[] { Pid }, due.Throttle);
         Assert.True(policy.IsThrottled(Pid));
         Assert.Contains(Pid, policy.ThrottledPids);
+    }
+
+    [Fact]
+    public void Evaluate_HiddenWindow_ThrottlesOnTheFirstEvaluation()
+    {
+        // Shade-parked / minimized windows skip the off-screen grace:
+        // nobody is bringing them back on screen any time soon.
+        EcoQosPolicy policy = NewPolicy();
+        EcoQosWindowFact[] facts = { Fact(hidden: true) };
+
+        EcoQosDecision first = policy.Evaluate(facts, null, 1000, 60_000);
+
+        Assert.Equal(new uint[] { Pid }, first.Throttle);
+    }
+
+    [Fact]
+    public void Evaluate_MinimizedWindow_NotOffScreen_StillThrottles()
+    {
+        EcoQosPolicy policy = NewPolicy();
+        EcoQosWindowFact[] facts = { Fact(offScreen: false, hidden: true) };
+
+        EcoQosDecision first = policy.Evaluate(facts, null, 1000, 60_000);
+
+        Assert.Equal(new uint[] { Pid }, first.Throttle);
+    }
+
+    [Fact]
+    public void Evaluate_HiddenPlusVisibleWindow_VetoesTheProcess()
+    {
+        EcoQosPolicy policy = NewPolicy();
+        EcoQosWindowFact[] facts = { Fact(hidden: true), Fact(offScreen: false) };
+
+        policy.Evaluate(facts, null, 1000, 1000);
+        EcoQosDecision decision = policy.Evaluate(facts, null, 9000, 1000);
+
+        Assert.Empty(decision.Throttle);
+        Assert.False(policy.IsThrottled(Pid));
     }
 
     [Fact]
@@ -312,6 +349,27 @@ public class EcoQosServiceTests : IDisposable
         _service.Tick();
 
         Assert.Empty(_throttle.ThrottleCalls);
+    }
+
+    [Fact]
+    public void Tick_MinimizedWindow_ThrottlesOnTheFirstTick()
+    {
+        _api.Windows[_hWnd].Style |= 0x20000000;
+
+        _service.Tick();
+
+        Assert.Contains((Pid, true), _throttle.ThrottleCalls);
+    }
+
+    [Fact]
+    public void Tick_ShadedWindow_ThrottlesOnTheFirstTick()
+    {
+        using var shaded = new EcoQosService(_canvas, _api, _screens, _config, _throttle,
+            _clock, _metadata, _rules, isShaded: _ => true);
+
+        shaded.Tick();
+
+        Assert.Contains((Pid, true), _throttle.ThrottleCalls);
     }
 
     // ==================== throttle / restore ====================

@@ -35,6 +35,10 @@ internal sealed class EcoQosService : IDisposable
     private readonly TrackedWindowMetadata? _metadata;
     private readonly WindowRulesStore? _rules;
     private readonly IAudioActivityProvider? _audio;
+    private readonly Func<IntPtr, bool>? _isShaded;
+
+    // WS_MINIMIZE: a minimized window is hidden by design, like a shade park.
+    private const int WS_MINIMIZE = 0x20000000;
 
     private readonly Timer _timer;
     private readonly EcoQosPolicy _policy;
@@ -51,7 +55,8 @@ internal sealed class EcoQosService : IDisposable
         IClock? clock = null,
         TrackedWindowMetadata? metadata = null,
         WindowRulesStore? rules = null,
-        IAudioActivityProvider? audio = null)
+        IAudioActivityProvider? audio = null,
+        Func<IntPtr, bool>? isShaded = null)
     {
         _canvas = canvas;
         _win32 = win32;
@@ -62,6 +67,7 @@ internal sealed class EcoQosService : IDisposable
         _metadata = metadata;
         _rules = rules;
         _audio = audio;
+        _isShaded = isShaded;
 
         _policy = new EcoQosPolicy((uint)Environment.ProcessId,
             whitelist: ParseWhitelist(config.EcoQosExcludeProcesses));
@@ -154,13 +160,19 @@ internal sealed class EcoQosService : IDisposable
             bool pinnedOrWidget = entry.Value.PinnedToScreen ||
                 _metadata?.GetWidgetMode(hWnd) == WidgetMode.Fixed;
 
+            // Hidden by design: shade-parked or minimized. Those throttle on
+            // the first evaluation instead of waiting out the off-screen grace.
+            bool hidden = (_isShaded?.Invoke(hWnd) ?? false) ||
+                (_win32.GetWindowStyle(hWnd) & WS_MINIMIZE) != 0;
+
             facts.Add(new EcoQosWindowFact(
                 pid,
                 OffScreen: IsOffScreen(_canvas.WorldToScreen(entry.Value)),
                 Foreground: foreground == hWnd,
                 PinnedOrWidget: pinnedOrWidget,
                 RuleExcluded: RuleExcludes(hWnd, info),
-                ProcessName: info.Name));
+                ProcessName: info.Name,
+                Hidden: hidden));
         }
 
         // Audio protection (step 17): a process that sounds right now is

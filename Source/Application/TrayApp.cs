@@ -147,7 +147,8 @@ internal sealed class TrayApp : ApplicationContext
         // EcoQoS (step 20): built before the IPC dispatcher so eco.status /
         // eco.toggle can reach it; the timer only runs while the flag is on.
         _eco = new EcoQosService(_canvas, winApi, _screens, _config,
-            new Win32ProcessThrottleApi(), _clock, windowMetadata, rulesStore, _audioMonitor);
+            new Win32ProcessThrottleApi(), _clock, windowMetadata, rulesStore, _audioMonitor,
+            _shade.IsShaded);
         // Focus pulse (step 19): a soft frame around newly focused windows;
         // built before the automation service so pause-effects/resume-effects
         // reach it.

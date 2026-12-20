@@ -15,8 +15,10 @@ namespace CanvasDesktop;
 /// <param name="PinnedOrWidget">True for PinnedToScreen windows and Fixed widgets.</param>
 /// <param name="RuleExcluded">True when a window_rules.json rule excludes the window from EcoQoS.</param>
 /// <param name="ProcessName">Process name as reported by the api ('.exe' suffix tolerated).</param>
+/// <param name="Hidden">True when the window is hidden by design — shade-parked or minimized. A pid whose windows are ALL hidden throttles on the first evaluation: the off-screen grace period only delays the cleanup.</param>
 internal readonly record struct EcoQosWindowFact(
-    uint Pid, bool OffScreen, bool Foreground, bool PinnedOrWidget, bool RuleExcluded, string ProcessName);
+    uint Pid, bool OffScreen, bool Foreground, bool PinnedOrWidget, bool RuleExcluded, string ProcessName,
+    bool Hidden = false);
 
 /// <summary>
 /// What <see cref="EcoQosPolicy.Evaluate"/> decided: process ids to throttle
@@ -32,6 +34,10 @@ internal readonly record struct EcoQosDecision(List<uint> Throttle, List<uint> R
 /// gains foreground focus, audio, a pin/Fixed-widget/excluded window, or
 /// disappears entirely. Grouping is strictly per PID — a multi-window browser
 /// with one visible tab is never throttled.
+///
+/// Hidden-by-design windows (shade-parked, minimized) are the exception to
+/// the grace period: when every window of a pid is hidden, it throttles on
+/// the first evaluation — nobody is bringing it back on screen soon.
 ///
 /// Pure model: no Win32, no timers. The service feeds it facts plus a
 /// monotonic clock and applies the returned actions.
@@ -111,11 +117,13 @@ internal sealed class EcoQosPolicy
         {
             uint pid = group.Key;
             bool allOffScreen = true;
+            bool allHidden = true;
             bool protect = false;
 
             foreach (EcoQosWindowFact fact in group.Value)
             {
                 if (!fact.OffScreen) allOffScreen = false;
+                if (!fact.Hidden) allHidden = false;
                 if (fact.Foreground || fact.PinnedOrWidget || fact.RuleExcluded ||
                     !IsAllowedProcess(pid, fact.ProcessName) ||
                     (audioPids is not null && audioPids.Contains(pid)))
@@ -124,10 +132,17 @@ internal sealed class EcoQosPolicy
                 }
             }
 
-            if (protect || !allOffScreen)
+            if (protect || (!allOffScreen && !allHidden))
             {
                 _offScreenSince.Remove(pid);
                 if (_throttled.Remove(pid)) restore.Add(pid);
+                continue;
+            }
+
+            if (allHidden)
+            {
+                _offScreenSince.Remove(pid);
+                if (_throttled.Add(pid)) throttle.Add(pid);
                 continue;
             }
 
