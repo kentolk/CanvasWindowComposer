@@ -13,9 +13,9 @@ namespace CanvasDesktop;
 /// releasing every input hook would kill the canvas pan mid-work. Games run on
 /// the primary; Ctrl+Alt+I is the manual fallback. A maximized ordinary window
 /// stops at the working area and does not trigger unless the taskbar
-/// auto-hides. Shell classes, the app's own windows and canvas-tracked
-/// windows are excluded. Every dependency is injected so tests run without
-/// real HWNDs.
+/// auto-hides. Shell classes (the desktop's Progman/WorkerW, the taskbar),
+/// the app's own windows and canvas-tracked windows are excluded. Every
+/// dependency is injected so tests run without real HWNDs.
 /// </summary>
 internal sealed class FullscreenDetector
 {
@@ -23,7 +23,13 @@ internal sealed class FullscreenDetector
 
     private static readonly HashSet<string> ExcludedClasses = new(StringComparer.Ordinal)
     {
-        "Program Manager",
+        // The desktop: class Progman (its caption is "Program Manager", which
+        // is NOT the class — excluding by caption never fired). Progman spans
+        // the whole virtual screen, so clicking bare wallpaper makes it
+        // foreground and it "covers" every monitor: the detector would release
+        // every input hook mid-pan. WorkerW hosts the wallpaper/icon layer.
+        "Progman",
+        "WorkerW",
         "Shell_TrayWnd",
     };
 

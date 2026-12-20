@@ -99,9 +99,12 @@ public class InputSuspensionTests
 
     [Theory]
     [InlineData("Shell_TrayWnd")]
-    [InlineData("Program Manager")]
+    [InlineData("Progman")]
+    [InlineData("WorkerW")]
     public void ShellClassWindow_IsNotCandidate(string className)
     {
+        // Progman is the desktop window (caption "Program Manager"); it spans
+        // every monitor, so a bare-wallpaper click would false-positive it.
         var detector = MakeDetector(rect: FullscreenRect, className: className);
         Assert.False(detector.IsFullscreenCandidate(GameHwnd));
     }
