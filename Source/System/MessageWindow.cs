@@ -40,6 +40,10 @@ internal sealed class MessageWindow : NativeWindow, IDisposable
     // mouse-lag-in-games fix): releases the global hooks and the raw drain.
     // Id 64: the roadmap range continues after the tab cycle.
     private const int HOTKEY_INPUT_PAUSE = 64;
+    // Ctrl+Alt+H toggles the focused window's shade strip (step 21). The
+    // tray menu steals focus from the window it is meant to shade, so the
+    // hotkey is the practical entry. Id 65: continues after the input pause.
+    private const int HOTKEY_SHADE = 65;
 
     // Working spaces, three families of five (slots 1-5), ids contiguous:
     // Shift+Alt+1-5 teleport the camera, Ctrl+Alt+1-5 moves the focused
@@ -86,6 +90,7 @@ internal sealed class MessageWindow : NativeWindow, IDisposable
     private const uint VK_NEXT = 0x22;
     private const uint VK_G = 0x47;
     private const uint VK_I = 0x49;
+    private const uint VK_H = 0x48;
     private const uint VK_A = 0x41;
     private const uint VK_W = 0x57;
     private const uint VK_F1 = 0x70;
@@ -136,6 +141,9 @@ internal sealed class MessageWindow : NativeWindow, IDisposable
 
     private Action? _onInputPauseHotkey;
     private bool _inputPauseRegistered;
+
+    private Action? _onShadeHotkey;
+    private bool _shadeRegistered;
 
     private Action<NavDirection>? _onNudge;
     private bool _nudgeRegistered;
@@ -266,6 +274,20 @@ internal sealed class MessageWindow : NativeWindow, IDisposable
         const HOT_KEY_MODIFIERS modifiers =
             HOT_KEY_MODIFIERS.MOD_CONTROL | HOT_KEY_MODIFIERS.MOD_ALT | HOT_KEY_MODIFIERS.MOD_NOREPEAT;
         _inputPauseRegistered = ApplyHotkey(_inputPauseRegistered, onInputPauseHotkey != null, HOTKEY_INPUT_PAUSE, modifiers, VK_I);
+    }
+
+    /// <summary>
+    /// Point the Ctrl+Alt+H window-shade hotkey at the given callback.
+    /// A null callback releases it. Registered unconditionally, like the
+    /// input pause: opening the tray menu steals focus from the window the
+    /// shade would act on, so the binding is the practical entry.
+    /// </summary>
+    public void RegisterShadeHandler(Action? onShadeHotkey)
+    {
+        _onShadeHotkey = onShadeHotkey;
+        const HOT_KEY_MODIFIERS modifiers =
+            HOT_KEY_MODIFIERS.MOD_CONTROL | HOT_KEY_MODIFIERS.MOD_ALT | HOT_KEY_MODIFIERS.MOD_NOREPEAT;
+        _shadeRegistered = ApplyHotkey(_shadeRegistered, onShadeHotkey != null, HOTKEY_SHADE, modifiers, VK_H);
     }
 
     /// <summary>
@@ -583,6 +605,9 @@ internal sealed class MessageWindow : NativeWindow, IDisposable
                     return;
                 case HOTKEY_INPUT_PAUSE:
                     _onInputPauseHotkey?.Invoke();
+                    return;
+                case HOTKEY_SHADE:
+                    _onShadeHotkey?.Invoke();
                     return;
                 case HOTKEY_NUDGE_LEFT:
                     _onNudge?.Invoke(NavDirection.Left);

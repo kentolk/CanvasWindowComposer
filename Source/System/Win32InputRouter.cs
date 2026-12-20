@@ -86,6 +86,11 @@ internal sealed class Win32InputRouter : IInputRouter, IInputPauseTarget, IDispo
     // while the input is suspended.
     public event Action? InputPauseHotkey;
 
+    // Ctrl+Alt+H: toggles the focused window's shade strip (step 21). The
+    // tray menu steals focus when opened, so the hotkey is the practical
+    // entry to a focus-dependent feature.
+    public event Action? ShadeHotkey;
+
     // ==================== Alt+LMB / Alt+RMB window gestures ====================
 
     private const byte GestureNone = 0;
@@ -180,6 +185,7 @@ internal sealed class Win32InputRouter : IInputRouter, IInputPauseTarget, IDispo
         _msgWindow.RegisterPortalHandler(() => PortalHotkey?.Invoke());
         _msgWindow.RegisterNudgeHandlers(direction => NudgeRequested?.Invoke(direction));
         _msgWindow.RegisterInputPauseHandler(() => InputPauseHotkey?.Invoke());
+        _msgWindow.RegisterShadeHandler(() => ShadeHotkey?.Invoke());
         ApplyHotkeyConfig();
 
         config.Changed += OnConfigChanged;

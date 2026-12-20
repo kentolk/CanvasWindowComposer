@@ -191,6 +191,7 @@ internal sealed class TrayApp : ApplicationContext
         _input.PortalHotkey += OnPortalHotkey;
         _input.PeekHotkey += OnPeekHotkey;
         _input.InputPauseHotkey += OnToggleInputPause;
+        _input.ShadeHotkey += OnToggleShadeHotkey;
         // Hot reload for window_rules.json (same debounce idiom as the
         // automation-rules and config.ini watchers): every consumer queries
         // the store live, so one re-read reaches the app; border modes on
@@ -470,6 +471,22 @@ internal sealed class TrayApp : ApplicationContext
         if (!_config.EnableWindowShade)
         {
             Log("shade: EnableWindowShade is off in config.ini");
+            return;
+        }
+        _shade.ToggleShadeFocused();
+    }
+
+    /// <summary>
+    /// Ctrl+Alt+H: shade/expand the focused window. The tray menu steals
+    /// focus when opened, so this binding is the practical entry. The strip
+    /// appearing or vanishing is the feedback itself; only the off-flag case
+    /// needs a HUD.
+    /// </summary>
+    private void OnToggleShadeHotkey()
+    {
+        if (!_config.EnableWindowShade)
+        {
+            ShowHud("Window Shade: off (EnableWindowShade in config.ini)");
             return;
         }
         _shade.ToggleShadeFocused();
@@ -905,6 +922,7 @@ internal sealed class TrayApp : ApplicationContext
         _input.PortalHotkey -= OnPortalHotkey;
         _input.PeekHotkey -= OnPeekHotkey;
         _input.InputPauseHotkey -= OnToggleInputPause;
+        _input.ShadeHotkey -= OnToggleShadeHotkey;
         _config.Changed -= OnConfigChanged;
         SafeShutdown("edgePan", () => _edgePan.Dispose());
         SafeShutdown("focusFollow", () => _focusFollow.Dispose());
