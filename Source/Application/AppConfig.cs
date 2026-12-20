@@ -420,15 +420,15 @@ internal sealed class AppConfig : IAppConfig, IDisposable
     public bool FollowFocusedWindows { get; private set; } = true;
     public bool EnableCursorPan { get; private set; }
     public bool EnableFuzzyLauncher { get; private set; } = true;
-    public bool EnableHoldAndDive { get; private set; }
-    public bool EnableHoldToPeek { get; private set; }
+    public bool EnableHoldAndDive { get; private set; } = true;
+    public bool EnableHoldToPeek { get; private set; } = true;
     public int PeekHoldDelayMs { get; private set; } = PeekController.DefaultHoldDelayMs;
     public bool EnableFullscreenInputPause { get; private set; } = true;
     public bool EnableEcoQos { get; private set; }
     public int EcoQosDelaySec { get; private set; } = 15;
     public bool EcoQosLowerPriority { get; private set; }
     public string EcoQosExcludeProcesses { get; private set; } = "";
-    public bool EnableAudioHighlight { get; private set; }
+    public bool EnableAudioHighlight { get; private set; } = true;
     public int AudioPollIntervalMs { get; private set; } = 250;
     public double AudioPeakThreshold { get; private set; } = 0.02;
     public int MinimapHoldSeconds { get; private set; } = 2;
@@ -438,7 +438,7 @@ internal sealed class AppConfig : IAppConfig, IDisposable
     public double FocusPulseMaxAlpha { get; private set; } = 0.25;
     public string FocusPulseColor { get; private set; } = "#8AB4F8";
     public bool EnableTabStacks { get; private set; } = true;
-    public bool EnableWindowShade { get; private set; }
+    public bool EnableWindowShade { get; private set; } = true;
     public int ShadeStripHeightPx { get; private set; } = 34;
     public bool EnableIpc { get; private set; } = true;
     public string WindowPlacement { get; private set; } = "default";
