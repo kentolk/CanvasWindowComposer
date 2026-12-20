@@ -252,6 +252,47 @@ public class WorkspaceManagerTests
     }
 
     [Fact]
+    public void Teleport_PressDuringAFlight_RetargetsTheFlightInsteadOfArmingAPeek()
+    {
+        using var h = new Harness();
+        h.Config.EnableHoldToPeek = false;
+
+        // First press starts the glide...
+        h.Input.RaiseWorkspaceTeleport(2);
+
+        // ...and a second press while the flight is still in the air must
+        // retarget it, not arm a peek: two animators writing the camera at
+        // once fight, and the landing of one clobbers the preview of the other.
+        h.Config.EnableHoldToPeek = true;
+        h.Input.RaiseWorkspaceTeleport(3);
+
+        // No snap on press; the flight is still running toward the new zone.
+        Assert.Equal(0, h.Canvas.CamX);
+        h.CompleteTeleportFlight();
+
+        // Lands on zone 3's camera position — the retarget won.
+        var (zx, zy) = WorkingSpaces.DefaultPosition(3);
+        Assert.Equal(zx + WorkingSpaces.ZoneW / 2 - 1920.0 / 2 - 1920, h.Canvas.CamX);
+        Assert.Equal(zy + WorkingSpaces.ZoneH / 2 - 1080.0 / 2, h.Canvas.CamY);
+    }
+
+    [Fact]
+    public void PeekEnding_RestoresAReconcilePauseItDidNotOwn()
+    {
+        using var h = new Harness();
+        h.Config.EnableHoldToPeek = true;
+
+        // A foreign pause (drag, another flight) is in place BEFORE the peek
+        // arms; the gesture must hand it back, not clear it.
+        h.Wm.SuspendReconcile = true;
+        h.Input.RaiseWorkspaceTeleport(2);
+
+        h.Workspaces.Dispose();
+
+        Assert.True(h.Wm.SuspendReconcile);
+    }
+
+    [Fact]
     public void BookmarkSlots_BeyondTheSpaceCount_AreNoOps()
     {
         string dir = Path.Combine(Path.GetTempPath(), "cwc_bmslots_" + Guid.NewGuid().ToString("N"));

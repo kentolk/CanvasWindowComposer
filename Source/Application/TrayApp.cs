@@ -243,6 +243,9 @@ internal sealed class TrayApp : ApplicationContext
             _minimap.EndWindowDrag();
         };
         _input.CtrlAltHoldChanged += held => _minimap.SetInteractive(held);
+        // An external config.ini edit reloads MinimapHoldSeconds too; the
+        // settings popup only refreshes the map on its own write path.
+        _config.Changed += OnConfigChanged;
         _search = new SearchOverlay(_canvas, _wm, winApi, _input, _screens, _launcher, _config, ActivateLauncherItem);
 
         _bgTimer = new Timer { Interval = ReconcileTimerIntervalMs };
@@ -380,6 +383,11 @@ internal sealed class TrayApp : ApplicationContext
         ShowHud(suspended
             ? "Input pause: on — hooks released for games"
             : "Input pause: off");
+    }
+
+    private void OnConfigChanged()
+    {
+        _minimap.FadeHoldMs = _config.MinimapHoldSeconds * 1000L;
     }
 
     private void OnToggleAutoPauseInput(object? sender, EventArgs e)
@@ -836,6 +844,7 @@ internal sealed class TrayApp : ApplicationContext
         _input.PortalHotkey -= OnPortalHotkey;
         _input.PeekHotkey -= OnPeekHotkey;
         _input.InputPauseHotkey -= OnToggleInputPause;
+        _config.Changed -= OnConfigChanged;
         SafeShutdown("edgePan", () => _edgePan.Dispose());
         SafeShutdown("focusFollow", () => _focusFollow.Dispose());
         // EcoQoS restore must happen while the Win32 api is untouched: every
@@ -948,9 +957,30 @@ internal sealed class TrayApp : ApplicationContext
     private static readonly string LogPath = Path.Combine(
         AppDomain.CurrentDomain.BaseDirectory, "canvas_debug.log");
 
+    /// <summary>
+    /// The 5s heartbeat alone grows the log past this in a couple of weeks,
+    /// so rotation keeps one rolled copy (.1) instead of unbounded growth.
+    /// </summary>
+    internal const long LogMaxBytes = 8 * 1024 * 1024;
+
     internal static void Log(string msg)
     {
-        try { File.AppendAllText(LogPath, $"[{DateTime.Now:HH:mm:ss.fff}] {msg}\n"); }
+        try
+        {
+            RotateLogIfNeeded(LogPath, LogMaxBytes);
+            File.AppendAllText(LogPath, $"[{DateTime.Now:HH:mm:ss.fff}] {msg}\n");
+        }
         catch { }
+    }
+
+    /// <summary>Rolls <paramref name="path"/> over to .1 once it reaches the cap.</summary>
+    internal static void RotateLogIfNeeded(string path, long maxBytes)
+    {
+        var info = new FileInfo(path);
+        if (!info.Exists || info.Length < maxBytes) return;
+
+        string rolled = path + ".1";
+        File.Delete(rolled);
+        File.Move(path, rolled);
     }
 }

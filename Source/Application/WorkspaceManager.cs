@@ -43,6 +43,10 @@ internal sealed class WorkspaceManager : IDisposable
     private double _peekTargetX, _peekTargetY, _peekTargetZoom;
     private uint _peekPollVk;
     private Action? _peekOnShortPress;
+    // Reconcile state as it was BEFORE the gesture paused it — the peek's
+    // exit paths restore this instead of blindly clearing, so a pause owned
+    // by someone else (a drag, another flight) survives the peek.
+    private bool _peekResumeReconcile;
 
     // Workspace teleport flight: Shift+Alt+1-5 used to snap the camera; the
     // user asked for a very fast glide instead. Same passive-animator plus
@@ -132,7 +136,12 @@ internal sealed class WorkspaceManager : IDisposable
         // the flag on, a press arms the gesture - a tap teleports on release,
         // a hold previews the zone and the release flies back. The flag off
         // keeps the legacy instant teleport.
-        if (_config.EnableHoldToPeek && !_peek.IsGestureActive && TryBeginSpacePeek(slot))
+        // A press while a teleport flight is still gliding re-targets the
+        // flight instead of arming a peek: two animators writing the camera
+        // at once fight, and the landing of one clobbers the preview of the
+        // other.
+        if (_config.EnableHoldToPeek && !_peek.IsGestureActive &&
+            !_teleportAnimator.IsAnimating && TryBeginSpacePeek(slot))
             return;
         Teleport(slot);
     }
@@ -320,6 +329,7 @@ internal sealed class WorkspaceManager : IDisposable
         _peek.HoldDelayMs = _config.PeekHoldDelayMs;
         if (!_peek.BeginHold(_canvas.CamX, _canvas.CamY, _canvas.Zoom, _getForeground()))
             return false;
+        _peekResumeReconcile = _wm.SuspendReconcile;
 
         _peekTargetX = targetX;
         _peekTargetY = targetY;
@@ -393,7 +403,7 @@ internal sealed class WorkspaceManager : IDisposable
         _canvas.SetView(_peek.SavedCameraX, _peek.SavedCameraY, _peek.SavedCameraZoom);
         _wm.ApplyLayout();
         _canvas.Commit();
-        _wm.SuspendReconcile = false;
+        _wm.SuspendReconcile = _peekResumeReconcile;
         _peek.EndPeek();
         _peekOnShortPress = null;
     }
@@ -417,7 +427,7 @@ internal sealed class WorkspaceManager : IDisposable
         // Wheel / pan / click during a peek: the preview becomes the
         // permanent camera position — nothing is restored.
         _canvas.Commit();
-        _wm.SuspendReconcile = false;
+        _wm.SuspendReconcile = _peekResumeReconcile;
         _peek.CommitPeek();
         _peekOnShortPress = null;
     }
@@ -443,7 +453,7 @@ internal sealed class WorkspaceManager : IDisposable
             _wm.ApplyLayout();
             _canvas.Commit();
         }
-        _wm.SuspendReconcile = false;
+        _wm.SuspendReconcile = _peekResumeReconcile;
         _peek.CancelPeek();
         _peekOnShortPress = null;
     }

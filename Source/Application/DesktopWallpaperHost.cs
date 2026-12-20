@@ -293,8 +293,10 @@ internal sealed class DesktopWallpaperHost : IDisposable
 
         if (_grid is not null)
         {
-            _grid.Stop();
-            _grid.Dispose();
+            // A throwing Stop/Dispose must not skip the form close below —
+            // otherwise the re-parented HWND outlives the app.
+            try { _grid.Stop(); } catch { /* renderer already dying */ }
+            try { _grid.Dispose(); } catch { }
             _grid = null;
         }
 
