@@ -6,11 +6,12 @@ namespace CanvasDesktop;
 
 /// <summary>
 /// The chrome of a shaded window (step 21): a compact, non-activating plate
-/// laid exactly over the top band that survives the SetWindowRgn clip —
-/// process icon, title and an expand button (a double-click on the plate
-/// works too). The plate never takes focus (WS_EX_NOACTIVATE), so the shaded
-/// window underneath keeps the keyboard, and it is NOT click-through: the
-/// button has to receive clicks.
+/// over the shaded window's home spot — process icon, title and an expand
+/// button (a double-click on the plate works too). The plate is also
+/// draggable: moving it moves where the window will appear on expand. The
+/// plate never takes focus (WS_EX_NOACTIVATE), so the shaded window
+/// underneath keeps the keyboard, and it is NOT click-through: the button
+/// has to receive clicks.
 /// </summary>
 internal sealed class ShadeStripOverlay : Form
 {
@@ -28,6 +29,13 @@ internal sealed class ShadeStripOverlay : Form
 
     /// <summary>Raised when the user asks for the window back at full size.</summary>
     public event Action? ExpandRequested;
+
+    /// <summary>Raised while the plate is dragged, with its new screen position.</summary>
+    public event Action<Point>? PlateMoved;
+
+    private bool _dragging;
+    private Point _dragAnchorCursor;
+    private Point _dragAnchorLocation;
 
     public ShadeStripOverlay()
     {
@@ -62,6 +70,44 @@ internal sealed class ShadeStripOverlay : Form
         Controls.Add(_expandButton);
 
         MouseDoubleClick += (_, _) => ExpandRequested?.Invoke();
+
+        // Dragging starts on the plate itself and on the icon/title children
+        // (they swallow MouseDown, so the form never sees it); the expand
+        // button keeps its own clicks. Double-click expands from every spot.
+        Cursor = Cursors.SizeAll;
+        MouseDown += OnPlateMouseDown;
+        _iconBox.MouseDown += OnPlateMouseDown;
+        _titleLabel.MouseDown += OnPlateMouseDown;
+        _iconBox.MouseDoubleClick += (_, _) => ExpandRequested?.Invoke();
+        _titleLabel.MouseDoubleClick += (_, _) => ExpandRequested?.Invoke();
+    }
+
+    private void OnPlateMouseDown(object? sender, MouseEventArgs e)
+    {
+        if (e.Button != MouseButtons.Left) return;
+        _dragging = true;
+        _dragAnchorCursor = Cursor.Position;
+        _dragAnchorLocation = Location;
+        // Capture keeps the drag following the cursor outside the plate.
+        Capture = true;
+    }
+
+    protected override void OnMouseMove(MouseEventArgs e)
+    {
+        base.OnMouseMove(e);
+        if (!_dragging) return;
+        Location = new Point(
+            _dragAnchorLocation.X + Cursor.Position.X - _dragAnchorCursor.X,
+            _dragAnchorLocation.Y + Cursor.Position.Y - _dragAnchorCursor.Y);
+        PlateMoved?.Invoke(Location);
+    }
+
+    protected override void OnMouseUp(MouseEventArgs e)
+    {
+        base.OnMouseUp(e);
+        if (!_dragging) return;
+        _dragging = false;
+        Capture = false;
     }
 
     protected override CreateParams CreateParams

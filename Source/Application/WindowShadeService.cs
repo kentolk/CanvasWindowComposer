@@ -200,8 +200,21 @@ internal sealed class WindowShadeService : IDisposable
         var strip = _createStrip(hWnd);
         if (strip is null) return null;
         strip.ExpandRequested += () => Expand(hWnd);
+        strip.PlateMoved += p => ApplyPlatePosition(hWnd, p);
         _strips[hWnd] = strip;
         return strip;
+    }
+
+    /// <summary>
+    /// The plate is the shaded window's home spot: dragging it moves where
+    /// the window will appear on expand. The parked window itself stays
+    /// where it is (invisible); expand writes the saved rect from here.
+    /// </summary>
+    internal void ApplyPlatePosition(IntPtr hWnd, Point screenTopLeft)
+    {
+        if (_disposed || !_savedWorld.TryGetValue(hWnd, out var saved)) return;
+        var (wx, wy) = _canvas.ScreenToWorld(screenTopLeft.X, screenTopLeft.Y);
+        _savedWorld[hWnd] = (wx, wy, saved.W, saved.H);
     }
 
     private void PositionStrip(IntPtr hWnd)

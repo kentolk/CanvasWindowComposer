@@ -206,4 +206,20 @@ public sealed class WindowShadeServiceTests : IDisposable
 
         Assert.True(_service.State.IsShaded(hWnd));
     }
+
+    [Fact]
+    public void PlateMoved_ThenExpand_PutsTheWindowAtTheNewSpot()
+    {
+        // Dragging the plate moves the shaded window's home: expand must
+        // put the window back under the plate, not at its old spot.
+        IntPtr hWnd = AddWindow(0, 0);
+        _service.ToggleShade(hWnd);
+
+        _service.ApplyPlatePosition(hWnd, new System.Drawing.Point(300, 150));
+        _service.ToggleShade(hWnd);
+
+        Assert.False(_service.State.IsShaded(hWnd));
+        var (x, y, w, h) = _api.GetWindowRect(hWnd);
+        Assert.Equal((300, 150, 200, 200), (x, y, w, h));
+    }
 }
