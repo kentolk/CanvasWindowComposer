@@ -476,10 +476,19 @@ internal sealed class CanvasNavigator : IDisposable
     /// </summary>
     public void NavigateToWindow(NavDirection direction)
     {
-        NavTarget? target = CanvasNavigation.FindNextTarget(_canvas, _screens, direction, _metadata);
+        NavTarget? target = CanvasNavigation.FindNextTarget(_canvas, _screens, direction, _metadata,
+            _positions.Anchors);
         if (target is { IsAnchor: false } t && t.HWnd != IntPtr.Zero)
         {
             FlyToWindow(t.HWnd);
+            return;
+        }
+
+        // Anchors join the directional pick: the canvas points saved from the
+        // tray are first-class navigation waypoints next to the windows.
+        if (target is { IsAnchor: true } anchor)
+        {
+            FlyToPoint(anchor.X, anchor.Y);
             return;
         }
 
@@ -539,6 +548,18 @@ internal sealed class CanvasNavigator : IDisposable
 
         _wm.SuspendReconcile = true;
         _animator.AnimateTo(destX, destY);
+        _frameTimer.Start();
+    }
+
+    /// <summary>
+    /// Glide the camera origin to a saved canvas point (a tray anchor reached
+    /// through Ctrl+Alt+WASD). Same landing semantics as a launcher jump: the
+    /// point becomes the camera origin at the current zoom.
+    /// </summary>
+    private void FlyToPoint(double x, double y)
+    {
+        _wm.SuspendReconcile = true;
+        _animator.AnimateTo(x, y);
         _frameTimer.Start();
     }
 

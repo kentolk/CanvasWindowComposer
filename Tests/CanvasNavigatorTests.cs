@@ -135,13 +135,20 @@ public class CanvasNavigatorTests
         public FakeInputRouter Input = new();
         public FakeScreens Screens = new();
         public FakeAppConfig Config = new();
+        public WindowPositionStore Positions;
         public WindowManager Wm;
         public CanvasNavigator Navigator;
 
         public GestureHarness()
         {
             Wm = new WindowManager(Canvas, Api, Config, Input, new FakeClock());
-            Navigator = new CanvasNavigator(Canvas, Wm, Input, Api, Screens, Config, new FakeClock());
+            // A temp-dir store, never the user's real window_positions.json:
+            // the navigator reads anchors from it, and a machine with saved
+            // anchors must not change what these tests observe.
+            Positions = new WindowPositionStore(Path.Combine(Path.GetTempPath(),
+                "cwc_nav_" + Guid.NewGuid().ToString("N")));
+            Navigator = new CanvasNavigator(Canvas, Wm, Input, Api, Screens, Config, new FakeClock(),
+                positions: Positions);
         }
 
         /// <summary>Track a window and put it under the cursor for the hit test.</summary>
@@ -318,6 +325,22 @@ public class CanvasNavigatorTests
 
         Assert.Equal(40, h.Canvas.CamX);
     }
+
+    [Fact]
+    public void NavigateToWindow_WithAnAnchorInTheCone_StartsAFlightInsteadOfAStep()
+    {
+        using var h = new GestureHarness();
+        h.Canvas.SetCamera(0, 0);
+        h.Positions.SetAnchors(new[] { new CanvasAnchor("a1", "Docs", 5000, 0) });
+
+        h.Input.RaiseNavigateToWindowHotkey(NavDirection.Right);
+
+        // A flight, not the fixed camera step and not a window glide: the
+        // harness never ticks frames, so the camera must still sit at origin
+        // (same observable as the window-glide test above).
+        Assert.Equal(0, h.Canvas.CamX);
+    }
+
 
     [Fact]
     public void SnapStop_RightMovesFrontWindowToNextFivePixelGap()

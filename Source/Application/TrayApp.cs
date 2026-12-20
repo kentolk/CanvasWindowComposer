@@ -49,6 +49,7 @@ internal sealed class TrayApp : ApplicationContext
     private readonly AudioHighlightService _audio;
     private readonly TrackedWindowMetadata _windowMetadata;
     private readonly ClusterGroupStore _clusterGroups;
+    private readonly WindowPositionStore _positions;
     private readonly FocusPulseService _focusPulse;
     private readonly TabStackService _tabStack;
     private readonly TabStripOverlay _tabStrip;
@@ -76,8 +77,8 @@ internal sealed class TrayApp : ApplicationContext
         _input = new Win32InputRouter(_config, Log);
         var rulesStore = new WindowRulesStore();
         rulesStore.Load();
-        var positionsStore = new WindowPositionStore();
-        positionsStore.Load();
+        _positions = new WindowPositionStore();
+        _positions.Load();
         var sessionStore = new SessionStore();
         sessionStore.Load();
         _scenes = new SceneStore();
@@ -89,7 +90,7 @@ internal sealed class TrayApp : ApplicationContext
         _suspend = new SuspendService(_canvas, winApi, windowMetadata, rulesStore, sessionStore,
             new WindowSnapshotCapture(), new ProcessLauncher(), _config);
         _wm = new WindowManager(_canvas, winApi, _config, _input, _clock, _vds, useAsyncProjection: true,
-            rules: rulesStore, metadata: windowMetadata, positions: positionsStore,
+            rules: rulesStore, metadata: windowMetadata, positions: _positions,
             sessionRestore: _suspend.ConsumeMatch);
         // Tab stacks (step 13): Ctrl-dropped windows share one rect. Built
         // before anti-overlap because stacked members share their rect by
@@ -107,7 +108,7 @@ internal sealed class TrayApp : ApplicationContext
         _audio = new AudioHighlightService(_canvas, winApi, _audioMonitor, _config, _clock, Log);
         // Inactive tab-stack members stay out of the overview: only the visible
         // tab is selectable there (the parked ones keep rendering underneath).
-        _overview = new OverviewManager(_canvas, _wm, winApi, _input, _config, _screens, windowMetadata, _suspend, positionsStore, _audio,
+        _overview = new OverviewManager(_canvas, _wm, winApi, _input, _config, _screens, windowMetadata, _suspend, _positions, _audio,
             hiddenStackMember: hWnd =>
             {
                 var stack = _tabStack.Store.StackOf(hWnd);
@@ -118,7 +119,7 @@ internal sealed class TrayApp : ApplicationContext
             _canvas, _overview, _input, _clock, _screens, _config, winApi.GetForegroundWindow);
         _desktops = new DesktopStateCache(_canvas, _wm, _overview, _vds);
         _navigator = new CanvasNavigator(
-            _canvas, _wm, _input, winApi, _screens, _config, _clock, windowMetadata, positionsStore);
+            _canvas, _wm, _input, winApi, _screens, _config, _clock, windowMetadata, _positions);
         // Portals fly the camera through the navigator and die with their source
         // window, so they are constructed right after it.
         _portal = new PortalManager(_canvas, _wm, winApi, _screens, _input, _navigator);
@@ -130,7 +131,7 @@ internal sealed class TrayApp : ApplicationContext
         _navigator.FitApplied += _tabStack.OnWindowLanded;
         _gestures.StackDropRequested += _tabStack.OnStackDropRequested;
         _workspaces = new WorkspaceManager(_canvas, _wm, _input, _screens, _config,
-            positions: positionsStore, moveDraggedWindow: _gestures.MoveDraggedWindowWithCamera,
+            positions: _positions, moveDraggedWindow: _gestures.MoveDraggedWindowWithCamera,
             groups: _clusterGroups);
         _edgePan = new EdgePanService(_canvas, _wm, _screens, _config, _input, _gestures, _clock);
         // Scene switching (step 22): capture/replay the live canvas; the tray
@@ -138,7 +139,7 @@ internal sealed class TrayApp : ApplicationContext
         _sceneService = new SceneService(_scenes, _canvas, winApi, _workspaces, _suspend,
             new ProcessLauncher(), _wm, Log);
         _launcher = new LauncherService(new WindowSearchService(_canvas, winApi), _suspend,
-            positionsStore, scenes: _scenes);
+            _positions, scenes: _scenes);
         _focusFollow = new FocusFollowMouseService(
             _canvas, winApi, _config, _clock,
             () => _overview.CurrentMode == OverviewMode.Hidden,
@@ -206,7 +207,7 @@ internal sealed class TrayApp : ApplicationContext
         // screenshot capture and rules reload all come from the live services;
         // step 20 adds eco.status/eco.toggle on the EcoQoS service.
         if (_config.EnableIpc)
-            _ipc = new IpcServer(new IpcDispatcher(_canvas, _workspaces, positionsStore, _suspend, _portal,
+            _ipc = new IpcServer(new IpcDispatcher(_canvas, _workspaces, _positions, _suspend, _portal,
                 windows: _wm, navigator: _navigator, api: winApi, capture: new WindowSnapshotCapture(),
                 input: _input,
                 setForeground: hWnd => PInvoke.SetForegroundWindow((HWND)hWnd),
@@ -228,7 +229,7 @@ internal sealed class TrayApp : ApplicationContext
 
         // Constructed last so they can self-subscribe to canvas/input/desktops events.
         _minimap = new MinimapOverlay(_canvas, _input, _desktops, winApi, _screens, _workspaces,
-            _wm, positionsStore, _suspend, _audio);
+            _wm, _positions, _suspend, _audio);
         _minimap.FadeHoldMs = _config.MinimapHoldSeconds * 1000L;
         // Ctrl+Alt minimap suite: LMB toggles visibility (or grabs the map
         // while it is unpinned), RMB opens the settings popup, MMB pans the
@@ -320,6 +321,12 @@ internal sealed class TrayApp : ApplicationContext
         var clustersItem = new ToolStripMenuItem("Clusters");
         clustersItem.DropDownItems.Add(new ToolStripMenuItem("Group Windows Around Focus", null, OnGroupCluster));
         clustersItem.DropDownItems.Add(new ToolStripMenuItem("Ungroup Focused Window", null, OnUngroupFocused));
+        var anchorsItem = new ToolStripMenuItem("Anchors");
+        anchorsItem.DropDownItems.Add(new ToolStripMenuItem("Save Anchor Here", null, OnSaveAnchor));
+        anchorsItem.DropDownItems.Add(new ToolStripSeparator());
+        // Anchor rows rebuild on every menu opening (same as scenes): anchors
+        // also change through the launcher and direct window_positions.json edits.
+        anchorsItem.DropDown.Opening += (_, _) => RebuildAnchorItems(anchorsItem);
         var shadeItem = new ToolStripMenuItem("Window Shade");
         shadeItem.DropDownItems.Add(new ToolStripMenuItem("Shade Focused Window", null, OnShadeFocusedWindow));
         shadeItem.DropDownItems.Add(new ToolStripMenuItem("Expand All Strips", null, OnExpandAllStrips));
@@ -343,6 +350,7 @@ internal sealed class TrayApp : ApplicationContext
         menu.Items.Add(tabStacksItem);
         menu.Items.Add(scenesItem);
         menu.Items.Add(clustersItem);
+        menu.Items.Add(anchorsItem);
         menu.Items.Add(shadeItem);
         menu.Items.Add(refreshItem);
         menu.Items.Add(openConfigItem);
@@ -757,11 +765,52 @@ internal sealed class TrayApp : ApplicationContext
         Log("clusters: focused window removed from its group");
     }
 
+    // ==================== canvas anchors ====================
+
+    private void OnSaveAnchor(object? sender, EventArgs e)
+    {
+        string? name = PromptText("Save Anchor", "Anchor name:");
+        if (string.IsNullOrWhiteSpace(name)) return;
+
+        // The anchor stores the camera origin — the same coordinate the
+        // launcher jump (JumpToPoint) and the directional navigation consume.
+        string id = "anchor-" + Guid.NewGuid().ToString("N")[..8];
+        var anchors = _positions.Anchors.ToList();
+        anchors.Add(new CanvasAnchor(id, name.Trim(), _canvas.CamX, _canvas.CamY));
+        _positions.SetAnchors(anchors);
+        Log($"anchors: saved '{name.Trim()}' at camera ({_canvas.CamX:F0}, {_canvas.CamY:F0})");
+    }
+
+    private void RebuildAnchorItems(ToolStripMenuItem anchorsItem)
+    {
+        // The first two rows (save + separator) are static; everything below
+        // is rebuilt from the store on every menu opening.
+        while (anchorsItem.DropDownItems.Count > 2)
+            anchorsItem.DropDownItems.RemoveAt(2);
+
+        foreach (var anchor in _positions.Anchors)
+        {
+            string anchorId = anchor.Id;
+            string anchorName = string.IsNullOrWhiteSpace(anchor.Name) ? anchorId : anchor.Name;
+            double anchorX = anchor.X;
+            double anchorY = anchor.Y;
+
+            anchorsItem.DropDownItems.Add(new ToolStripMenuItem(anchorName, null,
+                (_, _) => _workspaces.JumpToPoint(anchorName, anchorX, anchorY)));
+            anchorsItem.DropDownItems.Add(new ToolStripMenuItem("Remove " + anchorName, null,
+                (_, _) =>
+                {
+                    _positions.SetAnchors(_positions.Anchors.Where(a => a.Id != anchorId).ToList());
+                    Log($"anchors: removed '{anchorName}'");
+                }));
+        }
+    }
+
     // ==================== workspace scenes (step 22) ====================
 
     private void OnSaveScene(object? sender, EventArgs e)
     {
-        string? name = PromptSceneName();
+        string? name = PromptText("Save Scene", "Scene name:");
         if (string.IsNullOrWhiteSpace(name)) return;
         _sceneService.Capture(name!);
         Log($"scene '{name}' saved");
@@ -783,14 +832,14 @@ internal sealed class TrayApp : ApplicationContext
     }
 
     /// <summary>
-    /// Small modal prompt for a scene name — WinForms glue, kept out of the
-    /// tests like the rest of the menu construction.
+    /// Small modal text prompt (scene name, anchor name) — WinForms glue,
+    /// kept out of the tests like the rest of the menu construction.
     /// </summary>
-    private static string? PromptSceneName()
+    private static string? PromptText(string title, string labelText)
     {
         using var dialog = new Form
         {
-            Text = "Save Scene",
+            Text = title,
             FormBorderStyle = FormBorderStyle.FixedDialog,
             StartPosition = FormStartPosition.CenterScreen,
             ClientSize = new Size(300, 100),
@@ -798,7 +847,7 @@ internal sealed class TrayApp : ApplicationContext
             MaximizeBox = false,
             ShowInTaskbar = false,
         };
-        var label = new Label { Text = "Scene name:", AutoSize = true, Location = new Point(10, 12) };
+        var label = new Label { Text = labelText, AutoSize = true, Location = new Point(10, 12) };
         var box = new TextBox { Location = new Point(10, 32), Width = 280 };
         var ok = new Button { Text = "Save", DialogResult = DialogResult.OK, Location = new Point(120, 62) };
         var cancel = new Button { Text = "Cancel", DialogResult = DialogResult.Cancel, Location = new Point(210, 62) };
