@@ -7,27 +7,30 @@ using System.Runtime.InteropServices;
 namespace CanvasDesktop;
 
 /// <summary>
-/// Experimental Window Shade wiring (step 21): shades a window by clipping
-/// its region to the top strip (ShadeStripHeightPx) WITHOUT resizing it, and
-/// floats a compact plate over the strip with the title, icon and an expand
-/// button. All region writes go through <see cref="WindowManager"/> — the
-/// single region owner — so greedy draw's off-screen empty clip and the
-/// shade strip never clobber each other.
+/// Window Shade wiring (step 21): shades a window by really resizing it to
+/// the top strip (ShadeStripHeightPx) — the canvas world rect follows the
+/// strip, so reprojection, minimap and overview all agree — and floats a
+/// compact plate over it with the title, icon and an expand button.
 ///
-/// Honest risks (spec): Electron/WinUI3/UWP/browser windows often refuse to
-/// paint below their own minimum, so a shaded one may look wrong; and a hard
-/// process crash can leave strip regions behind — the tray "Refresh"
-/// recovery clears every region in the system, which is the documented
-/// way out.
+/// The old implementation clipped the window region (SetWindowRgn) instead
+/// of resizing; windows that refuse or mis-render region clips showed the
+/// full-size window under the plate (the user's broken-shade screenshots).
+/// Resizing touches no regions at all, so that artifact class is gone. An
+/// app that clamps the resize to its own minimum size is detected (the
+/// window comes back taller than the strip) and the shade is refused
+/// cleanly instead of leaving that broken look behind.
 ///
-/// Emergency restores, per spec: Dispose, Reset (inside WindowManager),
-/// Maximized, PinnedToScreen, WindowDestroyed, gaining focus, the flag
-/// going off, and the tray "Expand All Strips" item.
+/// Emergency restores, per spec: Dispose, Maximized, PinnedToScreen,
+/// WindowDestroyed, gaining focus, the flag going off, and the tray
+/// "Expand All Strips" item.
 /// </summary>
 internal sealed class WindowShadeService : IDisposable
 {
+    // SWP_NOZORDER | SWP_NOACTIVATE: shade/expand must not restack or
+    // activate the window — the plate is non-activating on purpose.
+    private const uint ShadeResizeFlags = 0x0004u | 0x0010u;
+
     private readonly Canvas _canvas;
-    private readonly WindowManager _wm;
     private readonly IWindowApi _api;
     private readonly IInputRouter _input;
     private readonly IAppConfig _config;
@@ -35,19 +38,19 @@ internal sealed class WindowShadeService : IDisposable
 
     private readonly WindowShadeState _state = new();
     private readonly Dictionary<IntPtr, ShadeStripOverlay> _strips = new();
+    private readonly Dictionary<IntPtr, (double X, double Y, double W, double H)> _savedWorld = new();
     private readonly Func<IntPtr, ShadeStripOverlay?> _createStrip;
     private readonly Dictionary<uint, Bitmap?> _iconCacheByPid = new();
     private readonly Action<string>? _log;
     private bool _disposed;
 
     public WindowShadeService(
-        Canvas canvas, WindowManager wm, IWindowApi api, IInputRouter input,
+        Canvas canvas, IWindowApi api, IInputRouter input,
         IAppConfig config, TrackedWindowMetadata? metadata = null,
         Func<IntPtr, ShadeStripOverlay?>? createStrip = null,
         Action<string>? log = null)
     {
         _canvas = canvas;
-        _wm = wm;
         _api = api;
         _input = input;
         _config = config;
@@ -98,7 +101,14 @@ internal sealed class WindowShadeService : IDisposable
             Expand(hWnd);
             return false;
         }
-        return nowShaded && ApplyShade(hWnd);
+        if (nowShaded && !ApplyShade(hWnd))
+        {
+            // Refused (app clamped the resize, window vanished from canvas):
+            // the registry must not remember a shade that never happened.
+            _state.Unshade(hWnd);
+            return false;
+        }
+        return nowShaded;
     }
 
     /// <summary>Expands every shaded window (tray "Expand All Strips", flag off).</summary>
@@ -111,10 +121,7 @@ internal sealed class WindowShadeService : IDisposable
     private void ExpandAllCore()
     {
         foreach (IntPtr hWnd in _state.ExpandAll())
-        {
-            _wm.UnshadeWindow(hWnd);
-            HideStrip(hWnd);
-        }
+            Expand(hWnd);
     }
 
     public void Dispose()
@@ -148,17 +155,26 @@ internal sealed class WindowShadeService : IDisposable
     private bool ApplyShade(IntPtr hWnd)
     {
         int height = _state.StripHeightOf(hWnd);
-        if (!_wm.ShadeWindow(hWnd, height))
+        if (!_canvas.Windows.TryGetValue(hWnd, out var world)) return false;
+        var (sx, sy) = _canvas.WorldToScreen(world.X, world.Y);
+        var (sw, sh) = _canvas.WorldToScreenSize(world.W, world.H);
+
+        _api.SetWindowPosition(hWnd, sx, sy, sw, height, ShadeResizeFlags);
+        var (_, _, _, actualH) = _api.GetWindowRect(hWnd);
+        if (actualH != height)
         {
-            // SetWindowRgn rejected the strip: the window would keep painting
-            // full-size under the plate — a broken shade look. Refuse cleanly
-            // and say so in the log instead of leaving it half-shaded.
-            _state.Unshade(hWnd);
-            _wm.UnshadeWindow(hWnd);
-            HideStrip(hWnd);
-            _log?.Invoke($"shade: window {hWnd} rejected the strip region — shade refused");
+            // The app clamped the resize to its own minimum: the window would
+            // stay taller than the plate and poke out under it — exactly the
+            // broken look the old region clip produced. Undo and refuse.
+            _api.SetWindowPosition(hWnd, sx, sy, sw, sh, ShadeResizeFlags);
+            _log?.Invoke($"shade: window {hWnd} clamped to {actualH}px (strip {height}px) — shade refused");
             return false;
         }
+
+        _savedWorld[hWnd] = (world.X, world.Y, world.W, world.H);
+        var (ww, wh) = _canvas.ScreenToWorldSize(sw, height);
+        _canvas.SetWindow(hWnd, world.X, world.Y, ww, wh);
+
         var strip = GetOrCreateStrip(hWnd);
         if (strip is null) return true;
         strip.SetContent(_api.GetWindowTitle(hWnd), GetIcon(hWnd));
@@ -170,9 +186,15 @@ internal sealed class WindowShadeService : IDisposable
     private void Expand(IntPtr hWnd)
     {
         // The registry is authoritative for IsShaded: every expansion path
-        // (button, protection, toggle) must clear it, not just the region.
+        // (button, protection, toggle) must clear it, not just the geometry.
         _state.Unshade(hWnd);
-        _wm.UnshadeWindow(hWnd);
+        if (_savedWorld.Remove(hWnd, out var saved))
+        {
+            _canvas.SetWindow(hWnd, saved.X, saved.Y, saved.W, saved.H);
+            var (sx, sy) = _canvas.WorldToScreen(saved.X, saved.Y);
+            var (sw, sh) = _canvas.WorldToScreenSize(saved.W, saved.H);
+            _api.SetWindowPosition(hWnd, sx, sy, sw, sh, ShadeResizeFlags);
+        }
         HideStrip(hWnd);
     }
 
@@ -190,7 +212,7 @@ internal sealed class WindowShadeService : IDisposable
     {
         if (!_strips.TryGetValue(hWnd, out var strip)) return;
         int height = Math.Max(1, _state.StripHeightOf(hWnd));
-        if (!_canvas.HasWindow(hWnd) || !_wm.IsShadedWindow(hWnd))
+        if (!_canvas.HasWindow(hWnd))
         {
             if (strip.Visible) strip.Hide();
             return;
@@ -208,11 +230,10 @@ internal sealed class WindowShadeService : IDisposable
     private void OnWindowDestroyed(IntPtr hWnd)
     {
         if (_disposed || hWnd == IntPtr.Zero) return;
-        // PruneDead/PruneShaded take an ALIVE predicate: everything for which
-        // it returns false is dead and gets dropped. The dead window is hWnd.
+        // PruneDead takes an ALIVE predicate: everything for which it returns
+        // false is dead and gets dropped. The dead window is hWnd.
         foreach (IntPtr dead in _state.PruneDead(h => h != hWnd))
             HideStrip(dead);
-        _wm.PruneShaded(h => h != hWnd);
     }
 
     // Protection: a shaded window that gets maximized or pinned can no longer

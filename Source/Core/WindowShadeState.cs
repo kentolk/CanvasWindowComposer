@@ -4,10 +4,11 @@ using System.Collections.Generic;
 namespace CanvasDesktop;
 
 /// <summary>
-/// Who owns the window region right now (step 21). Both GreedyDraw (empty
-/// region for off-screen windows) and the Window Shade (top-strip region)
-/// write SetWindowRgn, so one decision table resolves the conflict instead
-/// of two services racing each other.
+/// Who owns the window region right now (step 21). Legacy table from the
+/// region-clip shade era: the Window Shade now really resizes the window
+/// and touches no regions, so only GreedyDraw (empty region for off-screen
+/// windows) writes SetWindowRgn. Kept because the pure rules are still
+/// tested; no production code calls ResolveRegionOwner anymore.
 /// </summary>
 internal enum ShadeRegionOwner
 {
@@ -51,8 +52,8 @@ internal static class WindowShadePolicy
 /// <summary>
 /// Pure registry of currently shaded windows (step 21): hWnd → strip height.
 /// Invariants: a window is shaded or not, strip heights are positive,
-/// ExpandAll hands back exactly what it cleared. Applying the regions is the
-/// service's job, through WindowManager as the single region owner.
+/// ExpandAll hands back exactly what it cleared. Applying the resize is the
+/// service's job — it also unshades the registry when a resize is refused.
 /// </summary>
 internal sealed class WindowShadeState
 {

@@ -98,9 +98,9 @@ internal sealed class TrayApp : ApplicationContext
         _tabStrip = new TabStripOverlay();
         _tabStack = new TabStackService(_canvas, _wm, winApi, _input, _config,
             strip: _tabStrip, activate: hWnd => PInvoke.SetForegroundWindow((HWND)hWnd));
-        // Window Shade (step 21, experimental): regions stay owned by the
-        // window manager, so the shade strip and greedy draw never fight.
-        _shade = new WindowShadeService(_canvas, _wm, winApi, _input, _config, windowMetadata, log: Log);
+        // Window Shade (step 21): shade really resizes the window to the strip
+        // and the canvas world rect follows — no regions involved at all.
+        _shade = new WindowShadeService(_canvas, winApi, _input, _config, windowMetadata, log: Log);
         // Audio highlight (step 17): the session monitor and the highlight
         // service exist before the overview and the minimap because both of
         // those consume the service; EcoQoS consumes the raw monitor.
@@ -934,8 +934,7 @@ internal sealed class TrayApp : ApplicationContext
         SafeShutdown("portal", () => _portal.Dispose());
         SafeShutdown("tabStack", () => _tabStack.Dispose());
         SafeShutdown("tabStrip", () => _tabStrip.Dispose());
-        // Shade dies next: its guaranteed ExpandAll still needs the window
-        // manager alive to clear the regions.
+        // Shade dies next: its guaranteed ExpandAll restores every window size.
         SafeShutdown("shade", () => _shade.Dispose());
         SafeShutdown("gestures", () => _gestures.Dispose());
         SafeShutdown("foreground", () => _foreground.Dispose());

@@ -110,6 +110,9 @@ internal sealed class FakeWindowApi : IWindowApi
     private const uint SWP_NOSIZE = 0x0001;
     private const uint SWP_NOMOVE = 0x0002;
 
+    /// <summary>Test hook: minimum window height a fake app clamps resizes to.</summary>
+    public int MinResizeHeightPx = 0;
+
     public void SetWindowPosition(IntPtr hWnd, int x, int y, int w, int h, uint flags)
     {
         SetPositionCalls.Add((hWnd, x, y, w, h, flags));
@@ -118,7 +121,13 @@ internal sealed class FakeWindowApi : IWindowApi
             // Honour SWP_NOMOVE / SWP_NOSIZE the way Win32 does, so callers that
             // pass a rect but suppress half of it are modelled faithfully.
             if ((flags & SWP_NOMOVE) == 0) { win.X = x; win.Y = y; }
-            if ((flags & SWP_NOSIZE) == 0) { win.W = w; win.H = h; }
+            if ((flags & SWP_NOSIZE) == 0)
+            {
+                win.W = w;
+                // Apps with a minimum size clamp SetWindowPos (WM_GETMINMAXINFO);
+                // the shade refusal test models that.
+                win.H = MinResizeHeightPx > 0 && h > 0 ? Math.Max(h, MinResizeHeightPx) : h;
+            }
         }
     }
 
@@ -148,17 +157,6 @@ internal sealed class FakeWindowApi : IWindowApi
 
     public void UnclipWindow(IntPtr hWnd) => ClippedWindows.Remove(hWnd);
 
-    /// <summary>Every strip-clip request, in order (step 21 Window Shade).</summary>
-    public readonly List<(IntPtr hWnd, int w, int h)> ShadeRegionCalls = new();
-
-    /// <summary>hWnds whose strip clip SetWindowRgn should refuse (tests).</summary>
-    public readonly HashSet<IntPtr> RejectStripClip = new();
-
-    public bool ClipToTopStrip(IntPtr hWnd, int w, int h)
-    {
-        ShadeRegionCalls.Add((hWnd, w, h));
-        return !RejectStripClip.Contains(hWnd);
-    }
 
     /// <summary>Current per-window opacity; alpha=255 removes the entry (restore semantics).</summary>
     public readonly Dictionary<IntPtr, byte> Opacities = new();

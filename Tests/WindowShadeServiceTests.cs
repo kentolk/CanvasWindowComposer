@@ -11,7 +11,6 @@ public sealed class WindowShadeServiceTests : IDisposable
     private readonly FakeInputRouter _input = new();
     private readonly FakeAppConfig _config = new();
     private readonly FakeClock _clock = new();
-    private readonly WindowManager _wm;
     private readonly WindowShadeService _service;
     private readonly List<string> _log = new();
     private int _nextHandle = 60;
@@ -20,17 +19,15 @@ public sealed class WindowShadeServiceTests : IDisposable
     {
         _config.EnableWindowShade = true;
         _config.ShadeStripHeightPx = 34;
-        _wm = new WindowManager(_canvas, _api, _config, _input, _clock, useAsyncProjection: false);
         // Headless: the plate overlay is UI (manual check), tests cover the
-        // region bookkeeping only — same spirit as TabStack's strip:null.
-        _service = new WindowShadeService(_canvas, _wm, _api, _input, _config,
+        // geometry bookkeeping only — same spirit as TabStack's strip:null.
+        _service = new WindowShadeService(_canvas, _api, _input, _config,
             createStrip: _ => null, log: s => _log.Add(s));
     }
 
     public void Dispose()
     {
         _service.Dispose();
-        _wm.Dispose();
     }
 
     private IntPtr AddWindow(int x, int y, int w = 200, int h = 200, string title = "Test")
@@ -42,7 +39,7 @@ public sealed class WindowShadeServiceTests : IDisposable
     }
 
     [Fact]
-    public void ToggleShade_ClipsTheWindowToTheTopStrip_WithoutResizing()
+    public void ToggleShade_ResizesTheWindowToTheStrip_AndTheCanvasFollows()
     {
         IntPtr hWnd = AddWindow(100, 100, w: 400, h: 300);
 
@@ -50,30 +47,32 @@ public sealed class WindowShadeServiceTests : IDisposable
 
         Assert.True(nowShaded);
         Assert.True(_service.State.IsShaded(hWnd));
-        Assert.True(_wm.IsShadedWindow(hWnd));
-        Assert.Contains((hWnd, 400, 34), _api.ShadeRegionCalls);
-        // The window keeps its full size — only the visible band changes.
+        // The window really is the strip now — nothing can paint below it.
         var (x, y, w, h) = _api.GetWindowRect(hWnd);
-        Assert.Equal((100, 100, 400, 300), (x, y, w, h));
+        Assert.Equal((100, 100, 400, 34), (x, y, w, h));
+        var world = _canvas.Windows[hWnd];
+        Assert.Equal(400d, world.W);
+        Assert.Equal(34d, world.H);
     }
 
     [Fact]
-    public void RejectedStripRegion_RefusesTheShadeAndLogsIt()
+    public void ClampedResize_RefusesTheShadeAndLogsIt()
     {
-        // Some windows refuse SetWindowRgn; shading them anyway would leave a
-        // full-size window under the plate — the broken look the user reports.
+        // An app with a minimum size clamps SetWindowPos; the window would
+        // stay taller than the plate and poke out under it — refuse cleanly.
         IntPtr hWnd = AddWindow(0, 0);
-        _api.RejectStripClip.Add(hWnd);
+        _api.MinResizeHeightPx = 200;
 
         Assert.False(_service.ToggleShade(hWnd));
 
         Assert.False(_service.State.IsShaded(hWnd));
-        Assert.False(_wm.IsShadedWindow(hWnd));
-        Assert.Contains(_log, s => s.Contains("rejected the strip region"));
+        var (_, _, _, h) = _api.GetWindowRect(hWnd);
+        Assert.Equal(200, h);
+        Assert.Contains(_log, s => s.Contains("shade refused"));
     }
 
     [Fact]
-    public void ToggleShade_Twice_ExpandsBackToTheOriginalRegion()
+    public void ToggleShade_Twice_RestoresTheOriginalSize()
     {
         IntPtr hWnd = AddWindow(0, 0);
         _service.ToggleShade(hWnd);
@@ -81,8 +80,9 @@ public sealed class WindowShadeServiceTests : IDisposable
         Assert.False(_service.ToggleShade(hWnd));
 
         Assert.False(_service.State.IsShaded(hWnd));
-        Assert.False(_wm.IsShadedWindow(hWnd));
-        Assert.Single(_api.ShadeRegionCalls); // only the first toggle clipped
+        var (_, _, w, h) = _api.GetWindowRect(hWnd);
+        Assert.Equal((200, 200), (w, h));
+        Assert.Equal(200d, _canvas.Windows[hWnd].H);
     }
 
     [Fact]
@@ -94,7 +94,7 @@ public sealed class WindowShadeServiceTests : IDisposable
         Assert.False(_service.ToggleShade(hWnd));
 
         Assert.Equal(0, _service.State.Count);
-        Assert.Empty(_api.ShadeRegionCalls);
+        Assert.Equal((0, 0, 200, 200), _api.GetWindowRect(hWnd));
     }
 
     [Fact]
@@ -126,7 +126,7 @@ public sealed class WindowShadeServiceTests : IDisposable
         _canvas.MaximizeWindow(hWnd);
 
         Assert.False(_service.State.IsShaded(hWnd));
-        Assert.False(_wm.IsShadedWindow(hWnd));
+        Assert.Equal(200, _api.GetWindowRect(hWnd).h);
     }
 
     [Fact]
@@ -138,7 +138,7 @@ public sealed class WindowShadeServiceTests : IDisposable
         _canvas.SetPinnedToScreen(hWnd, true);
 
         Assert.False(_service.State.IsShaded(hWnd));
-        Assert.False(_wm.IsShadedWindow(hWnd));
+        Assert.Equal(200, _api.GetWindowRect(hWnd).h);
     }
 
     [Fact]
@@ -150,7 +150,7 @@ public sealed class WindowShadeServiceTests : IDisposable
         _input.RaiseWindowFocused(hWnd);
 
         Assert.False(_service.State.IsShaded(hWnd));
-        Assert.False(_wm.IsShadedWindow(hWnd));
+        Assert.Equal(200, _api.GetWindowRect(hWnd).h);
     }
 
     [Fact]
@@ -162,7 +162,6 @@ public sealed class WindowShadeServiceTests : IDisposable
         _input.RaiseWindowDestroyed(hWnd);
 
         Assert.False(_service.State.IsShaded(hWnd));
-        Assert.False(_wm.IsShadedWindow(hWnd));
     }
 
     [Fact]
@@ -177,8 +176,8 @@ public sealed class WindowShadeServiceTests : IDisposable
         _config.RaiseChanged();
 
         Assert.Equal(0, _service.State.Count);
-        Assert.False(_wm.IsShadedWindow(a));
-        Assert.False(_wm.IsShadedWindow(b));
+        Assert.Equal(200, _api.GetWindowRect(a).h);
+        Assert.Equal(200, _api.GetWindowRect(b).h);
     }
 
     [Fact]
@@ -190,7 +189,7 @@ public sealed class WindowShadeServiceTests : IDisposable
         _service.Dispose();
 
         Assert.Equal(0, _service.State.Count);
-        Assert.False(_wm.IsShadedWindow(hWnd));
+        Assert.Equal(200, _api.GetWindowRect(hWnd).h);
     }
 
     [Fact]

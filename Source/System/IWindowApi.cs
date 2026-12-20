@@ -109,16 +109,6 @@ internal interface IWindowApi
 
     void UnclipWindow(IntPtr hWnd);
 
-    /// <summary>
-    /// Clips the window to its top strip (step 21 Window Shade): the region
-    /// becomes the rectangle (0, 0, width, height) in window coordinates, so
-    /// only the top <paramref name="height"/> pixels stay visible while the
-    /// window keeps its real size. WindowManager owns region writes so the
-    /// greedy-draw empty clip and this strip clip never clobber each other.
-    /// False when SetWindowRgn rejects the clip — the window keeps painting
-    /// full-size and the caller backs the shade out.
-    /// </summary>
-    bool ClipToTopStrip(IntPtr hWnd, int width, int height);
 
     /// <summary>
     /// Sets whole-window opacity. alpha=255 restores the window's original
