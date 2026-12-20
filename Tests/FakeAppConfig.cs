@@ -49,7 +49,6 @@ internal sealed class FakeAppConfig : IAppConfig
     public string WallpaperImagePath { get; set; } = "";
     public bool WallpaperMirrorTile { get; set; }
     public string WallpaperShaderPath { get; set; } = "";
-    public double ZoomClickThreshold { get; set; } = 0.5;
     public double UnfocusedOpacity { get; set; } = 1.0;
     public bool FocusFollowsMouse { get; set; }
 

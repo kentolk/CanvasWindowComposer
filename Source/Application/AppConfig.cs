@@ -365,13 +365,6 @@ internal interface IAppConfig
     string WallpaperShaderPath { get; }
 
     /// <summary>
-    /// Overview zoom level below which a stationary left-click on a window
-    /// zooms the camera to 1.0 centred on it (drags are unaffected at any
-    /// zoom). Persisted as ZoomClickThreshold=; default 0.5.
-    /// </summary>
-    double ZoomClickThreshold { get; }
-
-    /// <summary>
     /// Layered alpha for non-foreground windows (step 9.1). 1.0 (default) =
     /// off; values are clamped to [0.1, 1.0] like a window rule's Opacity.
     /// Pinned/screen-fixed, maximized and rule-opacity windows are always
@@ -459,7 +452,6 @@ internal sealed class AppConfig : IAppConfig, IDisposable
     public string WallpaperImagePath { get; private set; } = "";
     public bool WallpaperMirrorTile { get; private set; }
     public string WallpaperShaderPath { get; private set; } = "";
-    public double ZoomClickThreshold { get; private set; } = 0.5;
     public double UnfocusedOpacity { get; private set; } = 1.0;
     public bool FocusFollowsMouse { get; private set; }
 
@@ -550,7 +542,6 @@ internal sealed class AppConfig : IAppConfig, IDisposable
         WallpaperImagePath = values.TryGetValue("WallpaperImagePath", out string? imgPath) ? imgPath.Trim() : "";
         WallpaperMirrorTile = GetBool(values, "WallpaperMirrorTile", defaultValue: false);
         WallpaperShaderPath = values.TryGetValue("WallpaperShaderPath", out string? shaderPath) ? shaderPath.Trim() : "";
-        ZoomClickThreshold = GetDouble(values, "ZoomClickThreshold", defaultValue: 0.5);
         UnfocusedOpacity = Math.Clamp(GetDouble(values, "UnfocusedOpacity", defaultValue: 1.0), 0.1, 1.0);
         FocusFollowsMouse = GetBool(values, "FocusFollowsMouse", defaultValue: false);
 
@@ -983,11 +974,6 @@ EnableHoldAndDive=true
 ; (WallpaperShaderPath - a user HLSL pixel shader, entry point PSMain).
 ; Anything unrecognised falls back to 'dot_grid'.
 ;WallpaperMode=dot_grid
-
-; Overview click-to-zoom threshold: a stationary left-click on an overview
-; window while the camera zoom is below this value zooms to 1.0 centred on
-; the window (drags are unaffected at any zoom). Unparseable falls back 0.5.
-;ZoomClickThreshold=0.5
 
 ; Non-foreground window alpha: 1.0 (default) = off, e.g. 0.85 dims every
 ; unfocused window. Clamped to [0.1, 1.0]. Pinned/screen-fixed, maximized

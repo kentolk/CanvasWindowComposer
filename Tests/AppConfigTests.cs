@@ -132,7 +132,6 @@ public class AppConfigTests
         Assert.Equal("", config.WallpaperImagePath);
         Assert.False(config.WallpaperMirrorTile);
         Assert.Equal("", config.WallpaperShaderPath);
-        Assert.Equal(0.5, config.ZoomClickThreshold);
         Assert.Equal(1.0, config.UnfocusedOpacity);
         Assert.False(config.FocusFollowsMouse);
         Assert.False(config.EnableEcoQos);
@@ -182,6 +181,8 @@ public class AppConfigTests
             "WallpaperImagePath=wallpapers\\bg.png",
             "WallpaperMirrorTile=true",
             "WallpaperShaderPath=shaders\\custom.hlsl",
+            // A retired key: an old config.ini still carrying it must parse
+            // without error, and the value must be ignored.
             "ZoomClickThreshold=0.25",
             "UnfocusedOpacity=0.85",
             "FocusFollowsMouse=true",
@@ -225,7 +226,6 @@ public class AppConfigTests
         Assert.Equal(@"wallpapers\bg.png", config.WallpaperImagePath);
         Assert.True(config.WallpaperMirrorTile);
         Assert.Equal(@"shaders\custom.hlsl", config.WallpaperShaderPath);
-        Assert.Equal(0.25, config.ZoomClickThreshold);
         Assert.Equal(0.85, config.UnfocusedOpacity);
         Assert.True(config.FocusFollowsMouse);
         Assert.True(config.EnableEcoQos);
@@ -461,16 +461,16 @@ public class AppConfigTests
         Assert.Equal("", config.WallpaperShaderPath);
     }
 
-    [Theory]
-    [InlineData("0.25", 0.25)]
-    [InlineData("  0.75  ", 0.75)]
-    [InlineData("garbage", 0.5)]
-    [InlineData("", 0.5)]
-    public void ApplyValues_ZoomClickThreshold_ParsesOrFallsBack(string raw, double expected)
+    [Fact]
+    public void ApplyValues_RetiredZoomClickThresholdKey_IsIgnoredAndHarmsNothing()
     {
+        // The key was retired with click-to-zoom (replaced by click-select).
+        // An old config.ini still carrying it must not break parsing or
+        // perturb neighbouring values.
         var config = new AppConfig();
-        config.ApplyValues(Parse($"ZoomClickThreshold={raw}"));
-        Assert.Equal(expected, config.ZoomClickThreshold);
+        config.ApplyValues(Parse("ZoomClickThreshold=garbage", "UnfocusedOpacity=0.7"));
+
+        Assert.Equal(0.7, config.UnfocusedOpacity);
     }
 
     [Theory]
