@@ -103,7 +103,7 @@ internal sealed class TrayApp : ApplicationContext
         // service exist before the overview and the minimap because both of
         // those consume the service; EcoQoS consumes the raw monitor.
         _audioMonitor = new AudioSessionMonitor(Log);
-        _audio = new AudioHighlightService(_canvas, winApi, _audioMonitor, _config, _clock);
+        _audio = new AudioHighlightService(_canvas, winApi, _audioMonitor, _config, _clock, Log);
         // Inactive tab-stack members stay out of the overview: only the visible
         // tab is selectable there (the parked ones keep rendering underneath).
         _overview = new OverviewManager(_canvas, _wm, winApi, _input, _config, _screens, windowMetadata, _suspend, positionsStore, _audio,

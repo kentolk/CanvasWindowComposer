@@ -21,6 +21,7 @@ internal sealed class AudioHighlightService : IDisposable
     private readonly IClock _clock;
     private readonly AudioHighlightTracker _tracker = new();
     private readonly Timer _timer;
+    private readonly Action<string>? _log;
 
     // Scratch + published set, both UI-thread only.
     private readonly HashSet<uint> _sounding = new();
@@ -32,13 +33,15 @@ internal sealed class AudioHighlightService : IDisposable
     public event Action? HighlightChanged;
 
     public AudioHighlightService(Canvas canvas, IWindowApi win32,
-        IAudioActivityProvider provider, IAppConfig config, IClock? clock = null)
+        IAudioActivityProvider provider, IAppConfig config, IClock? clock = null,
+        Action<string>? log = null)
     {
         _canvas = canvas;
         _win32 = win32;
         _provider = provider;
         _config = config;
         _clock = clock ?? SystemClock.Instance;
+        _log = log;
 
         _timer = new Timer { Interval = ClampInterval(config.AudioPollIntervalMs) };
         _timer.Tick += OnTimerTick;
@@ -89,6 +92,14 @@ internal sealed class AudioHighlightService : IDisposable
         }
 
         if (_next.SetEquals(_highlighted)) return;
+
+        // One line per transition while something sounds: sounding pids are
+        // listed even when no window lights, so "the pid has no canvas
+        // window" tells apart from "the hysteresis is still waiting" in the
+        // log — the chain has no other observable failure point.
+        if (_log != null && _sounding.Count > 0)
+            _log.Invoke($"audio-highlight: lit {_highlighted.Count}->{_next.Count} windows; " +
+                $"sounding=[{string.Join(",", _sounding)}] after-hysteresis=[{string.Join(",", _tracker.HighlightedPids)}]");
 
         _highlighted.Clear();
         foreach (IntPtr hWnd in _next)
