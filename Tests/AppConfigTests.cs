@@ -121,6 +121,9 @@ public class AppConfigTests
         // binding and needs no saved bookmark).
         Assert.True(config.EnableHoldToPeek);
         Assert.Equal(PeekController.DefaultHoldDelayMs, config.PeekHoldDelayMs);
+        // On by default: the mouse-lag-in-games report made auto-pause the
+        // expected behaviour in a fresh config.
+        Assert.True(config.EnableFullscreenInputPause);
         Assert.True(config.EnableIpc);
         Assert.Equal("off", config.RestoreWindowsMode);
         Assert.False(config.SuspendOnClose);
@@ -170,6 +173,7 @@ public class AppConfigTests
             "EnableHoldAndDive=true",
             "EnableHoldToPeek=true",
             "PeekHoldDelayMs=400",
+            "EnableFullscreenInputPause=false",
             "EnableIpc=false",
             "RestoreWindowsMode=relaunch",
             "SuspendOnClose=true",
@@ -212,6 +216,7 @@ public class AppConfigTests
         Assert.True(config.EnableHoldAndDive);
         Assert.True(config.EnableHoldToPeek);
         Assert.Equal(400, config.PeekHoldDelayMs);
+        Assert.False(config.EnableFullscreenInputPause);
         Assert.False(config.EnableIpc);
         Assert.Equal("relaunch", config.RestoreWindowsMode);
         Assert.True(config.SuspendOnClose);

@@ -36,6 +36,10 @@ internal sealed class MessageWindow : NativeWindow, IDisposable
     // Ctrl+Alt+PageDown cycles the tab of the focused window's tab stack
     // (step 13). Id 63: the roadmap range continues after the peek.
     private const int HOTKEY_TAB_CYCLE = 63;
+    // Ctrl+Alt+I toggles the game-mode input pause (manual half of the
+    // mouse-lag-in-games fix): releases the global hooks and the raw drain.
+    // Id 64: the roadmap range continues after the tab cycle.
+    private const int HOTKEY_INPUT_PAUSE = 64;
 
     // Working spaces, three families of five (slots 1-5), ids contiguous:
     // Shift+Alt+1-5 teleport the camera, Ctrl+Alt+1-5 moves the focused
@@ -81,6 +85,7 @@ internal sealed class MessageWindow : NativeWindow, IDisposable
     private const uint VK_DOWN = 0x28;
     private const uint VK_NEXT = 0x22;
     private const uint VK_G = 0x47;
+    private const uint VK_I = 0x49;
     private const uint VK_A = 0x41;
     private const uint VK_W = 0x57;
     private const uint VK_F1 = 0x70;
@@ -128,6 +133,9 @@ internal sealed class MessageWindow : NativeWindow, IDisposable
 
     private Action? _onTabCycleHotkey;
     private bool _tabCycleRegistered;
+
+    private Action? _onInputPauseHotkey;
+    private bool _inputPauseRegistered;
 
     private Action<NavDirection>? _onNudge;
     private bool _nudgeRegistered;
@@ -243,6 +251,21 @@ internal sealed class MessageWindow : NativeWindow, IDisposable
         const HOT_KEY_MODIFIERS modifiers =
             HOT_KEY_MODIFIERS.MOD_CONTROL | HOT_KEY_MODIFIERS.MOD_ALT | HOT_KEY_MODIFIERS.MOD_NOREPEAT;
         _tabCycleRegistered = ApplyHotkey(_tabCycleRegistered, onTabCycleHotkey != null, HOTKEY_TAB_CYCLE, modifiers, VK_NEXT);
+    }
+
+    /// <summary>
+    /// Point the Ctrl+Alt+I game-mode input-pause hotkey at the given callback.
+    /// A null callback releases it. Registered unconditionally: the pause is
+    /// the escape hatch for hook latency / anticheat conflicts, so the binding
+    /// must always exist. WM_HOTKEY delivery does not ride the LL hooks, so the
+    /// toggle keeps working while the input is suspended.
+    /// </summary>
+    public void RegisterInputPauseHandler(Action? onInputPauseHotkey)
+    {
+        _onInputPauseHotkey = onInputPauseHotkey;
+        const HOT_KEY_MODIFIERS modifiers =
+            HOT_KEY_MODIFIERS.MOD_CONTROL | HOT_KEY_MODIFIERS.MOD_ALT | HOT_KEY_MODIFIERS.MOD_NOREPEAT;
+        _inputPauseRegistered = ApplyHotkey(_inputPauseRegistered, onInputPauseHotkey != null, HOTKEY_INPUT_PAUSE, modifiers, VK_I);
     }
 
     /// <summary>
@@ -558,6 +581,9 @@ internal sealed class MessageWindow : NativeWindow, IDisposable
                 case HOTKEY_TAB_CYCLE:
                     _onTabCycleHotkey?.Invoke();
                     return;
+                case HOTKEY_INPUT_PAUSE:
+                    _onInputPauseHotkey?.Invoke();
+                    return;
                 case HOTKEY_NUDGE_LEFT:
                     _onNudge?.Invoke(NavDirection.Left);
                     return;
@@ -629,6 +655,8 @@ internal sealed class MessageWindow : NativeWindow, IDisposable
             PInvoke.UnregisterHotKey((HWND)Handle, HOTKEY_PEEK);
         if (_tabCycleRegistered)
             PInvoke.UnregisterHotKey((HWND)Handle, HOTKEY_TAB_CYCLE);
+        if (_inputPauseRegistered)
+            PInvoke.UnregisterHotKey((HWND)Handle, HOTKEY_INPUT_PAUSE);
         if (_nudgeRegistered)
             RegisterNudgeHandlers(null);
         RegisterBookmarkHandlers(null, null, null);

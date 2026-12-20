@@ -72,6 +72,17 @@ internal sealed class RawMouseInput : IDisposable
         set { _enabled = value; }
     }
 
+    // Game-mode pause (InputSuspensionCoordinator via Win32InputRouter):
+    // same drain semantics as Enabled but an independent flag, so the tray
+    // "Enabled" state and the suspension never clobber each other.
+    private volatile bool _suspended;
+
+    public bool Suspended
+    {
+        get { return _suspended; }
+        set { _suspended = value; }
+    }
+
 
     /// <summary>Ring buffer of parsed mouse events. Drained by the UI thread.</summary>
     public MouseEventRingBuffer Events { get; } = new(256);
@@ -345,7 +356,7 @@ internal sealed class RawMouseInput : IDisposable
 
     private void OnRawMouse(ref RAWMOUSE mouse, IntPtr hDevice, long ts)
     {
-        if (!_enabled)
+        if (!_enabled || _suspended)
         {
             // Disabled mid-drag (tray toggle, or a desktop switch). Close the
             // gesture out here on the polling thread rather than leaving

@@ -19,7 +19,7 @@ namespace CanvasDesktop;
 /// directly, accumulates pan deltas + drag-end + zoom flags, then fires
 /// <see cref="InputAvailable"/> so subscribers can drain via TryDrain*.
 /// </summary>
-internal sealed class Win32InputRouter : IInputRouter, IDisposable
+internal sealed class Win32InputRouter : IInputRouter, IInputPauseTarget, IDisposable
 {
     private readonly IAppConfig _config;
     private readonly RawMouseInput _mouse;
@@ -38,6 +38,9 @@ internal sealed class Win32InputRouter : IInputRouter, IDisposable
     // in a field so it stays GC-rooted while the native hook references it.
     private HOOKPROC? _middleBlockProc;
     private UnhookWindowsHookExSafeHandle? _middleBlockHandle;
+    // Last Enable/Disable wish from the consumer (overview); the suspension
+    // overrides the live hook without touching the wish.
+    private bool _middleBlockWanted;
 
     // Window-rule pass-through hooks (WH_MOUSE_LL + WH_KEYBOARD_LL). The
     // delegates are held in fields so they stay GC-rooted while the native
@@ -77,6 +80,11 @@ internal sealed class Win32InputRouter : IInputRouter, IDisposable
     public event Action<NavDirection>? SnapStopRequested;
 
     public event Action? EscPressed;
+
+    // Ctrl+Alt+I: the manual half of the game-mode input pause. Rides
+    // WM_HOTKEY, which does not go through the LL hooks, so it keeps working
+    // while the input is suspended.
+    public event Action? InputPauseHotkey;
 
     // ==================== Alt+LMB / Alt+RMB window gestures ====================
 
@@ -171,6 +179,7 @@ internal sealed class Win32InputRouter : IInputRouter, IDisposable
         // Portal hotkey is unconditional too: the feature has no config flag.
         _msgWindow.RegisterPortalHandler(() => PortalHotkey?.Invoke());
         _msgWindow.RegisterNudgeHandlers(direction => NudgeRequested?.Invoke(direction));
+        _msgWindow.RegisterInputPauseHandler(() => InputPauseHotkey?.Invoke());
         ApplyHotkeyConfig();
 
         config.Changed += OnConfigChanged;
@@ -308,6 +317,56 @@ internal sealed class Win32InputRouter : IInputRouter, IDisposable
         set { _mouse.Enabled = value; }
     }
 
+    // ==================== game-mode input pause (IInputPauseTarget) ====================
+
+    private volatile bool _suspended;
+
+    public bool InputSuspended => _suspended;
+
+    /// <summary>
+    /// Suspend or resume every global input intervention: the rule/gesture/
+    /// minimap LL hooks, the middle-button block and the raw mouse drain.
+    /// UI thread only (the hooks live on it). An in-flight gesture or a
+    /// Ctrl+Alt hold is closed / resynced at the boundary so no state is
+    /// left latched across the pause.
+    /// </summary>
+    public void SetInputSuspended(bool suspended)
+    {
+        if (_suspended == suspended) return;
+        _suspended = suspended;
+
+        if (suspended)
+        {
+            if (_gestureButton != GestureNone)
+            {
+                byte was = _gestureButton;
+                _gestureButton = GestureNone;
+                if (was == GestureMinimapLeft) MinimapDragEnded?.Invoke();
+                else WindowGestureEnded?.Invoke();
+            }
+            if (_ctrlAltHeld)
+            {
+                _ctrlAltHeld = false;
+                CtrlAltHoldChanged?.Invoke(false);
+            }
+            UninstallRuleHooks();
+            ApplyMiddleBlock();
+            _mouse.Suspended = true;
+        }
+        else
+        {
+            _mouse.Suspended = false;
+            InstallRuleHooks();
+            ApplyMiddleBlock();
+            bool held = IsModifierDown(VK_CONTROL) && IsModifierDown(VK_MENU);
+            if (held != _ctrlAltHeld)
+            {
+                _ctrlAltHeld = held;
+                CtrlAltHoldChanged?.Invoke(held);
+            }
+        }
+    }
+
     public void SetExtraPanSurfaces(IEnumerable<IntPtr> handles)
     {
         _mouse.SetExtraPanSurfaces(handles);
@@ -326,27 +385,44 @@ internal sealed class Win32InputRouter : IInputRouter, IDisposable
     /// </summary>
     public void EnableMiddleButtonBlock()
     {
-        if (_middleBlockHandle is { IsInvalid: false }) return;
-        _middleBlockProc = MiddleButtonHookCallback;
-        _middleBlockHandle = PInvoke.SetWindowsHookEx(
-            WINDOWS_HOOK_ID.WH_MOUSE_LL,
-            _middleBlockProc,
-            PInvoke.GetModuleHandle((string?)null),
-            0);
-        if (_middleBlockHandle.IsInvalid)
-        {
-            _middleBlockHandle.Dispose();
-            _middleBlockHandle = null;
-            _middleBlockProc = null;
-        }
+        _middleBlockWanted = true;
+        ApplyMiddleBlock();
     }
 
     public void DisableMiddleButtonBlock()
     {
-        if (_middleBlockHandle == null) return;
-        _middleBlockHandle.Dispose();
-        _middleBlockHandle = null;
-        _middleBlockProc = null;
+        _middleBlockWanted = false;
+        ApplyMiddleBlock();
+    }
+
+    private void ApplyMiddleBlock()
+    {
+        // The suspension releases the hook even while a consumer (overview)
+        // still wants it; resume re-applies from the remembered wish.
+        bool want = _middleBlockWanted && !_suspended;
+        if (want)
+        {
+            if (_middleBlockHandle is { IsInvalid: false }) return;
+            _middleBlockProc = MiddleButtonHookCallback;
+            _middleBlockHandle = PInvoke.SetWindowsHookEx(
+                WINDOWS_HOOK_ID.WH_MOUSE_LL,
+                _middleBlockProc,
+                PInvoke.GetModuleHandle((string?)null),
+                0);
+            if (_middleBlockHandle.IsInvalid)
+            {
+                _middleBlockHandle.Dispose();
+                _middleBlockHandle = null;
+                _middleBlockProc = null;
+            }
+        }
+        else
+        {
+            if (_middleBlockHandle == null) return;
+            _middleBlockHandle.Dispose();
+            _middleBlockHandle = null;
+            _middleBlockProc = null;
+        }
     }
 
     private LRESULT MiddleButtonHookCallback(int nCode, WPARAM wParam, LPARAM lParam)
@@ -364,6 +440,10 @@ internal sealed class Win32InputRouter : IInputRouter, IDisposable
 
     private void InstallRuleHooks()
     {
+        // Idempotent: resume after a suspension re-installs without leaking
+        // a second hook chain on top of the live one.
+        if (_ruleMouseHandle is { IsInvalid: false } || _ruleKeyHandle is { IsInvalid: false }) return;
+
         // Sync the hold tracker with whatever is already pressed at install,
         // so the first edge event after startup compares against reality.
         _ctrlAltHeld = IsModifierDown(VK_CONTROL) && IsModifierDown(VK_MENU);

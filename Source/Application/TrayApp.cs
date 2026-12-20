@@ -44,6 +44,7 @@ internal sealed class TrayApp : ApplicationContext
     private readonly TopologyProfileService _topology;
     private readonly CompanionLinkService _companion;
     private readonly AutoSuspendService _autoSuspend;
+    private readonly InputSuspensionCoordinator _inputPause;
     private readonly AudioSessionMonitor _audioMonitor;
     private readonly AudioHighlightService _audio;
     private readonly TrackedWindowMetadata _windowMetadata;
@@ -169,9 +170,25 @@ internal sealed class TrayApp : ApplicationContext
         // card and the launcher bring them back.
         _autoSuspend = new AutoSuspendService(_canvas, winApi, _screens, _config, _suspend,
             _clock, windowMetadata, rulesStore, _audioMonitor, log: Log);
+        // Game-mode input pause (user report: mouse lag / "capture" in EAC
+        // games, occasionally outside them too): the auto half releases the
+        // global input chain while a borderless-fullscreen game holds the
+        // foreground; the manual half is Ctrl+Alt+I / the tray item.
+        _inputPause = new InputSuspensionCoordinator(
+            _input,
+            new FullscreenDetector(
+                getRect: winApi.GetWindowRect,
+                getProcessId: winApi.GetWindowProcessId,
+                getClassName: GetWindowClassNameSafe,
+                isCanvasWindow: _canvas.HasWindow,
+                getMonitorBounds: () => _screens.AllBounds,
+                ownProcessId: (uint)Environment.ProcessId),
+            autoEnabled: () => _config.EnableFullscreenInputPause,
+            log: Log);
         _input.ToggleCursorPanHotkey += OnToggleCursorPan;
         _input.PortalHotkey += OnPortalHotkey;
         _input.PeekHotkey += OnPeekHotkey;
+        _input.InputPauseHotkey += OnToggleInputPause;
         // Startup-gated (EnableIpc): flipping the flag needs an app restart.
         // Step 25 wiring: window landing, layout toggles, pid resolution,
         // screenshot capture and rules reload all come from the live services;
@@ -252,6 +269,13 @@ internal sealed class TrayApp : ApplicationContext
         {
             Checked = _config.FollowFocusedWindows
         };
+        var pauseInputItem = new ToolStripMenuItem(
+            "Pause Input for Games (Ctrl+Alt+I)", null, (_, _) => OnToggleInputPause());
+        var autoPauseInputItem = new ToolStripMenuItem(
+            "Auto-Pause Input in Fullscreen Games", null, OnToggleAutoPauseInput)
+        {
+            Checked = _config.EnableFullscreenInputPause
+        };
         // The checkmarks of every config-backed toggle re-sync when the tray
         // menu opens (below): the flags also flip through IPC, the launcher and
         // config-file edits. Per-item DropDown.Opening resync was dead code —
@@ -297,6 +321,8 @@ internal sealed class TrayApp : ApplicationContext
         menu.Items.Add(arrangeGridItem);
         menu.Items.Add(autoGridItem);
         menu.Items.Add(followFocusItem);
+        menu.Items.Add(pauseInputItem);
+        menu.Items.Add(autoPauseInputItem);
         menu.Items.Add(audioHighlightItem);
         menu.Items.Add(ecoQosItem);
         menu.Items.Add(tabStacksItem);
@@ -313,6 +339,8 @@ internal sealed class TrayApp : ApplicationContext
             showScreenFixedItem.Checked = _config.ShowScreenFixedWindowsDuringPan;
             autoGridItem.Checked = _config.AutoGridNewWindows;
             followFocusItem.Checked = _config.FollowFocusedWindows;
+            pauseInputItem.Checked = _inputPause.ManualPause;
+            autoPauseInputItem.Checked = _config.EnableFullscreenInputPause;
             audioHighlightItem.Checked = _config.EnableAudioHighlight;
             ecoQosItem.Checked = _config.EnableEcoQos;
             tabStacksItem.Checked = _config.EnableTabStacks;
@@ -337,6 +365,41 @@ internal sealed class TrayApp : ApplicationContext
     private void OnBgTick(object? sender, EventArgs e)
     {
         _wm.Tick();
+        _inputPause.Tick();
+    }
+
+    /// <summary>
+    /// Ctrl+Alt+I / tray: the manual half of the game-mode input pause. The
+    /// HUD reports the effective state — the auto half can keep the pause on
+    /// after the manual one turns off while a game still holds the foreground.
+    /// </summary>
+    private void OnToggleInputPause()
+    {
+        _inputPause.ToggleManual();
+        bool suspended = _inputPause.ManualPause || _inputPause.AutoPause;
+        ShowHud(suspended
+            ? "Input pause: on — hooks released for games"
+            : "Input pause: off");
+    }
+
+    private void OnToggleAutoPauseInput(object? sender, EventArgs e)
+    {
+        bool enabled = !_config.EnableFullscreenInputPause;
+        _config.SetEnableFullscreenInputPause(enabled);
+
+        if (sender is ToolStripMenuItem item)
+            item.Checked = enabled;
+
+        Log($"Input auto-pause in fullscreen: {(enabled ? "enabled" : "disabled")} (user toggle)");
+    }
+
+    private static unsafe string? GetWindowClassNameSafe(IntPtr hWnd)
+    {
+        Span<char> buf = stackalloc char[256];
+        int len;
+        fixed (char* p = buf)
+            len = PInvoke.GetClassName((HWND)hWnd, new PWSTR(p), buf.Length);
+        return len <= 0 ? null : new string(buf[..len]);
     }
 
     private void OnToggle(object? sender, EventArgs e)
@@ -772,6 +835,7 @@ internal sealed class TrayApp : ApplicationContext
         _input.ToggleCursorPanHotkey -= OnToggleCursorPan;
         _input.PortalHotkey -= OnPortalHotkey;
         _input.PeekHotkey -= OnPeekHotkey;
+        _input.InputPauseHotkey -= OnToggleInputPause;
         SafeShutdown("edgePan", () => _edgePan.Dispose());
         SafeShutdown("focusFollow", () => _focusFollow.Dispose());
         // EcoQoS restore must happen while the Win32 api is untouched: every

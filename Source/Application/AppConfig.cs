@@ -124,6 +124,16 @@ internal interface IAppConfig
     int PeekHoldDelayMs { get; }
 
     /// <summary>
+    /// Game-mode auto-pause: while on, a fullscreen game window in the
+    /// foreground (borderless included — one covering a whole monitor)
+    /// releases the global input hooks and the raw mouse drain until the
+    /// game is gone; mouse lag inside EAC games was the trigger. The manual
+    /// half (Ctrl+Alt+I / tray) always exists. Default true; persisted as
+    /// EnableFullscreenInputPause= in config.ini.
+    /// </summary>
+    bool EnableFullscreenInputPause { get; }
+
+    /// <summary>
     /// EcoQoS (step 20): when on, a process whose EVERY tracked window has
     /// been off-screen for EcoQosDelaySec is throttled to EcoQoS execution
     /// speed. Protected: foreground, on-screen, pinned/Fixed-widget and
@@ -420,6 +430,7 @@ internal sealed class AppConfig : IAppConfig, IDisposable
     public bool EnableHoldAndDive { get; private set; }
     public bool EnableHoldToPeek { get; private set; }
     public int PeekHoldDelayMs { get; private set; } = PeekController.DefaultHoldDelayMs;
+    public bool EnableFullscreenInputPause { get; private set; } = true;
     public bool EnableEcoQos { get; private set; }
     public int EcoQosDelaySec { get; private set; } = 15;
     public bool EcoQosLowerPriority { get; private set; }
@@ -502,6 +513,7 @@ internal sealed class AppConfig : IAppConfig, IDisposable
         EnableHoldToPeek = GetBool(values, "EnableHoldToPeek", defaultValue: true);
         PeekHoldDelayMs = GetInt(values, "PeekHoldDelayMs",
             defaultValue: PeekController.DefaultHoldDelayMs, min: 50, max: 2000);
+        EnableFullscreenInputPause = GetBool(values, "EnableFullscreenInputPause", defaultValue: true);
         EnableEcoQos = GetBool(values, "EnableEcoQos", defaultValue: false);
         EcoQosDelaySec = GetInt(values, "EcoQosDelaySec",
             defaultValue: 15, min: 1, max: 3600);
@@ -676,6 +688,12 @@ internal sealed class AppConfig : IAppConfig, IDisposable
     {
         EnableTabStacks = value;
         WriteBool("EnableTabStacks", value);
+    }
+
+    public void SetEnableFullscreenInputPause(bool value)
+    {
+        EnableFullscreenInputPause = value;
+        WriteBool("EnableFullscreenInputPause", value);
     }
 
     public void SetMinimapHoldSeconds(int value)
@@ -854,6 +872,13 @@ EnableHoldAndDive=true
 ; Bookmarks: Alt+1..5 jumps to a saved bookmark, Alt+Shift+F1..F5 saves one.
 ;EnableHoldToPeek=true
 ;PeekHoldDelayMs=220
+
+; Game-mode input pause: while on, a fullscreen game window in the foreground
+; (borderless included — covering a whole monitor, taskbar area too) releases
+; the global input hooks and the raw mouse drain, so games with anti-cheat
+; (EAC) and the mouse chain see a clean input path; it returns when the game
+; is gone. The manual half is Ctrl+Alt+I / the tray item and always works.
+;EnableFullscreenInputPause=true
 
 ; EcoQoS (step 20): while on, a process whose every tracked window stays
 ; off-screen for EcoQosDelaySec is throttled to EcoQoS execution speed.

@@ -20,6 +20,7 @@ internal sealed class FakeAppConfig : IAppConfig
     public bool EnableHoldAndDive { get; set; }
     public bool EnableHoldToPeek { get; set; }
     public int PeekHoldDelayMs { get; set; } = PeekController.DefaultHoldDelayMs;
+    public bool EnableFullscreenInputPause { get; set; } = true;
     public bool EnableEcoQos { get; set; }
     public int EcoQosDelaySec { get; set; } = 15;
     public bool EcoQosLowerPriority { get; set; }
