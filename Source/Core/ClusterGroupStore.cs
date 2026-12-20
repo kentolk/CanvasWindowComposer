@@ -36,12 +36,6 @@ internal sealed class ClusterGroupDto
 /// </summary>
 internal sealed class ClusterGroupStore
 {
-    private static readonly JsonSerializerOptions SerializerOptions = new()
-    {
-        PropertyNameCaseInsensitive = true,
-        WriteIndented = true,
-    };
-
     private readonly string _filePath;
     private readonly List<ClusterGroup> _groups = new();
 
@@ -161,64 +155,39 @@ internal sealed class ClusterGroupStore
 
     public void Load()
     {
-        if (!File.Exists(_filePath))
-        {
-            _groups.Clear();
-            return;
-        }
+        var result = JsonFileIo.Load<List<ClusterGroupDto>>(_filePath, out var loaded);
+        if (result == JsonFileIo.LoadResult.Failed) return;
 
-        try
-        {
-            string json = File.ReadAllText(_filePath);
-            List<ClusterGroupDto>? loaded =
-                JsonSerializer.Deserialize<List<ClusterGroupDto>>(json, SerializerOptions);
-            _groups.Clear();
-            if (loaded is null) return;
+        _groups.Clear();
+        if (result != JsonFileIo.LoadResult.Parsed || loaded is null) return;
 
-            var seen = new HashSet<IntPtr>();
-            var usedIds = new HashSet<int>();
-            foreach (var dto in loaded.Where(d => d is not null))
-            {
-                // Explicit "Members": null in the JSON overwrites the array
-                // default with null — coalesce or the whole file kills startup.
-                var members = (dto!.Members ?? Array.Empty<long>())
-                    .Select(raw => (IntPtr)raw)
-                    .Where(h => h != IntPtr.Zero && seen.Add(h))
-                    .ToList();
-                if (members.Count < 2) continue;
+        var seen = new HashSet<IntPtr>();
+        var usedIds = new HashSet<int>();
+        foreach (var dto in loaded.Where(d => d is not null))
+        {
+            // Explicit "Members": null in the JSON overwrites the array
+            // default with null — coalesce or the whole file kills startup.
+            var members = (dto!.Members ?? Array.Empty<long>())
+                .Select(raw => (IntPtr)raw)
+                .Where(h => h != IntPtr.Zero && seen.Add(h))
+                .ToList();
+            if (members.Count < 2) continue;
 
-                int id = Math.Max(0, dto.Id);
-                while (!usedIds.Add(id)) id++;
-                var group = new ClusterGroup { Id = id };
-                group.Members.AddRange(members);
-                _groups.Add(group);
-            }
-        }
-        catch (JsonException)
-        {
-            // Malformed JSON: keep the last valid groups, do not crash.
-        }
-        catch (IOException)
-        {
-            // A transient file error must not take down the cluster flow.
+            int id = Math.Max(0, dto.Id);
+            while (!usedIds.Add(id)) id++;
+            var group = new ClusterGroup { Id = id };
+            group.Members.AddRange(members);
+            _groups.Add(group);
         }
     }
 
     public void Save()
     {
-        string? directory = Path.GetDirectoryName(_filePath);
-        if (!string.IsNullOrEmpty(directory))
-            Directory.CreateDirectory(directory);
-
-        // Atomic replace (SceneStore pattern): a crash mid-write leaves the
-        // previous groups intact.
         var dtos = _groups.Select(g => new ClusterGroupDto
         {
             Id = g.Id,
             Members = g.Members.Select(h => (long)h).ToArray(),
         }).ToArray();
-        string tempPath = _filePath + ".tmp";
-        File.WriteAllText(tempPath, JsonSerializer.Serialize(dtos, SerializerOptions));
-        File.Move(tempPath, _filePath, overwrite: true);
+        JsonFileIo.Save(_filePath, dtos);
     }
 }

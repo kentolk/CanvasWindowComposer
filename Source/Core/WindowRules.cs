@@ -242,12 +242,6 @@ internal static class WindowRuleMatcher
 /// </summary>
 internal sealed class WindowRulesStore
 {
-    private static readonly JsonSerializerOptions SerializerOptions = new()
-    {
-        PropertyNameCaseInsensitive = true,
-        WriteIndented = true,
-    };
-
     private readonly string _filePath;
     private List<WindowRule> _rules = new();
 
@@ -264,32 +258,15 @@ internal sealed class WindowRulesStore
 
     public void Load()
     {
-        if (!File.Exists(_filePath))
-        {
-            _rules = new List<WindowRule>();
-            return;
-        }
+        var result = JsonFileIo.Load<List<WindowRule>>(_filePath, out var loaded);
+        if (result == JsonFileIo.LoadResult.Failed) return;
 
-        try
-        {
-            string json = File.ReadAllText(_filePath);
-            _rules = JsonSerializer.Deserialize<List<WindowRule>>(json, SerializerOptions)
-                      ?? new List<WindowRule>();
-        }
-        catch (JsonException)
-        {
-            // Malformed JSON: keep the last valid rules, do not crash.
-        }
-        catch (IOException)
-        {
-            // A transient file error (AV scan, sync client holding the file)
-            // must not take down startup or a hot reload — same contract as
-            // the sibling stores.
-        }
+        _rules = result == JsonFileIo.LoadResult.Parsed
+            ? loaded ?? new List<WindowRule>()
+            : new List<WindowRule>();
     }
 
-    public void Save()
-    {
-        File.WriteAllText(_filePath, JsonSerializer.Serialize(_rules, SerializerOptions));
-    }
+    // Atomic like the sibling stores: a crash mid-write used to truncate
+    // window_rules.json, taking every rule with it.
+    public void Save() => JsonFileIo.Save(_filePath, _rules);
 }

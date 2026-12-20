@@ -46,12 +46,6 @@ internal sealed record WorkspaceScene(
 /// </summary>
 internal sealed class SceneStore
 {
-    private static readonly JsonSerializerOptions SerializerOptions = new()
-    {
-        PropertyNameCaseInsensitive = true,
-        WriteIndented = true,
-    };
-
     private readonly string _filePath;
     private readonly List<WorkspaceScene> _scenes = new();
 
@@ -66,44 +60,16 @@ internal sealed class SceneStore
 
     public void Load()
     {
-        if (!File.Exists(_filePath))
-        {
-            _scenes.Clear();
-            return;
-        }
+        var result = JsonFileIo.Load<List<WorkspaceScene>>(_filePath, out var loaded);
+        if (result == JsonFileIo.LoadResult.Failed) return;
 
-        try
-        {
-            string json = File.ReadAllText(_filePath);
-            List<WorkspaceScene>? loaded =
-                JsonSerializer.Deserialize<List<WorkspaceScene>>(json, SerializerOptions);
-            _scenes.Clear();
-            if (loaded is not null)
-                _scenes.AddRange(loaded.Where(s => s is not null &&
-                    !string.IsNullOrWhiteSpace(s.Name)));
-        }
-        catch (JsonException)
-        {
-            // Malformed JSON: keep the last valid scenes, do not crash.
-        }
-        catch (IOException)
-        {
-            // A transient file error must not take down the scene flow.
-        }
+        _scenes.Clear();
+        if (result == JsonFileIo.LoadResult.Parsed && loaded is not null)
+            _scenes.AddRange(loaded.Where(s => s is not null &&
+                !string.IsNullOrWhiteSpace(s.Name)));
     }
 
-    public void Save()
-    {
-        string? directory = Path.GetDirectoryName(_filePath);
-        if (!string.IsNullOrEmpty(directory))
-            Directory.CreateDirectory(directory);
-
-        // Atomic replace: write a sibling temp file, then MoveFileEx over the
-        // real path — a crash mid-write leaves the previous scenes intact.
-        string tempPath = _filePath + ".tmp";
-        File.WriteAllText(tempPath, JsonSerializer.Serialize(_scenes, SerializerOptions));
-        File.Move(tempPath, _filePath, overwrite: true);
-    }
+    public void Save() => JsonFileIo.Save(_filePath, _scenes);
 
     /// <summary>
     /// Records a scene and saves. An entry with the same name (case-folded)

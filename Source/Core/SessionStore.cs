@@ -17,12 +17,6 @@ namespace CanvasDesktop;
 /// </summary>
 internal sealed class SessionStore
 {
-    private static readonly JsonSerializerOptions SerializerOptions = new()
-    {
-        PropertyNameCaseInsensitive = true,
-        WriteIndented = true,
-    };
-
     private readonly string _filePath;
     private readonly List<SuspendedWindowEntry> _entries = new();
 
@@ -37,44 +31,16 @@ internal sealed class SessionStore
 
     public void Load()
     {
-        if (!File.Exists(_filePath))
-        {
-            _entries.Clear();
-            return;
-        }
+        var result = JsonFileIo.Load<List<SuspendedWindowEntry>>(_filePath, out var loaded);
+        if (result == JsonFileIo.LoadResult.Failed) return;
 
-        try
-        {
-            string json = File.ReadAllText(_filePath);
-            List<SuspendedWindowEntry>? loaded =
-                JsonSerializer.Deserialize<List<SuspendedWindowEntry>>(json, SerializerOptions);
-            _entries.Clear();
-            if (loaded is not null)
-                _entries.AddRange(loaded.Where(e => e is not null &&
-                    !string.IsNullOrWhiteSpace(e.ExePath)));
-        }
-        catch (JsonException)
-        {
-            // Malformed JSON: keep the last valid entries, do not crash.
-        }
-        catch (IOException)
-        {
-            // A transient file error must not take down the session flow.
-        }
+        _entries.Clear();
+        if (result == JsonFileIo.LoadResult.Parsed && loaded is not null)
+            _entries.AddRange(loaded.Where(e => e is not null &&
+                !string.IsNullOrWhiteSpace(e.ExePath)));
     }
 
-    public void Save()
-    {
-        string? directory = Path.GetDirectoryName(_filePath);
-        if (!string.IsNullOrEmpty(directory))
-            Directory.CreateDirectory(directory);
-
-        // Atomic replace: write a sibling temp file, then MoveFileEx over the
-        // real path — a crash mid-write leaves the previous session intact.
-        string tempPath = _filePath + ".tmp";
-        File.WriteAllText(tempPath, JsonSerializer.Serialize(_entries, SerializerOptions));
-        File.Move(tempPath, _filePath, overwrite: true);
-    }
+    public void Save() => JsonFileIo.Save(_filePath, _entries);
 
     /// <summary>
     /// Records a suspended window and saves. An entry with the same PID is

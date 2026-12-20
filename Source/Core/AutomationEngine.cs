@@ -295,12 +295,6 @@ internal sealed class AutomationEngine
 /// </summary>
 internal sealed class AutomationRulesStore
 {
-    private static readonly JsonSerializerOptions SerializerOptions = new()
-    {
-        PropertyNameCaseInsensitive = true,
-        WriteIndented = true,
-    };
-
     private readonly string _filePath;
     private List<AutomationRule> _rules = new();
 
@@ -318,26 +312,11 @@ internal sealed class AutomationRulesStore
 
     public void Load()
     {
-        if (!File.Exists(_filePath))
-        {
-            _rules = new List<AutomationRule>();
-            return;
-        }
+        var result = JsonFileIo.Load<List<AutomationRule>>(_filePath, out var loaded);
+        if (result == JsonFileIo.LoadResult.Failed) return;
 
-        try
-        {
-            string json = File.ReadAllText(_filePath);
-            _rules = JsonSerializer.Deserialize<List<AutomationRule>>(json, SerializerOptions)
-                      ?? new List<AutomationRule>();
-        }
-        catch (JsonException)
-        {
-            // Malformed JSON: keep the last valid rules, do not crash.
-        }
-        catch (IOException)
-        {
-            // A transient file error must not take down startup or a hot
-            // reload — same contract as the sibling stores.
-        }
+        _rules = result == JsonFileIo.LoadResult.Parsed
+            ? loaded ?? new List<AutomationRule>()
+            : new List<AutomationRule>();
     }
 }
