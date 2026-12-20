@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Imaging;
+using System.Linq;
 using System.Runtime.InteropServices;
 
 namespace CanvasDesktop;
@@ -204,7 +205,22 @@ internal sealed class TabStackService : IDisposable
     {
         if (_disposed || hWnd == IntPtr.Zero) return;
         if (!Store.RemoveMember(hWnd)) return;
+        PruneDeadIconCache();
         UpdateStrip();
+    }
+
+    /// <summary>
+    /// Drops icon-cache entries whose process is gone: Win32WindowApi reports
+    /// an empty exe for dead pids. Removal only — the strip may still display
+    /// the bitmap, and its finalizer releases the GDI handle.
+    /// </summary>
+    private void PruneDeadIconCache()
+    {
+        foreach (uint pid in _iconCacheByPid.Keys.ToArray())
+        {
+            if (_api.GetProcessInfo(pid).exe.Length > 0) continue;
+            _iconCacheByPid.Remove(pid);
+        }
     }
 
     private void OnCameraChanged() => UpdateStrip();
