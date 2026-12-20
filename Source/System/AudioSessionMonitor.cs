@@ -297,6 +297,10 @@ internal sealed class AudioSessionMonitor : IAudioActivityProvider, IDisposable
 
         uint deviceCount = 0;
         IMMDeviceCollection? devices = null;
+        // Loudest session peak seen in THIS poll, below or above the
+        // threshold — the heartbeat prints it so "too quiet to detect"
+        // is a number in the log, not a guess.
+        float maxPeak = 0f;
         try
         {
             int hr = _enumerator.EnumAudioEndpoints(DataFlowRender, DeviceStateActive, out devices);
@@ -339,7 +343,7 @@ internal sealed class AudioSessionMonitor : IAudioActivityProvider, IDisposable
                     if (sessions.GetCount(out int sessionCount) != 0) continue;
 
                     for (int s = 0; s < sessionCount; s++)
-                        TryCollectSoundingPid(sessions, s, peakThreshold, pids);
+                        TryCollectSoundingPid(sessions, s, peakThreshold, pids, ref maxPeak);
                 }
                 catch
                 {
@@ -370,7 +374,7 @@ internal sealed class AudioSessionMonitor : IAudioActivityProvider, IDisposable
             if (now - _lastHeartbeatTick >= HeartbeatIntervalMs)
             {
                 _lastHeartbeatTick = now;
-                _log.Invoke($"audio poll: dev={deviceCount} sounding={pids.Count} pids=[{string.Join(",", pids)}] thr={peakThreshold:F3}");
+                _log.Invoke($"audio poll: dev={deviceCount} sounding={pids.Count} pids=[{string.Join(",", pids)}] thr={peakThreshold:F3} maxPeak={maxPeak:F4}");
             }
         }
 
@@ -378,7 +382,8 @@ internal sealed class AudioSessionMonitor : IAudioActivityProvider, IDisposable
     }
 
     private static void TryCollectSoundingPid(
-        IAudioSessionEnumerator sessions, int index, double peakThreshold, List<uint> pids)
+        IAudioSessionEnumerator sessions, int index, double peakThreshold, List<uint> pids,
+        ref float maxPeak)
     {
         IAudioSessionControl? control = null;
         IAudioSessionControl2? control2 = null;
@@ -400,6 +405,7 @@ internal sealed class AudioSessionMonitor : IAudioActivityProvider, IDisposable
             if (meter == null) return;
 
             if (meter.GetPeakValue(out float peak) != 0) return;
+            if (peak > maxPeak) maxPeak = peak;
             if (peak <= peakThreshold) return;
 
             if (control2.GetProcessId(out uint pid) != 0 || pid == 0) return;
