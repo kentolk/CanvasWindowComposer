@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using Xunit;
 
 namespace CanvasDesktop.Tests;
@@ -12,6 +13,7 @@ public sealed class WindowShadeServiceTests : IDisposable
     private readonly FakeClock _clock = new();
     private readonly WindowManager _wm;
     private readonly WindowShadeService _service;
+    private readonly List<string> _log = new();
     private int _nextHandle = 60;
 
     public WindowShadeServiceTests()
@@ -22,7 +24,7 @@ public sealed class WindowShadeServiceTests : IDisposable
         // Headless: the plate overlay is UI (manual check), tests cover the
         // region bookkeeping only — same spirit as TabStack's strip:null.
         _service = new WindowShadeService(_canvas, _wm, _api, _input, _config,
-            createStrip: _ => null);
+            createStrip: _ => null, log: s => _log.Add(s));
     }
 
     public void Dispose()
@@ -53,6 +55,21 @@ public sealed class WindowShadeServiceTests : IDisposable
         // The window keeps its full size — only the visible band changes.
         var (x, y, w, h) = _api.GetWindowRect(hWnd);
         Assert.Equal((100, 100, 400, 300), (x, y, w, h));
+    }
+
+    [Fact]
+    public void RejectedStripRegion_RefusesTheShadeAndLogsIt()
+    {
+        // Some windows refuse SetWindowRgn; shading them anyway would leave a
+        // full-size window under the plate — the broken look the user reports.
+        IntPtr hWnd = AddWindow(0, 0);
+        _api.RejectStripClip.Add(hWnd);
+
+        Assert.False(_service.ToggleShade(hWnd));
+
+        Assert.False(_service.State.IsShaded(hWnd));
+        Assert.False(_wm.IsShadedWindow(hWnd));
+        Assert.Contains(_log, s => s.Contains("rejected the strip region"));
     }
 
     [Fact]

@@ -100,7 +100,7 @@ internal sealed class TrayApp : ApplicationContext
             strip: _tabStrip, activate: hWnd => PInvoke.SetForegroundWindow((HWND)hWnd));
         // Window Shade (step 21, experimental): regions stay owned by the
         // window manager, so the shade strip and greedy draw never fight.
-        _shade = new WindowShadeService(_canvas, _wm, winApi, _input, _config, windowMetadata);
+        _shade = new WindowShadeService(_canvas, _wm, winApi, _input, _config, windowMetadata, log: Log);
         // Audio highlight (step 17): the session monitor and the highlight
         // service exist before the overview and the minimap because both of
         // those consume the service; EcoQoS consumes the raw monitor.
@@ -183,7 +183,7 @@ internal sealed class TrayApp : ApplicationContext
                 getProcessId: winApi.GetWindowProcessId,
                 getClassName: GetWindowClassNameSafe,
                 isCanvasWindow: _canvas.HasWindow,
-                getMonitorBounds: () => _screens.AllBounds,
+                getPrimaryBounds: () => _screens.PrimaryBounds,
                 ownProcessId: (uint)Environment.ProcessId),
             autoEnabled: () => _config.EnableFullscreenInputPause,
             log: Log);

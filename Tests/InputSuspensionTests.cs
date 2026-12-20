@@ -24,9 +24,9 @@ public class InputSuspensionTests
         uint pid = OtherPid,
         string? className = "GameWindowClass",
         bool canvasTracked = false,
-        IReadOnlyList<ScreenRect>? monitors = null)
+        ScreenRect? primary = null)
     {
-        var mon = monitors ?? new[] { new ScreenRect(0, 0, 1920, 1080) };
+        var mon = primary ?? new ScreenRect(0, 0, 1920, 1080);
         return new FullscreenDetector(
             _ => rect,
             _ => pid,
@@ -67,15 +67,20 @@ public class InputSuspensionTests
     }
 
     [Fact]
-    public void WindowCoveringSecondaryMonitor_IsCandidate()
+    public void WindowCoveringASideMonitor_IsNotCandidate()
     {
-        var monitors = new[]
-        {
-            new ScreenRect(0, 0, 1920, 1080),
-            new ScreenRect(1920, 0, 1920, 1080),
-        };
-        var detector = MakeDetector(rect: (1920, 0, 1920, 1080), monitors: monitors);
-        Assert.True(detector.IsFullscreenCandidate(GameHwnd));
+        // Side monitors carry no taskbar, so any maximized window there covers
+        // the monitor whole — pausing on that would kill the canvas pan
+        // mid-work. Games run on the primary; Ctrl+Alt+I is the manual path.
+        var detector = MakeDetector(rect: (1920, 0, 1920, 1080));
+        Assert.False(detector.IsFullscreenCandidate(GameHwnd));
+    }
+
+    [Fact]
+    public void Describe_IncludesClassAndRect()
+    {
+        var detector = MakeDetector(rect: FullscreenRect);
+        Assert.Equal("class=GameWindowClass rect=0,0 1920x1080", detector.Describe(GameHwnd));
     }
 
     [Fact]
@@ -144,7 +149,7 @@ public class InputSuspensionTests
             _ => OtherPid,
             _ => "GameWindowClass",
             _ => false,
-            () => new[] { new ScreenRect(0, 0, 1920, 1080) },
+            () => new ScreenRect(0, 0, 1920, 1080),
             OwnPid);
 
     [Fact]

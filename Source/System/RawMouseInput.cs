@@ -358,6 +358,12 @@ internal sealed class RawMouseInput : IDisposable
     {
         if (!_enabled || _suspended)
         {
+            // A "pan does nothing" report during a pause must stay decidable:
+            // the press reached raw input but the suspended drain drops it.
+            if (_suspended &&
+                (mouse.Anonymous.Anonymous.usButtonFlags & PInvoke.RI_MOUSE_MIDDLE_BUTTON_DOWN) != 0)
+                _log?.Invoke("mmb dropped: input suspended (game pause or Ctrl+Alt+I)");
+
             // Disabled mid-drag (tray toggle, or a desktop switch). Close the
             // gesture out here on the polling thread rather than leaving
             // _dragging latched: re-enabling would otherwise resume panning with

@@ -115,8 +115,10 @@ internal interface IWindowApi
     /// only the top <paramref name="height"/> pixels stay visible while the
     /// window keeps its real size. WindowManager owns region writes so the
     /// greedy-draw empty clip and this strip clip never clobber each other.
+    /// False when SetWindowRgn rejects the clip — the window keeps painting
+    /// full-size and the caller backs the shade out.
     /// </summary>
-    void ClipToTopStrip(IntPtr hWnd, int width, int height);
+    bool ClipToTopStrip(IntPtr hWnd, int width, int height);
 
     /// <summary>
     /// Sets whole-window opacity. alpha=255 restores the window's original

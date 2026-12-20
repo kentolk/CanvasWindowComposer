@@ -81,7 +81,7 @@ internal sealed class InputSuspensionCoordinator
         if (wantAuto == _autoPause) return;
         _autoPause = wantAuto;
         _log?.Invoke(wantAuto
-            ? "input-suspend: fullscreen foreground detected — input hooks released"
+            ? $"input-suspend: fullscreen foreground detected ({_detector.Describe(_getForeground())}) — input hooks released"
             : "input-suspend: fullscreen foreground gone — input hooks restored");
         Apply();
     }

@@ -747,13 +747,14 @@ internal sealed class WindowManager : IDisposable
     /// <summary>
     /// Shades a window (step 21): marks it and clips the region to its top
     /// strip at the window's real width. The window keeps its full size — only
-    /// the visible band changes.
+    /// the visible band changes. False when SetWindowRgn rejects the clip;
+    /// the caller then backs the shade out instead of leaving it half-done.
     /// </summary>
-    public void ShadeWindow(IntPtr hWnd, int stripHeight)
+    public bool ShadeWindow(IntPtr hWnd, int stripHeight)
     {
-        if (hWnd == IntPtr.Zero || stripHeight <= 0) return;
+        if (hWnd == IntPtr.Zero || stripHeight <= 0) return false;
         _shadedWindows[hWnd] = stripHeight;
-        ApplyShadeRegion(hWnd, force: true);
+        return ApplyShadeRegion(hWnd, force: true);
     }
 
     /// <summary>
@@ -797,14 +798,15 @@ internal sealed class WindowManager : IDisposable
         }
     }
 
-    private void ApplyShadeRegion(IntPtr hWnd, bool force)
+    private bool ApplyShadeRegion(IntPtr hWnd, bool force)
     {
-        if (!_shadedWindows.TryGetValue(hWnd, out int stripHeight)) return;
+        if (!_shadedWindows.TryGetValue(hWnd, out int stripHeight)) return false;
         var (_, _, w, _) = _win32.GetWindowRect(hWnd);
-        if (w <= 0) return;
-        if (!force && _shadedRegionWidth.TryGetValue(hWnd, out int prev) && prev == w) return;
-        _win32.ClipToTopStrip(hWnd, w, stripHeight);
-        _shadedRegionWidth[hWnd] = w;
+        if (w <= 0) return false;
+        if (!force && _shadedRegionWidth.TryGetValue(hWnd, out int prev) && prev == w) return true;
+        bool applied = _win32.ClipToTopStrip(hWnd, w, stripHeight);
+        if (applied) _shadedRegionWidth[hWnd] = w;
+        return applied;
     }
 
     /// <summary>Re-clip windows that should be off-screen.</summary>

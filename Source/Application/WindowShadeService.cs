@@ -37,12 +37,14 @@ internal sealed class WindowShadeService : IDisposable
     private readonly Dictionary<IntPtr, ShadeStripOverlay> _strips = new();
     private readonly Func<IntPtr, ShadeStripOverlay?> _createStrip;
     private readonly Dictionary<uint, Bitmap?> _iconCacheByPid = new();
+    private readonly Action<string>? _log;
     private bool _disposed;
 
     public WindowShadeService(
         Canvas canvas, WindowManager wm, IWindowApi api, IInputRouter input,
         IAppConfig config, TrackedWindowMetadata? metadata = null,
-        Func<IntPtr, ShadeStripOverlay?>? createStrip = null)
+        Func<IntPtr, ShadeStripOverlay?>? createStrip = null,
+        Action<string>? log = null)
     {
         _canvas = canvas;
         _wm = wm;
@@ -50,6 +52,7 @@ internal sealed class WindowShadeService : IDisposable
         _input = input;
         _config = config;
         _metadata = metadata;
+        _log = log;
         // Headless seam (same spirit as TabStack's strip:null tests): xUnit
         // never creates Forms, so tests pass a factory returning null and
         // exercise the region bookkeeping only. The plate UI is a manual check.
@@ -91,10 +94,11 @@ internal sealed class WindowShadeService : IDisposable
         bool nowShaded = _state.ToggleShade(hWnd, IsEligible(hWnd), _config.ShadeStripHeightPx);
 
         if (wasShaded)
+        {
             Expand(hWnd);
-        else if (nowShaded)
-            ApplyShade(hWnd);
-        return nowShaded;
+            return false;
+        }
+        return nowShaded && ApplyShade(hWnd);
     }
 
     /// <summary>Expands every shaded window (tray "Expand All Strips", flag off).</summary>
@@ -141,15 +145,26 @@ internal sealed class WindowShadeService : IDisposable
         return WindowShadePolicy.IsEligible(world.State, world.PinnedToScreen, fixedWidget, world.W, world.H);
     }
 
-    private void ApplyShade(IntPtr hWnd)
+    private bool ApplyShade(IntPtr hWnd)
     {
         int height = _state.StripHeightOf(hWnd);
-        _wm.ShadeWindow(hWnd, height);
+        if (!_wm.ShadeWindow(hWnd, height))
+        {
+            // SetWindowRgn rejected the strip: the window would keep painting
+            // full-size under the plate — a broken shade look. Refuse cleanly
+            // and say so in the log instead of leaving it half-shaded.
+            _state.Unshade(hWnd);
+            _wm.UnshadeWindow(hWnd);
+            HideStrip(hWnd);
+            _log?.Invoke($"shade: window {hWnd} rejected the strip region — shade refused");
+            return false;
+        }
         var strip = GetOrCreateStrip(hWnd);
-        if (strip is null) return;
+        if (strip is null) return true;
         strip.SetContent(_api.GetWindowTitle(hWnd), GetIcon(hWnd));
         PositionStrip(hWnd);
         if (!strip.Visible) strip.Show();
+        return true;
     }
 
     private void Expand(IntPtr hWnd)

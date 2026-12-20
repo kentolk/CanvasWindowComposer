@@ -7,11 +7,15 @@ namespace CanvasDesktop;
 /// Decision half of the game-mode input pause: does this window look like a
 /// fullscreen game? The user plays in borderless "fullscreen window" mode,
 /// not exclusive fullscreen, so geometry alone decides — a window that covers
-/// a whole monitor's bounds (taskbar area included, small tolerance for DWM
-/// rounding) is a candidate. A maximized ordinary window stops at the working
-/// area and does not trigger unless the taskbar auto-hides. Shell classes,
-/// the app's own windows and canvas-tracked windows are excluded.
-/// Every dependency is injected so tests run without real HWNDs.
+/// the PRIMARY monitor's bounds (taskbar area included, small tolerance for
+/// DWM rounding) is a candidate. Primary only: side monitors carry no taskbar,
+/// so any maximized window there covers one whole and false-positives, while
+/// releasing every input hook would kill the canvas pan mid-work. Games run on
+/// the primary; Ctrl+Alt+I is the manual fallback. A maximized ordinary window
+/// stops at the working area and does not trigger unless the taskbar
+/// auto-hides. Shell classes, the app's own windows and canvas-tracked
+/// windows are excluded. Every dependency is injected so tests run without
+/// real HWNDs.
 /// </summary>
 internal sealed class FullscreenDetector
 {
@@ -27,7 +31,7 @@ internal sealed class FullscreenDetector
     private readonly Func<IntPtr, uint> _getProcessId;
     private readonly Func<IntPtr, string?> _getClassName;
     private readonly Func<IntPtr, bool> _isCanvasWindow;
-    private readonly Func<IReadOnlyList<ScreenRect>> _getMonitorBounds;
+    private readonly Func<ScreenRect> _getPrimaryBounds;
     private readonly uint _ownProcessId;
 
     public FullscreenDetector(
@@ -35,14 +39,14 @@ internal sealed class FullscreenDetector
         Func<IntPtr, uint> getProcessId,
         Func<IntPtr, string?> getClassName,
         Func<IntPtr, bool> isCanvasWindow,
-        Func<IReadOnlyList<ScreenRect>> getMonitorBounds,
+        Func<ScreenRect> getPrimaryBounds,
         uint ownProcessId)
     {
         _getRect = getRect;
         _getProcessId = getProcessId;
         _getClassName = getClassName;
         _isCanvasWindow = isCanvasWindow;
-        _getMonitorBounds = getMonitorBounds;
+        _getPrimaryBounds = getPrimaryBounds;
         _ownProcessId = ownProcessId;
     }
 
@@ -56,10 +60,14 @@ internal sealed class FullscreenDetector
         var (x, y, w, h) = _getRect(hWnd);
         if (w <= 0 || h <= 0) return false;
 
-        foreach (var monitor in _getMonitorBounds())
-            if (Covers(x, y, w, h, monitor))
-                return true;
-        return false;
+        return Covers(x, y, w, h, _getPrimaryBounds());
+    }
+
+    /// <summary>Identity for the suspend log: class name + rect.</summary>
+    public string Describe(IntPtr hWnd)
+    {
+        var (x, y, w, h) = _getRect(hWnd);
+        return $"class={_getClassName(hWnd) ?? "?"} rect={x},{y} {w}x{h}";
     }
 
     internal static bool Covers(int x, int y, int w, int h, ScreenRect monitor) =>
