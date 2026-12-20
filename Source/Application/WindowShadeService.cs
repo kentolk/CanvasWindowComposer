@@ -7,18 +7,19 @@ using System.Runtime.InteropServices;
 namespace CanvasDesktop;
 
 /// <summary>
-/// Window Shade wiring (step 21): shades a window by really resizing it to
-/// the top strip (ShadeStripHeightPx) — the canvas world rect follows the
-/// strip, so reprojection, minimap and overview all agree — and floats a
-/// compact plate over it with the title, icon and an expand button.
+/// Window Shade wiring (step 21): shades a window by parking it far below
+/// the working area (<see cref="ParkOffsetWorldPx"/>) and floating a
+/// compact plate over its ORIGINAL spot — title, icon, expand button. The
+/// canvas world rect follows the parked window, so reprojection, minimap
+/// and overview agree, and greedy draw already hides off-screen windows;
+/// expand restores the saved world rect.
 ///
-/// The old implementation clipped the window region (SetWindowRgn) instead
-/// of resizing; windows that refuse or mis-render region clips showed the
-/// full-size window under the plate (the user's broken-shade screenshots).
-/// Resizing touches no regions at all, so that artifact class is gone. An
-/// app that clamps the resize to its own minimum size is detected (the
-/// window comes back taller than the strip) and the shade is refused
-/// cleanly instead of leaving that broken look behind.
+/// Why not resize or clip: apps clamp resizes to their own minimum height
+/// (real windows refused 34px strips — logged at 243px and 103px) and some
+/// refuse region clips outright (the broken-under-plate screenshots).
+/// Moving a window is the one operation every window accepts, and the
+/// plate covers the whole strip width anyway, so the shade look is the
+/// same while the window keeps its size.
 ///
 /// Emergency restores, per spec: Dispose, Maximized, PinnedToScreen,
 /// WindowDestroyed, gaining focus, the flag going off, and the tray
@@ -28,7 +29,12 @@ internal sealed class WindowShadeService : IDisposable
 {
     // SWP_NOZORDER | SWP_NOACTIVATE: shade/expand must not restack or
     // activate the window — the plate is non-activating on purpose.
-    private const uint ShadeResizeFlags = 0x0004u | 0x0010u;
+    private const uint ShadeMoveFlags = 0x0004u | 0x0010u;
+
+    // Park depth in world px. At the overview's minimum zoom (0.05) the
+    // whole viewport is ~21.6k px tall, so a parked window stays out of
+    // sight by a wide margin unless the user deliberately pans down to it.
+    private const double ParkOffsetWorldPx = 100_000;
 
     private readonly Canvas _canvas;
     private readonly IWindowApi _api;
@@ -154,26 +160,15 @@ internal sealed class WindowShadeService : IDisposable
 
     private bool ApplyShade(IntPtr hWnd)
     {
-        int height = _state.StripHeightOf(hWnd);
         if (!_canvas.Windows.TryGetValue(hWnd, out var world)) return false;
-        var (sx, sy) = _canvas.WorldToScreen(world.X, world.Y);
-        var (sw, sh) = _canvas.WorldToScreenSize(world.W, world.H);
-
-        _api.SetWindowPosition(hWnd, sx, sy, sw, height, ShadeResizeFlags);
-        var (_, _, _, actualH) = _api.GetWindowRect(hWnd);
-        if (actualH != height)
-        {
-            // The app clamped the resize to its own minimum: the window would
-            // stay taller than the plate and poke out under it — exactly the
-            // broken look the old region clip produced. Undo and refuse.
-            _api.SetWindowPosition(hWnd, sx, sy, sw, sh, ShadeResizeFlags);
-            _log?.Invoke($"shade: window {hWnd} clamped to {actualH}px (strip {height}px) — shade refused");
-            return false;
-        }
 
         _savedWorld[hWnd] = (world.X, world.Y, world.W, world.H);
-        var (ww, wh) = _canvas.ScreenToWorldSize(sw, height);
-        _canvas.SetWindow(hWnd, world.X, world.Y, ww, wh);
+        double parkedY = world.Y - ParkOffsetWorldPx;
+        _canvas.SetWindow(hWnd, world.X, parkedY, world.W, world.H);
+        var (sx, sy) = _canvas.WorldToScreen(world.X, parkedY);
+        var (sw, sh) = _canvas.WorldToScreenSize(world.W, world.H);
+        _api.SetWindowPosition(hWnd, sx, sy, sw, sh, ShadeMoveFlags);
+        _log?.Invoke($"shade: window {hWnd} parked (world y {parkedY})");
 
         var strip = GetOrCreateStrip(hWnd);
         if (strip is null) return true;
@@ -193,7 +188,8 @@ internal sealed class WindowShadeService : IDisposable
             _canvas.SetWindow(hWnd, saved.X, saved.Y, saved.W, saved.H);
             var (sx, sy) = _canvas.WorldToScreen(saved.X, saved.Y);
             var (sw, sh) = _canvas.WorldToScreenSize(saved.W, saved.H);
-            _api.SetWindowPosition(hWnd, sx, sy, sw, sh, ShadeResizeFlags);
+            _api.SetWindowPosition(hWnd, sx, sy, sw, sh, ShadeMoveFlags);
+            _log?.Invoke($"shade: window {hWnd} expanded back to {saved.X},{saved.Y} {saved.W}x{saved.H}");
         }
         HideStrip(hWnd);
     }
@@ -212,13 +208,17 @@ internal sealed class WindowShadeService : IDisposable
     {
         if (!_strips.TryGetValue(hWnd, out var strip)) return;
         int height = Math.Max(1, _state.StripHeightOf(hWnd));
-        if (!_canvas.HasWindow(hWnd))
+        // The plate stays over the window's ORIGINAL spot — the window
+        // itself is parked off-screen while shaded, so its current world
+        // rect is the wrong anchor.
+        if (!_canvas.HasWindow(hWnd) || !_savedWorld.TryGetValue(hWnd, out var saved))
         {
             if (strip.Visible) strip.Hide();
             return;
         }
-        var screen = _canvas.WorldToScreen(_canvas.Windows[hWnd]);
-        strip.PositionOn(new Rectangle(screen.X, screen.Y, Math.Max(1, screen.W), Math.Max(1, screen.H)), height);
+        var (sx, sy) = _canvas.WorldToScreen(saved.X, saved.Y);
+        var (sw, _) = _canvas.WorldToScreenSize(saved.W, saved.H);
+        strip.PositionOn(new Rectangle(sx, sy, Math.Max(1, sw), height), height);
     }
 
     private void HideStrip(IntPtr hWnd)

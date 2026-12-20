@@ -39,7 +39,7 @@ public sealed class WindowShadeServiceTests : IDisposable
     }
 
     [Fact]
-    public void ToggleShade_ResizesTheWindowToTheStrip_AndTheCanvasFollows()
+    public void ToggleShade_ParksTheWindowOffScreen_AndTheCanvasFollows()
     {
         IntPtr hWnd = AddWindow(100, 100, w: 400, h: 300);
 
@@ -47,32 +47,35 @@ public sealed class WindowShadeServiceTests : IDisposable
 
         Assert.True(nowShaded);
         Assert.True(_service.State.IsShaded(hWnd));
-        // The window really is the strip now — nothing can paint below it.
-        var (x, y, w, h) = _api.GetWindowRect(hWnd);
-        Assert.Equal((100, 100, 400, 34), (x, y, w, h));
+        // The window keeps its full size but is parked far below the
+        // working area; the canvas world rect follows it there.
         var world = _canvas.Windows[hWnd];
+        Assert.Equal(100d, world.X);
+        Assert.Equal(100d - 100_000d, world.Y);
         Assert.Equal(400d, world.W);
-        Assert.Equal(34d, world.H);
+        Assert.Equal(300d, world.H);
+        var (x, y, w, h) = _api.GetWindowRect(hWnd);
+        Assert.Equal((100, -99_900, 400, 300), (x, y, w, h));
     }
 
     [Fact]
-    public void ClampedResize_RefusesTheShadeAndLogsIt()
+    public void AppMinimumHeight_DoesNotRefuseTheShade()
     {
-        // An app with a minimum size clamps SetWindowPos; the window would
-        // stay taller than the plate and poke out under it — refuse cleanly.
-        IntPtr hWnd = AddWindow(0, 0);
-        _api.MinResizeHeightPx = 200;
+        // The user's live windows clamp resizes to 243px/103px minimums —
+        // a resize-based shade was refused on them (flash + snap back).
+        // Parking moves the window only, so minimum sizes are irrelevant.
+        IntPtr hWnd = AddWindow(0, 0, w: 400, h: 300);
+        _api.MinResizeHeightPx = 243;
 
-        Assert.False(_service.ToggleShade(hWnd));
+        Assert.True(_service.ToggleShade(hWnd));
 
-        Assert.False(_service.State.IsShaded(hWnd));
-        var (_, _, _, h) = _api.GetWindowRect(hWnd);
-        Assert.Equal(200, h);
-        Assert.Contains(_log, s => s.Contains("shade refused"));
+        Assert.True(_service.State.IsShaded(hWnd));
+        Assert.Equal(-100_000, _api.GetWindowRect(hWnd).y);
+        Assert.Equal(300d, _canvas.Windows[hWnd].H);
     }
 
     [Fact]
-    public void ToggleShade_Twice_RestoresTheOriginalSize()
+    public void ToggleShade_Twice_RestoresTheOriginalSpot()
     {
         IntPtr hWnd = AddWindow(0, 0);
         _service.ToggleShade(hWnd);
@@ -80,8 +83,9 @@ public sealed class WindowShadeServiceTests : IDisposable
         Assert.False(_service.ToggleShade(hWnd));
 
         Assert.False(_service.State.IsShaded(hWnd));
-        var (_, _, w, h) = _api.GetWindowRect(hWnd);
-        Assert.Equal((200, 200), (w, h));
+        var (x, y, w, h) = _api.GetWindowRect(hWnd);
+        Assert.Equal((0, 0, 200, 200), (x, y, w, h));
+        Assert.Equal(0d, _canvas.Windows[hWnd].Y);
         Assert.Equal(200d, _canvas.Windows[hWnd].H);
     }
 
@@ -126,7 +130,7 @@ public sealed class WindowShadeServiceTests : IDisposable
         _canvas.MaximizeWindow(hWnd);
 
         Assert.False(_service.State.IsShaded(hWnd));
-        Assert.Equal(200, _api.GetWindowRect(hWnd).h);
+        Assert.Equal((0, 0, 200, 200), _api.GetWindowRect(hWnd));
     }
 
     [Fact]
@@ -138,7 +142,7 @@ public sealed class WindowShadeServiceTests : IDisposable
         _canvas.SetPinnedToScreen(hWnd, true);
 
         Assert.False(_service.State.IsShaded(hWnd));
-        Assert.Equal(200, _api.GetWindowRect(hWnd).h);
+        Assert.Equal((0, 0, 200, 200), _api.GetWindowRect(hWnd));
     }
 
     [Fact]
@@ -150,7 +154,7 @@ public sealed class WindowShadeServiceTests : IDisposable
         _input.RaiseWindowFocused(hWnd);
 
         Assert.False(_service.State.IsShaded(hWnd));
-        Assert.Equal(200, _api.GetWindowRect(hWnd).h);
+        Assert.Equal((0, 0, 200, 200), _api.GetWindowRect(hWnd));
     }
 
     [Fact]
@@ -176,8 +180,8 @@ public sealed class WindowShadeServiceTests : IDisposable
         _config.RaiseChanged();
 
         Assert.Equal(0, _service.State.Count);
-        Assert.Equal(200, _api.GetWindowRect(a).h);
-        Assert.Equal(200, _api.GetWindowRect(b).h);
+        Assert.Equal((0, 0, 200, 200), _api.GetWindowRect(a));
+        Assert.Equal((500, 0, 200, 200), _api.GetWindowRect(b));
     }
 
     [Fact]
@@ -189,7 +193,7 @@ public sealed class WindowShadeServiceTests : IDisposable
         _service.Dispose();
 
         Assert.Equal(0, _service.State.Count);
-        Assert.Equal(200, _api.GetWindowRect(hWnd).h);
+        Assert.Equal((0, 0, 200, 200), _api.GetWindowRect(hWnd));
     }
 
     [Fact]
