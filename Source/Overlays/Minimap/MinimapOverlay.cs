@@ -78,6 +78,13 @@ internal sealed class MinimapOverlay : Form
     private MinimapMapTransform _transform;
     private bool _hasTransform;
 
+    // Space-switch widening: the frame stays widened for
+    // MinimapFramePolicy.ZoneSwitchHoldMs after the active zone changes, so
+    // a jump between spaces reads on the map before it collapses back.
+    private int _lastActiveZoneSlot;
+    private DateTime _zoneSwitchedAtUtc = DateTime.MinValue;
+    private readonly System.Windows.Forms.Timer _zoneHoldTimer;
+
     // Interactive mode, gated on the Ctrl+Alt hold: the map takes mouse
     // input instead of being click-through. The low-level hook consumes the
     // clicks before the form ever sees them and routes them through the
@@ -169,6 +176,15 @@ internal sealed class MinimapOverlay : Form
         // minimap, same policy as SnapVisualsChanged.
         if (audio != null)
             audio.HighlightChanged += OnAudioHighlightChanged;
+
+        _zoneHoldTimer = new System.Windows.Forms.Timer { Interval = MinimapFramePolicy.ZoneSwitchHoldMs };
+        _zoneHoldTimer.Tick += OnZoneHoldExpired;
+    }
+
+    private void OnZoneHoldExpired(object? sender, EventArgs e)
+    {
+        _zoneHoldTimer.Stop();
+        RefreshSnapshotIfVisible();
     }
 
     /// <summary>Called on canvas changes + by <see cref="DesktopStateCache"/> after restore.</summary>
@@ -415,9 +431,11 @@ internal sealed class MinimapOverlay : Form
 
         var primary = _screens.PrimaryBounds;
         var viewport = _canvas.GetViewport(primary.Width, primary.Height);
-        var extents = _canvas.GetWorldExtents();
 
+        // Zone tracking runs before the frame is built: a fresh space switch
+        // widens the frame to cover every zone so the jump reads on the map.
         List<MinimapZone>? zones = null;
+        int activeSlot = 0;
         if (_workspaces != null)
         {
             // The zone holding the viewport center reads as "current".
@@ -429,8 +447,34 @@ internal sealed class MinimapOverlay : Form
             {
                 var z = _workspaces.Zone(slot);
                 bool active = cx >= z.X && cx < z.X + z.W && cy >= z.Y && cy < z.Y + z.H;
+                if (active) activeSlot = slot;
                 zones.Add(new MinimapZone(z.X, z.Y, z.W, z.H, active));
             }
+
+            if (_lastActiveZoneSlot != 0 && activeSlot != 0 && activeSlot != _lastActiveZoneSlot)
+            {
+                _zoneSwitchedAtUtc = DateTime.UtcNow;
+                _zoneHoldTimer?.Start();
+            }
+            if (activeSlot != 0) _lastActiveZoneSlot = activeSlot;
+        }
+
+        // Neighborhood frame, not fit-all: a shade-parked window 100k world
+        // px below used to shrink the whole map to a postage stamp.
+        var windowRects = new List<(double x, double y, double w, double h)>(_orderedWindows.Count);
+        foreach (var (_, rect) in _orderedWindows)
+            windowRects.Add((rect.X, rect.Y, rect.W, rect.H));
+        var extents = MinimapFramePolicy.NearExtents(
+            viewport, windowRects, MinimapFramePolicy.NearMarginWorldPx);
+
+        bool zoneHoldActive = zones != null &&
+            DateTime.UtcNow - _zoneSwitchedAtUtc < TimeSpan.FromMilliseconds(MinimapFramePolicy.ZoneSwitchHoldMs);
+        if (zoneHoldActive)
+        {
+            var zoneRects = new List<(double x, double y, double w, double h)>(zones!.Count);
+            foreach (MinimapZone z in zones)
+                zoneRects.Add((z.X, z.Y, z.W, z.H));
+            extents = MinimapFramePolicy.WithZones(extents, zoneRects);
         }
 
         _monitors.Clear();
@@ -612,6 +656,7 @@ internal sealed class MinimapOverlay : Form
         {
             DetachSubscriptions();
             DisposeRenderer();
+            _zoneHoldTimer.Dispose();
         }
         base.Dispose(disposing);
     }
