@@ -126,7 +126,7 @@ internal sealed class FocusPulseService : IDisposable
         IntPtr hWnd = _animator.CurrentHWnd;
         double alpha = _animator.Tick(_clock.TickCount64);
 
-        if (!_animator.IsActive || !_canvas.Windows.TryGetValue(hWnd, out var world))
+        if (!_animator.IsActive || !_canvas.Windows.ContainsKey(hWnd))
         {
             // The pulse completed (or its window vanished mid-flight).
             _timer.Stop();
@@ -135,8 +135,14 @@ internal sealed class FocusPulseService : IDisposable
             return;
         }
 
-        WindowRect screen = _canvas.WorldToScreen(world);
-        var rect = new Rectangle(screen.X, screen.Y, screen.W, screen.H);
+        // The native rect is where the window actually is; the canvas
+        // projection can lag it (async batch moves, camera animation) or
+        // never catch up (maximized windows are exempt from Reconcile,
+        // external moves may arrive without a WindowMoved event). Projecting
+        // the world rect let the frame land next to the window instead of
+        // around it (user report).
+        var (x, y, w, h) = _api.GetWindowRect(hWnd);
+        var rect = new Rectangle(x, y, w, h);
         if (_render is not null)
         {
             _render(alpha, rect);

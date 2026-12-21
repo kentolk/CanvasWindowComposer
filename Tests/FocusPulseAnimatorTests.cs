@@ -235,6 +235,50 @@ public sealed class FocusPulseServiceTests : IDisposable
     }
 
     [Fact]
+    public void Pulse_FramesTheNativeWindowRect_NotTheWorldProjection()
+    {
+        // The world rect drifts to (5000,5000) — an async move, an external
+        // drag or a maximized window the canvas never re-syncs. The frame
+        // must land on the window as it really is, not where the canvas
+        // believes it to be.
+        IntPtr hWnd = AddWindow();
+        _canvas.SetWindow(hWnd, 5000, 5000, 400, 300);
+
+        _input.RaiseWindowFocused(hWnd);
+
+        Assert.Equal(new Rectangle(100, 100, 400, 300), _renders[0].Rect);
+    }
+
+    [Fact]
+    public void Pulse_MaximizedWindow_FramesTheRealWorkArea()
+    {
+        // Maximized = the whole work area (1040px high, the taskbar takes
+        // the rest) — not "covers any monitor", so the pulse does fire.
+        IntPtr hWnd = AddWindow(0, 0, 1920, 1040);
+        _canvas.SetWindow(hWnd, 5000, 5000, 400, 300);
+
+        _input.RaiseWindowFocused(hWnd);
+
+        Assert.Equal(new Rectangle(0, 0, 1920, 1040), _renders[0].Rect);
+    }
+
+    [Fact]
+    public void Pulse_FollowsTheWindowWhenItMovesMidFlight()
+    {
+        IntPtr hWnd = AddWindow();
+        _input.RaiseWindowFocused(hWnd);
+        Assert.Equal(new Rectangle(100, 100, 400, 300), _renders[0].Rect);
+
+        // The user drags the window while the pulse is still in flight.
+        _api.Windows[hWnd].X = 300;
+        _api.Windows[hWnd].Y = 250;
+        _clock.Advance(100);
+        _service.TickOnce();
+
+        Assert.Equal(new Rectangle(300, 250, 400, 300), _renders[^1].Rect);
+    }
+
+    [Fact]
     public void MinimizedWindow_IsSkipped()
     {
         IntPtr hWnd = AddWindow();
