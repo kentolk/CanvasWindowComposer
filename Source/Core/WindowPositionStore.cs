@@ -25,6 +25,7 @@ internal sealed class WindowPositionStore
     private Dictionary<string, SavedPosition> _positions = new();
     private readonly Dictionary<string, CameraPoint> _bookmarks = new(StringComparer.Ordinal);
     private readonly List<CanvasAnchor> _anchors = new();
+    private readonly List<PinnedWindowIdentity> _pinnedWindows = new();
     private CameraPoint _home = new("Home", 0, 0, 1);
     private CameraPoint? _previousBeforeHome;
 
@@ -46,6 +47,7 @@ internal sealed class WindowPositionStore
 
     public IReadOnlyDictionary<string, CameraPoint> Bookmarks => _bookmarks;
     public IReadOnlyList<CanvasAnchor> Anchors => _anchors;
+    public IReadOnlyList<PinnedWindowIdentity> PinnedWindows => _pinnedWindows;
 
     public void Load()
     {
@@ -54,6 +56,7 @@ internal sealed class WindowPositionStore
             _positions = new Dictionary<string, SavedPosition>();
             _bookmarks.Clear();
             _anchors.Clear();
+            _pinnedWindows.Clear();
             _home = new CameraPoint("Home", 0, 0, 1);
             _previousBeforeHome = null;
             return;
@@ -81,6 +84,10 @@ internal sealed class WindowPositionStore
                 if (data?.Anchors is not null)
                     _anchors.AddRange(data.Anchors.Where(anchor => anchor is not null &&
                         !string.IsNullOrWhiteSpace(anchor.Id)));
+                _pinnedWindows.Clear();
+                if (data?.PinnedWindows is not null)
+                    _pinnedWindows.AddRange(data.PinnedWindows.Where(entry => entry is not null &&
+                        !string.IsNullOrEmpty(entry.Process)));
                 _home = data?.Home ?? new CameraPoint("Home", 0, 0, 1);
                 _previousBeforeHome = data?.PreviousBeforeHome;
             }
@@ -90,6 +97,7 @@ internal sealed class WindowPositionStore
                              ?? new Dictionary<string, SavedPosition>();
                 _bookmarks.Clear();
                 _anchors.Clear();
+                _pinnedWindows.Clear();
                 _home = new CameraPoint("Home", 0, 0, 1);
                 _previousBeforeHome = null;
             }
@@ -115,7 +123,8 @@ internal sealed class WindowPositionStore
             Bookmarks = new Dictionary<string, CameraPoint>(_bookmarks),
             Home = _home,
             PreviousBeforeHome = _previousBeforeHome,
-            Anchors = new List<CanvasAnchor>(_anchors)
+            Anchors = new List<CanvasAnchor>(_anchors),
+            PinnedWindows = new List<PinnedWindowIdentity>(_pinnedWindows)
         };
 
         // Atomic replace (JsonFileIo): a crash mid-write used to leave
@@ -164,6 +173,40 @@ internal sealed class WindowPositionStore
             throw new ArgumentException("Anchors must have a non-empty ID.", nameof(anchors));
         _anchors.Clear();
         _anchors.AddRange(values);
+        Save();
+    }
+
+    /// <summary>
+    /// Ad-hoc pins survive restarts: identity is process + title. A title-free
+    /// entry pins every window of the process; with a title it pins just that
+    /// window (a title change after the pin loses the match — the user re-pins).
+    /// </summary>
+    private static bool MatchesPin(PinnedWindowIdentity entry, string process, string title) =>
+        string.Equals(entry.Process, process, StringComparison.OrdinalIgnoreCase) &&
+        (string.IsNullOrEmpty(entry.Title) ||
+         string.Equals(entry.Title, title, StringComparison.OrdinalIgnoreCase));
+
+    public bool IsPinnedWindow(string process, string title)
+    {
+        if (string.IsNullOrEmpty(process))
+            return false;
+        return _pinnedWindows.Any(entry => MatchesPin(entry, process, title));
+    }
+
+    public void SetPinnedWindow(string process, string title, bool pinned)
+    {
+        if (string.IsNullOrEmpty(process))
+            return;
+
+        if (pinned)
+        {
+            if (!IsPinnedWindow(process, title))
+                _pinnedWindows.Add(new PinnedWindowIdentity(process, title));
+        }
+        else
+        {
+            _pinnedWindows.RemoveAll(entry => MatchesPin(entry, process, title));
+        }
         Save();
     }
 
@@ -228,6 +271,7 @@ internal sealed class WindowPositionStore
         public CameraPoint Home { get; set; } = new("Home", 0, 0, 1);
         public CameraPoint? PreviousBeforeHome { get; set; }
         public List<CanvasAnchor> Anchors { get; set; } = new();
+        public List<PinnedWindowIdentity> PinnedWindows { get; set; } = new();
     }
 
     private static void ValidateBookmarkKey(string key)
@@ -244,3 +288,4 @@ internal sealed class WindowPositionStore
 
 internal sealed record CameraPoint(string Name, double X, double Y, double Zoom);
 internal sealed record CanvasAnchor(string Id, string Name, double X, double Y);
+internal sealed record PinnedWindowIdentity(string Process, string Title);

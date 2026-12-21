@@ -175,6 +175,86 @@ public class WindowPositionStoreTests : IDisposable
         Assert.Equal(600, moved.H);
     }
 
+    // ==================== PINNED WINDOWS ====================
+
+    [Fact]
+    public void SetPinnedWindow_IsPinnedWindow_RoundTrips()
+    {
+        var store = new WindowPositionStore(NewTempDir());
+
+        store.SetPinnedWindow("chrome", "Inbox - Chrome", true);
+        Assert.True(store.IsPinnedWindow("chrome", "Inbox - Chrome"));
+        // Process match is case-insensitive, like the rule matcher.
+        Assert.True(store.IsPinnedWindow("CHROME", "Inbox - Chrome"));
+
+        store.SetPinnedWindow("chrome", "Inbox - Chrome", false);
+        Assert.False(store.IsPinnedWindow("chrome", "Inbox - Chrome"));
+    }
+
+    [Fact]
+    public void SetPinnedWindow_EmptyTitle_MatchesEveryWindowOfTheProcess()
+    {
+        var store = new WindowPositionStore(NewTempDir());
+
+        store.SetPinnedWindow("chrome", "", true);
+
+        Assert.True(store.IsPinnedWindow("chrome", "Anything"));
+        Assert.True(store.IsPinnedWindow("chrome", "Other Title"));
+    }
+
+    [Fact]
+    public void SetPinnedWindow_UnpinRemovesOnlyTheExactTitle()
+    {
+        var store = new WindowPositionStore(NewTempDir());
+        store.SetPinnedWindow("chrome", "Inbox", true);
+        store.SetPinnedWindow("chrome", "Docs", true);
+
+        store.SetPinnedWindow("chrome", "Inbox", false);
+
+        Assert.False(store.IsPinnedWindow("chrome", "Inbox"));
+        Assert.True(store.IsPinnedWindow("chrome", "Docs"));
+    }
+
+    [Fact]
+    public void SetPinnedWindow_EmptyProcess_IsSkipped()
+    {
+        var store = new WindowPositionStore(NewTempDir());
+
+        store.SetPinnedWindow("", "Title", true);
+
+        Assert.Empty(store.PinnedWindows);
+        Assert.False(store.IsPinnedWindow("", "Title"));
+    }
+
+    [Fact]
+    public void Save_Load_RoundTripsPinnedWindows()
+    {
+        string dir = NewTempDir();
+        var store = new WindowPositionStore(dir);
+        store.SetPinnedWindow("chrome", "Inbox - Chrome", true);
+        store.SetPinnedWindow("notepad", "", true);
+
+        var reloaded = new WindowPositionStore(dir);
+        reloaded.Load();
+
+        Assert.Equal(2, reloaded.PinnedWindows.Count);
+        Assert.True(reloaded.IsPinnedWindow("chrome", "Inbox - Chrome"));
+        Assert.True(reloaded.IsPinnedWindow("notepad", "Whatever"));
+    }
+
+    [Fact]
+    public void Save_Load_LegacyFile_LeavesPinnedWindowsEmpty()
+    {
+        string dir = NewTempDir();
+        File.WriteAllText(Path.Combine(dir, "window_positions.json"),
+            """{"chrome":{"X":100,"Y":200,"W":800,"H":600}}""");
+
+        var store = new WindowPositionStore(dir);
+        store.Load();
+
+        Assert.Empty(store.PinnedWindows);
+    }
+
     // ==================== WM INTEGRATION ====================
 
     [Fact]
@@ -239,13 +319,76 @@ public class WindowPositionStoreTests : IDisposable
         Assert.Equal(new WindowRect(1234, 5678, 800, 600), rect);
     }
 
-    private (Canvas, FakeWindowApi, WindowManager, WindowPositionStore) CreateWm(string? dir = null)
+    [Fact]
+    public void DiscoverNewWindows_RestoresSavedAdHocPin()
+    {
+        var (canvas, api, wm, store) = CreateWm();
+        store.SetPinnedWindow("chrome", "Inbox - Chrome", true);
+        api.AddWindow((IntPtr)1, 0, 0, 800, 600, pid: 7, title: "Inbox - Chrome");
+        api.Processes[7] = ("chrome", "chrome.exe");
+
+        wm.DiscoverNewWindows();
+
+        Assert.True(canvas.IsPinnedToScreen((IntPtr)1));
+    }
+
+    [Fact]
+    public void SetWindowPinnedToScreen_PersistsIdentity_AndUnpinRemovesIt()
+    {
+        string dir = NewTempDir();
+        var (canvas, api, wm, store) = CreateWm(dir);
+        api.AddWindow((IntPtr)1, 0, 0, 800, 600, pid: 7, title: "Inbox");
+        api.Processes[7] = ("chrome", "chrome.exe");
+
+        wm.SetWindowPinnedToScreen((IntPtr)1, true);
+        Assert.True(store.IsPinnedWindow("chrome", "Inbox"));
+
+        var reloaded = new WindowPositionStore(dir);
+        reloaded.Load();
+        Assert.True(reloaded.IsPinnedWindow("chrome", "Inbox"));
+
+        wm.SetWindowPinnedToScreen((IntPtr)1, false);
+        Assert.False(store.IsPinnedWindow("chrome", "Inbox"));
+    }
+
+    [Fact]
+    public void PinnedRule_DoesNotWriteTheAdHocStore()
+    {
+        var rules = new WindowRulesStore();
+        rules.SetRules(new[] { new WindowRule { ProcessName = "chrome", Pinned = true } });
+        var (canvas, api, wm, store) = CreateWm(rules: rules);
+        api.AddWindow((IntPtr)1, 0, 0, 800, 600, pid: 7, title: "Inbox");
+        api.Processes[7] = ("chrome", "chrome.exe");
+
+        wm.DiscoverNewWindows();
+
+        Assert.True(canvas.IsPinnedToScreen((IntPtr)1));
+        Assert.Empty(store.PinnedWindows);
+    }
+
+    [Fact]
+    public void DiscoverNewWindows_RulePinnedFalse_WinsOverSavedAdHocPin()
+    {
+        var rules = new WindowRulesStore();
+        rules.SetRules(new[] { new WindowRule { ProcessName = "chrome", Pinned = false } });
+        var (canvas, api, wm, store) = CreateWm(rules: rules);
+        store.SetPinnedWindow("chrome", "Inbox", true);
+        api.AddWindow((IntPtr)1, 0, 0, 800, 600, pid: 7, title: "Inbox");
+        api.Processes[7] = ("chrome", "chrome.exe");
+
+        wm.DiscoverNewWindows();
+
+        Assert.False(canvas.IsPinnedToScreen((IntPtr)1));
+    }
+
+    private (Canvas, FakeWindowApi, WindowManager, WindowPositionStore) CreateWm(
+        string? dir = null, WindowRulesStore? rules = null)
     {
         var canvas = new Canvas();
         var api = new FakeWindowApi();
         var store = new WindowPositionStore(dir ?? NewTempDir());
         var wm = new WindowManager(canvas, api, new FakeAppConfig(), new FakeInputRouter(),
-            new FakeClock(), positions: store);
+            new FakeClock(), positions: store, rules: rules);
         return (canvas, api, wm, store);
     }
 }

@@ -811,7 +811,7 @@ internal sealed class WindowManager : IDisposable
     }
 
 
-    public bool SetWindowPinnedToScreen(IntPtr hWnd, bool pinned)
+    public bool SetWindowPinnedToScreen(IntPtr hWnd, bool pinned, bool persist = true)
     {
         uint ownPid = (uint)Environment.ProcessId;
         if (!_win32.IsManageable(hWnd, ownPid, allowMinimized: true))
@@ -828,12 +828,30 @@ internal sealed class WindowManager : IDisposable
         else
             UnpinWindowFromScreen(hWnd);
 
+        if (persist)
+            PersistPinIdentity(hWnd, pinned);
+
         return _canvas.IsPinnedToScreen(hWnd);
     }
 
     public bool ToggleWindowPinnedToScreen(IntPtr hWnd)
     {
         return SetWindowPinnedToScreen(hWnd, !_canvas.IsPinnedToScreen(hWnd));
+    }
+
+    /// <summary>
+    /// Records the ad-hoc pin in the position store so the next launch
+    /// re-pins the same window. Rule-driven pins never write here —
+    /// window_rules.json already survives restarts, and double-writing would
+    /// resurrect the pin after the rule is removed.
+    /// </summary>
+    private void PersistPinIdentity(IntPtr hWnd, bool pinned)
+    {
+        if (_positions is null) return;
+        uint pid = _win32.GetWindowProcessId(hWnd);
+        if (pid == 0) return;
+        var (procName, _) = _win32.GetProcessInfo(pid);
+        _positions.SetPinnedWindow(procName, _win32.GetWindowTitle(hWnd), pinned);
     }
 
     /// <summary>
@@ -921,6 +939,7 @@ internal sealed class WindowManager : IDisposable
             else
                 RestoreSavedPosition(hWnd);
             ApplyWindowRules(hWnd);
+            RestoreSavedPin(hWnd);
         }
     }
 
@@ -966,6 +985,25 @@ internal sealed class WindowManager : IDisposable
     }
 
     /// <summary>
+    /// Re-applies an ad-hoc pin saved by a previous session. A rule that
+    /// declares Pinned owns the state in both directions, so it wins; only a
+    /// window no rule mentions gets the saved pin back. Runs after
+    /// <see cref="ApplyWindowRules"/> for that precedence.
+    /// </summary>
+    private void RestoreSavedPin(IntPtr hWnd)
+    {
+        if (_positions is null || _canvas.IsPinnedToScreen(hWnd)) return;
+        if (ResolveEffectiveRule(hWnd)?.Pinned.HasValue == true) return;
+
+        uint pid = _win32.GetWindowProcessId(hWnd);
+        if (pid == 0) return;
+        var (procName, _) = _win32.GetProcessInfo(pid);
+        if (!_positions.IsPinnedWindow(procName, _win32.GetWindowTitle(hWnd))) return;
+
+        SetWindowPinnedToScreen(hWnd, true, persist: false);
+    }
+
+    /// <summary>
     /// Persists every tracked window's world rect for the next session. Call
     /// before <see cref="Reset"/> — Reset hands the windows back to the
     /// monitors and would otherwise clobber the saved arrangement.
@@ -1003,7 +1041,7 @@ internal sealed class WindowManager : IDisposable
         ApplyGeometryRules(hWnd, effective);
 
         if (effective.Pinned.HasValue)
-            SetWindowPinnedToScreen(hWnd, effective.Pinned.Value);
+            SetWindowPinnedToScreen(hWnd, effective.Pinned.Value, persist: false);
 
         if (effective.Widget is not null && _metadata is not null)
         {
