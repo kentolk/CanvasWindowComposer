@@ -83,8 +83,13 @@ internal sealed class AudioHighlightService : IDisposable
             _sounding.Add(pid);
         _tracker.Update(_sounding, _clock.TickCount64);
 
+        // Detached snapshot — the live enumeration died once with "Collection
+        // was modified" when a canvas mutation landed mid-loop.
+        KeyValuePair<IntPtr, WorldRect>[]? snapshot = _canvas.SnapshotWindows();
+        if (snapshot == null) return;
+
         _next.Clear();
-        foreach (KeyValuePair<IntPtr, WorldRect> entry in _canvas.Windows)
+        foreach (KeyValuePair<IntPtr, WorldRect> entry in snapshot)
         {
             uint pid = _win32.GetWindowProcessId(entry.Key);
             if (pid != 0 && _tracker.HighlightedPids.Contains(pid))

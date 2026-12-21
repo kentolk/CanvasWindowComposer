@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 
 namespace CanvasDesktop;
 
@@ -47,6 +48,27 @@ internal sealed class Canvas
     public double CamY => _camY;
     public double Zoom => _zoom;
     public IReadOnlyDictionary<IntPtr, WorldRect> Windows => _windows;
+
+    /// <summary>
+    /// Detached copy of the world map for long-running readers (timer ticks
+    /// that do per-window P/Invoke). Enumerating the live dictionary instead
+    /// lets a concurrent registration/removal bump the version mid-loop and
+    /// kill the enumeration with "Collection was modified". Returns null when
+    /// a concurrent mutation interrupts even the copy — the caller skips its
+    /// pass; the next tick re-evaluates.
+    /// </summary>
+    public KeyValuePair<IntPtr, WorldRect>[]? SnapshotWindows()
+    {
+        try
+        {
+            return _windows.ToArray();
+        }
+        catch (InvalidOperationException)
+        {
+            return null;
+        }
+    }
+
     // ==================== PROJECTIONS ====================
 
     public (int x, int y) WorldToScreen(double wx, double wy)

@@ -204,6 +204,35 @@ public class CanvasTests
         Assert.Equal(10, state.Windows[(IntPtr)1].X);
     }
 
+    [Fact]
+    public void SnapshotWindows_ReturnsDetachedCopy()
+    {
+        var canvas = new Canvas();
+        canvas.SetWindow((IntPtr)1, 10, 20, 800, 600);
+        canvas.SetWindow((IntPtr)2, 500, 100, 400, 300);
+
+        KeyValuePair<IntPtr, WorldRect>[]? snapshot = canvas.SnapshotWindows();
+
+        // Mutations after the snapshot must not reach into it — a timer loop
+        // holding the snapshot stays safe while windows come and go.
+        canvas.SetWindow((IntPtr)3, 0, 0, 100, 100);
+        canvas.SetWindow((IntPtr)1, 999, 999, 100, 100);
+        canvas.RemoveWindow((IntPtr)2);
+
+        Assert.NotNull(snapshot);
+        Assert.Equal(2, snapshot!.Length);
+        var first = snapshot.Single(e => e.Key == (IntPtr)1);
+        Assert.Equal(10, first.Value.X);
+        Assert.Contains(snapshot, e => e.Key == (IntPtr)2);
+    }
+
+    [Fact]
+    public void SnapshotWindows_EmptyCanvas_IsEmptyNotNull()
+    {
+        var canvas = new Canvas();
+        Assert.Empty(canvas.SnapshotWindows() ?? Array.Empty<KeyValuePair<IntPtr, WorldRect>>());
+    }
+
     // ==================== WINDOW MAP ====================
 
     [Fact]

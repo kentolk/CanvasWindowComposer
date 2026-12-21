@@ -145,7 +145,14 @@ internal sealed class EcoQosService : IDisposable
         var facts = new List<EcoQosWindowFact>();
         var processInfo = new Dictionary<uint, (string Name, string Exe)>();
 
-        foreach (KeyValuePair<IntPtr, WorldRect> entry in _canvas.Windows)
+        // The loop below does per-window P/Invoke (process info, window text):
+        // seconds on a hung target. Enumerating the live dictionary that long
+        // once died with "Collection was modified" when a window was
+        // registered or removed mid-loop — evaluate a detached snapshot.
+        KeyValuePair<IntPtr, WorldRect>[]? snapshot = _canvas.SnapshotWindows();
+        if (snapshot == null) return;
+
+        foreach (KeyValuePair<IntPtr, WorldRect> entry in snapshot)
         {
             IntPtr hWnd = entry.Key;
             uint pid = _win32.GetWindowProcessId(hWnd);

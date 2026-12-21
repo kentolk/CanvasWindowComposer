@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Windows.Forms;
 
 namespace CanvasDesktop;
@@ -104,8 +105,14 @@ internal sealed class FocusFollowMouseService : IDisposable
     private IntPtr FindWindowUnderCursor()
     {
         var (cx, cy) = _readCursor();
-        foreach (var hWnd in _canvas.Windows.Keys)
+        // Detached snapshot — the per-window rect queries are P/Invoke, and a
+        // concurrent canvas mutation must not kill this enumeration.
+        KeyValuePair<IntPtr, WorldRect>[]? snapshot = _canvas.SnapshotWindows();
+        if (snapshot == null) return IntPtr.Zero;
+
+        foreach (KeyValuePair<IntPtr, WorldRect> entry in snapshot)
         {
+            IntPtr hWnd = entry.Key;
             if (!_win32.IsWindowVisible(hWnd)) continue;
 
             var (x, y, w, h) = _win32.GetWindowRect(hWnd);

@@ -88,7 +88,13 @@ internal sealed class AutoSuspendService : IDisposable
             ? null
             : new HashSet<uint>(_audio.GetActiveAudioPids(_config.AudioPeakThreshold));
 
-        foreach (KeyValuePair<IntPtr, WorldRect> entry in _canvas.Windows)
+        // Detached snapshot — same reasoning as EcoQosService.Tick: the loop
+        // does per-window P/Invoke, and a concurrent canvas mutation used to
+        // kill the live enumeration mid-pass.
+        KeyValuePair<IntPtr, WorldRect>[]? snapshot = _canvas.SnapshotWindows();
+        if (snapshot == null) return;
+
+        foreach (KeyValuePair<IntPtr, WorldRect> entry in snapshot)
         {
             IntPtr hWnd = entry.Key;
             uint pid = _api.GetWindowProcessId(hWnd);
