@@ -184,12 +184,9 @@ internal sealed class WorkspaceManager : IDisposable
         if (_config.ReduceMotion)
         {
             // No flight to tick, so OnTeleportFrameTick's landing block never
-            // runs — land here instead: exact position, layout, commit, resume.
-            // Skipping this would leave reconcile suspended after the teleport.
-            _canvas.SetView(destination.X, destination.Y, _canvas.Zoom);
-            _wm.ApplyLayout();
-            _canvas.Commit();
-            _wm.SuspendReconcile = _teleportResumeReconcile;
+            // runs — land here instead. Skipping this would leave reconcile
+            // suspended after the teleport.
+            LandTeleport();
             return;
         }
 
@@ -215,9 +212,16 @@ internal sealed class WorkspaceManager : IDisposable
         }
 
         _teleportFrameTimer.Stop();
-        // Land exactly on the destination. The zoom stays whatever the user
-        // has (a wheel during the flight wins); flipping the suspension back
-        // runs the catch-up reconcile.
+        LandTeleport();
+    }
+
+    /// <summary>
+    /// Land exactly on the destination. The zoom stays whatever the user
+    /// has (a wheel during the flight wins); flipping the suspension back
+    /// runs the catch-up reconcile.
+    /// </summary>
+    private void LandTeleport()
+    {
         _canvas.SetView(_teleportDestination.X, _teleportDestination.Y, _canvas.Zoom);
         _wm.ApplyLayout();
         _canvas.Commit();
@@ -414,11 +418,7 @@ internal sealed class WorkspaceManager : IDisposable
 
     private void FinishPeekReturn()
     {
-        // Land on the saved view including its zoom — the preview may have
-        // snapped to the target's zoom on the way out.
-        _canvas.SetView(_peek.SavedCameraX, _peek.SavedCameraY, _peek.SavedCameraZoom);
-        _wm.ApplyLayout();
-        _canvas.Commit();
+        LandPeekPreview();
         _wm.SuspendReconcile = _peekResumeReconcile;
         _peek.EndPeek();
         _peekOnShortPress = null;
@@ -436,9 +436,7 @@ internal sealed class WorkspaceManager : IDisposable
         if (_peek.Phase == PeekPhase.Holding)
             return;
 
-        _peekPollTimer.Stop();
-        _peekFrameTimer.Stop();
-        _peekAnimator.Cancel();
+        StopPeekMotion();
 
         // Wheel / pan / click during a peek: the preview becomes the
         // permanent camera position — nothing is restored.
@@ -460,22 +458,33 @@ internal sealed class WorkspaceManager : IDisposable
         // Idle guard: without it, disposing outside a gesture would snap the
         // camera to the previous gesture's stale snapshot.
         if (!_peek.IsGestureActive) return;
-        _peekPollTimer.Stop();
-        _peekFrameTimer.Stop();
-        _peekAnimator.Cancel();
+        StopPeekMotion();
         if (_peek.Phase != PeekPhase.Holding)
-        {
-            _canvas.SetView(_peek.SavedCameraX, _peek.SavedCameraY, _peek.SavedCameraZoom);
-            _wm.ApplyLayout();
-            _canvas.Commit();
-        }
+            LandPeekPreview();
         _wm.SuspendReconcile = _peekResumeReconcile;
         _peek.CancelPeek();
         _peekOnShortPress = null;
     }
 
-    private static bool IsPeekKeyDown(uint vk) =>
-        (PInvoke.GetAsyncKeyState((int)vk) & 0x8000) != 0;
+    private static bool IsPeekKeyDown(uint vk) => KeyState.IsDown((int)vk);
+
+    private void StopPeekMotion()
+    {
+        _peekPollTimer.Stop();
+        _peekFrameTimer.Stop();
+        _peekAnimator.Cancel();
+    }
+
+    /// <summary>
+    /// Land on the saved view including its zoom — the preview may have
+    /// snapped to the target's zoom on the way out.
+    /// </summary>
+    private void LandPeekPreview()
+    {
+        _canvas.SetView(_peek.SavedCameraX, _peek.SavedCameraY, _peek.SavedCameraZoom);
+        _wm.ApplyLayout();
+        _canvas.Commit();
+    }
 
     #endregion
 
