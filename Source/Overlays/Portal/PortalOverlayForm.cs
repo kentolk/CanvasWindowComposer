@@ -62,7 +62,7 @@ internal sealed class PortalOverlayForm : Form
         ShowInTaskbar = false;
         TopMost = true;
         BackColor = OverlayPalette.SurfacePanel;
-        Opacity = PortalLayout.ClampOpacity(PortalLayout.DefaultOpacity);
+        Opacity = OverlayPalette.OpacityFor(PortalLayout.ClampOpacity(PortalLayout.DefaultOpacity));
         Bounds = new Rectangle(placement.X, placement.Y, placement.Width, placement.Height);
 
         _closeChip = new Label

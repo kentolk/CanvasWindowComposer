@@ -134,7 +134,7 @@ internal sealed class SearchOverlay : Form
         TopMost = true;
         BackColor = OverlayPalette.SurfacePanel;
         Size = new Size(_formWidth, _formBaseHeight);
-        Opacity = OpacityIdle;
+        Opacity = OverlayPalette.OpacityFor(OpacityIdle);
         KeyPreview = true;
 
         _searchBox = new TextBox
@@ -255,7 +255,7 @@ internal sealed class SearchOverlay : Form
     {
         bool empty = string.IsNullOrEmpty(_searchBox.Text);
         _hintLabel.Visible = empty;
-        Opacity = empty ? OpacityIdle : OpacityActive;
+        Opacity = OverlayPalette.OpacityFor(empty ? OpacityIdle : OpacityActive);
     }
 
     private void OnSearchHotkey()
@@ -289,7 +289,7 @@ internal sealed class SearchOverlay : Form
         int next = NextIndex(_resultsList.SelectedIndex, _resultsList.Items.Count);
         if (next < 0) return;
         _resultsList.SelectedIndex = next;
-        Opacity = OpacityActive;
+        Opacity = OverlayPalette.OpacityFor(OpacityActive);
     }
 
     private void OnAltReleaseTick(object? sender, EventArgs e)
@@ -349,7 +349,7 @@ internal sealed class SearchOverlay : Form
             _resultsList.Size = new Size(_resultsList.Width, 0);
             Size = new Size(_formWidth, _formBaseHeight);
             _hintLabel.Visible = true;
-            Opacity = OpacityIdle;
+            Opacity = OverlayPalette.OpacityFor(OpacityIdle);
             _searchService.ClearCache();
             _launcher?.ClearCache();
 
@@ -475,7 +475,7 @@ internal sealed class SearchOverlay : Form
                 if (_resultsList.Items.Count > 0)
                 {
                     _resultsList.SelectedIndex = Math.Min(_resultsList.SelectedIndex + 1, _resultsList.Items.Count - 1);
-                    Opacity = OpacityActive;
+                    Opacity = OverlayPalette.OpacityFor(OpacityActive);
                 }
                 e.SuppressKeyPress = true;
                 break;
@@ -484,7 +484,7 @@ internal sealed class SearchOverlay : Form
                 if (_resultsList.Items.Count > 0)
                 {
                     _resultsList.SelectedIndex = Math.Max(_resultsList.SelectedIndex - 1, 0);
-                    Opacity = OpacityActive;
+                    Opacity = OverlayPalette.OpacityFor(OpacityActive);
                 }
                 e.SuppressKeyPress = true;
                 break;
@@ -504,7 +504,7 @@ internal sealed class SearchOverlay : Form
                 // around it, looking like it was stuck on top of everything.
                 if (!e.Control) break;
                 TogglePinnedAt(_resultsList.SelectedIndex);
-                Opacity = OpacityActive;
+                Opacity = OverlayPalette.OpacityFor(OpacityActive);
                 e.SuppressKeyPress = true;
                 break;
 
@@ -517,7 +517,7 @@ internal sealed class SearchOverlay : Form
         if (idx >= 0 && idx < ItemCount && LauncherCanPinAt(idx) && GetPinCheckBounds(idx).Contains(e.Location))
         {
             TogglePinnedAt(idx);
-            Opacity = OpacityActive;
+            Opacity = OverlayPalette.OpacityFor(OpacityActive);
             return;
         }
 

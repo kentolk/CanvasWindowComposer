@@ -68,6 +68,11 @@ internal sealed class TrayApp : ApplicationContext
         _config = new AppConfig();
         _config.Load();
         _config.StartObservingChanges();
+        // Before any overlay is constructed: the palette and their Opacity
+        // assignments read the High Contrast state at build time.
+        bool highContrast = HighContrastDetector.IsHighContrastOn();
+        OverlayPalette.ConfigureHighContrast(highContrast);
+        if (highContrast) Log("High contrast on: overlay palette adapted, overlays fully opaque");
         GridRenderer.CompileShaders();
         MinimapRenderer.CompileShaders();
 

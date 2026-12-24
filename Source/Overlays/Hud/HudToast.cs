@@ -37,7 +37,7 @@ internal sealed class HudToast : Form
         TopMost = true;
         BackColor = OverlayPalette.SurfaceToast;
         ForeColor = OverlayPalette.TextPrimary;
-        Opacity = ToastOpacity;
+        Opacity = OverlayPalette.OpacityFor(ToastOpacity);
 
         var label = new Label
         {

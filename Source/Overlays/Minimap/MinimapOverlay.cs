@@ -19,6 +19,13 @@ internal sealed class MinimapOverlay : Form
     private const int InnerPadding = 8;
     private const double MinimapOpacity = 0.75;
 
+    /// <summary>
+    /// Steady-state map opacity; High Contrast forces 1.0 (alpha compositing
+    /// defeats the theme's guaranteed pairing). The fade below ramps from
+    /// this value down to zero, so hide-on-fade behaviour is unchanged.
+    /// </summary>
+    private double MapOpacity => OverlayPalette.OpacityFor(MinimapOpacity);
+
     // Fade: hold full for FadeHoldMs, then linear ramp to 0 over FadeMs.
     // Driven on the render thread via OnFrameTick; mirrors the overview's
     // inertia tick. A pinned map ignores the fade entirely.
@@ -157,7 +164,7 @@ internal sealed class MinimapOverlay : Form
         TopMost = true;
         Size = new Size(MapWidth + InnerPadding * 2, MapHeight + InnerPadding * 2);
         BackColor = Color.Black;
-        Opacity = MinimapOpacity;
+        Opacity = MapOpacity;
 
         PositionOnScreen();
 
@@ -203,8 +210,8 @@ internal sealed class MinimapOverlay : Form
             // tracks display changes without paying for it per frame. A map
             // the user dragged keeps its own spot.
             if (!_userPlaced) PositionOnScreen();
-            Opacity = MinimapOpacity;
-            _lastAppliedOpacity = MinimapOpacity;
+            Opacity = MapOpacity;
+            _lastAppliedOpacity = MapOpacity;
             Show();
             _renderer.Start();
         }
@@ -242,10 +249,10 @@ internal sealed class MinimapOverlay : Form
             // while interactive — the combo is being held.
             NotifyCanvasChanged();
             ApplyClickThroughStyle();
-            if (Opacity != MinimapOpacity)
+            if (Opacity != MapOpacity)
             {
-                Opacity = MinimapOpacity;
-                _lastAppliedOpacity = MinimapOpacity;
+                Opacity = MapOpacity;
+                _lastAppliedOpacity = MapOpacity;
             }
         }
         else
@@ -269,8 +276,8 @@ internal sealed class MinimapOverlay : Form
 
         if (pinned)
         {
-            Opacity = MinimapOpacity;
-            _lastAppliedOpacity = MinimapOpacity;
+            Opacity = MapOpacity;
+            _lastAppliedOpacity = MapOpacity;
         }
         else
         {
@@ -561,17 +568,17 @@ internal sealed class MinimapOverlay : Form
         // actively using them, or asked for the map to stay put.
         if (_interactive || _pinned)
         {
-            if (Opacity != MinimapOpacity)
+            if (Opacity != MapOpacity)
             {
-                Opacity = MinimapOpacity;
-                _lastAppliedOpacity = MinimapOpacity;
+                Opacity = MapOpacity;
+                _lastAppliedOpacity = MapOpacity;
             }
             return;
         }
 
         long elapsed = Environment.TickCount64 - _touchTicks;
         double fadeProgress = Math.Clamp((elapsed - _fadeHoldMs) / (double)FadeMs, 0.0, 1.0);
-        double target = MinimapOpacity * (1.0 - fadeProgress);
+        double target = MapOpacity * (1.0 - fadeProgress);
 
         if (target > 0.0 && Math.Abs(target - _lastAppliedOpacity) < OpacityQuantum) return;
 
