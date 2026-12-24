@@ -132,7 +132,7 @@ internal sealed class SearchOverlay : Form
         StartPosition = FormStartPosition.Manual;
         ShowInTaskbar = false;
         TopMost = true;
-        BackColor = Color.FromArgb(30, 30, 30);
+        BackColor = OverlayPalette.SurfacePanel;
         Size = new Size(_formWidth, _formBaseHeight);
         Opacity = OpacityIdle;
         KeyPreview = true;
@@ -142,8 +142,8 @@ internal sealed class SearchOverlay : Form
             Location = new Point(S(SearchBoxMarginX), S(SearchBoxMarginY)),
             Size = new Size(_formWidth - S(SearchBoxMarginX * 2), S(SearchBoxHeight)),
             Font = new Font("Segoe UI", SearchBoxFontSize * dpiScale),
-            BackColor = Color.FromArgb(45, 45, 45),
-            ForeColor = Color.White,
+            BackColor = OverlayPalette.SurfaceInput,
+            ForeColor = OverlayPalette.TextBright,
             BorderStyle = BorderStyle.None
         };
         _searchBox.TextChanged += OnSearchChanged;
@@ -155,8 +155,8 @@ internal sealed class SearchOverlay : Form
             Location = new Point(S(HintLabelMarginX), S(HintLabelMarginY)),
             AutoSize = true,
             Font = new Font("Segoe UI", HintFontSize * dpiScale),
-            ForeColor = Color.FromArgb(120, 120, 120),
-            BackColor = Color.FromArgb(45, 45, 45),
+            ForeColor = OverlayPalette.TextHint,
+            BackColor = OverlayPalette.SurfaceInput,
             Cursor = Cursors.IBeam
         };
         _hintLabel.Click += (_, _) => _searchBox.Focus();
@@ -169,8 +169,8 @@ internal sealed class SearchOverlay : Form
             Location = new Point(_padding, _formBaseHeight - S(ResultsListTopOffset)),
             Size = new Size(_formWidth - _padding * 2, 0),
             Font = new Font("Segoe UI", ResultFontSize * dpiScale),
-            BackColor = Color.FromArgb(40, 40, 40),
-            ForeColor = Color.White,
+            BackColor = OverlayPalette.SurfaceList,
+            ForeColor = OverlayPalette.TextBright,
             BorderStyle = BorderStyle.None,
             DrawMode = DrawMode.OwnerDrawFixed,
             ItemHeight = _itemHeight
@@ -610,7 +610,7 @@ internal sealed class SearchOverlay : Form
         if (e.Index < 0) return;
 
         bool selected = (e.State & DrawItemState.Selected) != 0;
-        var bgColor = selected ? Color.FromArgb(60, 80, 160) : Color.FromArgb(40, 40, 40);
+        var bgColor = selected ? Color.FromArgb(60, 80, 160) : OverlayPalette.SurfaceList;
 
         using var bgBrush = new SolidBrush(bgColor);
         e.Graphics.FillRectangle(bgBrush, e.Bounds);
@@ -626,7 +626,7 @@ internal sealed class SearchOverlay : Form
             DrawPinCheckBox(e.Graphics, GetPinCheckBounds(e.Index), _canvas.IsPinnedToScreen(_results[e.Index].HWnd));
 
         string text = _resultsList.Items[e.Index]?.ToString() ?? "";
-        using var textBrush = new SolidBrush(Color.White);
+        using var textBrush = new SolidBrush(OverlayPalette.TextBright);
         e.Graphics.DrawString(text, e.Font!, textBrush,
             textLeft + ResultTextPaddingX, e.Bounds.Y + ResultTextPaddingY);
     }
@@ -711,7 +711,7 @@ internal sealed class SearchOverlay : Form
             g.FillRectangle(fill, bounds);
 
         using var tagFont = new Font("Segoe UI", 7f, FontStyle.Bold);
-        using var tagBrush = new SolidBrush(Color.FromArgb(20, 20, 20));
+        using var tagBrush = new SolidBrush(OverlayPalette.TextOnAccent);
         using var fmt = new StringFormat
         {
             Alignment = StringAlignment.Center,
@@ -735,8 +735,8 @@ internal sealed class SearchOverlay : Form
     {
         g.SmoothingMode = SmoothingMode.AntiAlias;
 
-        using var fill = new SolidBrush(isChecked ? Color.FromArgb(70, 105, 190) : Color.FromArgb(55, 55, 55));
-        using var border = new Pen(isChecked ? Color.FromArgb(130, 160, 235) : Color.FromArgb(120, 120, 120));
+        using var fill = new SolidBrush(isChecked ? OverlayPalette.Accent : OverlayPalette.SurfaceControl);
+        using var border = new Pen(isChecked ? OverlayPalette.AccentBorder : OverlayPalette.TextHint);
         g.FillRectangle(fill, bounds);
         g.DrawRectangle(border, bounds);
 

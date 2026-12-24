@@ -72,17 +72,17 @@ internal sealed class GhostCardComposer
                 }
                 else
                 {
-                    using var tint = new SolidBrush(Color.FromArgb(38, 42, 50));
+                    using var tint = new SolidBrush(OverlayPalette.SurfaceCard);
                     g.FillRectangle(tint, 0, 0, CardWidth, imageBottom);
                 }
 
-                using var band = new SolidBrush(Color.FromArgb(235, 16, 18, 22));
+                using var band = new SolidBrush(OverlayPalette.CardBand);
                 g.FillRectangle(band, 0, imageBottom, CardWidth, BandHeight);
 
                 using var titleFont = new Font("Segoe UI", 13f, FontStyle.Bold);
                 using var hintFont = new Font("Segoe UI", 9.5f);
-                using var titleBrush = new SolidBrush(Color.FromArgb(235, 240, 245));
-                using var hintBrush = new SolidBrush(Color.FromArgb(150, 160, 170));
+                using var titleBrush = new SolidBrush(OverlayPalette.TextPrimary);
+                using var hintBrush = new SolidBrush(OverlayPalette.TextMuted);
 
                 string shown = Truncate(g, title, titleFont, CardWidth - 2 * Padding);
                 g.DrawString(shown, titleFont, titleBrush, Padding, imageBottom + 10);

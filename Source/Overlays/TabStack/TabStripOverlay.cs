@@ -40,7 +40,7 @@ internal sealed class TabStripOverlay : Form
         TopMost = true;
         // WinForms rejects an alpha-carrying BackColor on sight; the slightly
         // translucent plate look comes from Form.Opacity instead.
-        BackColor = Color.FromArgb(32, 32, 36);
+        BackColor = OverlayPalette.SurfaceStrip;
         Opacity = 248d / 255d;
         Width = StripWidthPx;
         Height = StripHeightPx;
@@ -51,14 +51,14 @@ internal sealed class TabStripOverlay : Form
 
         _titleLabel.AutoSize = false;
         _titleLabel.Bounds = new Rectangle(28, 0, 170, StripHeightPx);
-        _titleLabel.ForeColor = Color.FromArgb(228, 228, 232);
+        _titleLabel.ForeColor = OverlayPalette.TextPrimary;
         _titleLabel.Font = new Font("Segoe UI", 9f);
         _titleLabel.UseMnemonic = false;
         Controls.Add(_titleLabel);
 
         _positionLabel.AutoSize = false;
         _positionLabel.Bounds = new Rectangle(200, 0, 40, StripHeightPx);
-        _positionLabel.ForeColor = Color.FromArgb(150, 150, 158);
+        _positionLabel.ForeColor = OverlayPalette.TextMuted;
         _positionLabel.Font = new Font("Segoe UI", 8f);
         _positionLabel.TextAlign = ContentAlignment.MiddleLeft;
         Controls.Add(_positionLabel);
@@ -67,10 +67,10 @@ internal sealed class TabStripOverlay : Form
         _detachButton.Text = "out";
         _detachButton.Font = new Font("Segoe UI", 7.5f);
         _detachButton.FlatStyle = FlatStyle.Flat;
-        _detachButton.FlatAppearance.BorderColor = Color.FromArgb(90, 90, 96);
+        _detachButton.FlatAppearance.BorderColor = OverlayPalette.ButtonBorder;
         _detachButton.FlatAppearance.BorderSize = 1;
-        _detachButton.BackColor = Color.FromArgb(52, 52, 58);
-        _detachButton.ForeColor = Color.FromArgb(228, 228, 232);
+        _detachButton.BackColor = OverlayPalette.SurfaceButton;
+        _detachButton.ForeColor = OverlayPalette.TextPrimary;
         _detachButton.Click += (_, _) => DetachClicked?.Invoke();
         Controls.Add(_detachButton);
     }

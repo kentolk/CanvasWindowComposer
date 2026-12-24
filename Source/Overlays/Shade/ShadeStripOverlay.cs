@@ -45,7 +45,7 @@ internal sealed class ShadeStripOverlay : Form
         TopMost = true;
         // WinForms rejects an alpha-carrying BackColor on sight; the slightly
         // translucent plate look comes from Form.Opacity instead.
-        BackColor = Color.FromArgb(32, 32, 36);
+        BackColor = OverlayPalette.SurfaceStrip;
         Opacity = 248d / 255d;
         Height = 34; // placeholder; PositionOn sets the configured strip height
 
@@ -53,7 +53,7 @@ internal sealed class ShadeStripOverlay : Form
         Controls.Add(_iconBox);
 
         _titleLabel.AutoSize = false;
-        _titleLabel.ForeColor = Color.FromArgb(228, 228, 232);
+        _titleLabel.ForeColor = OverlayPalette.TextPrimary;
         _titleLabel.Font = new Font("Segoe UI", 9f);
         _titleLabel.UseMnemonic = false;
         _titleLabel.TextAlign = ContentAlignment.MiddleLeft;
@@ -62,10 +62,10 @@ internal sealed class ShadeStripOverlay : Form
         _expandButton.Text = "expand";
         _expandButton.Font = new Font("Segoe UI", 8f);
         _expandButton.FlatStyle = FlatStyle.Flat;
-        _expandButton.FlatAppearance.BorderColor = Color.FromArgb(90, 90, 96);
+        _expandButton.FlatAppearance.BorderColor = OverlayPalette.ButtonBorder;
         _expandButton.FlatAppearance.BorderSize = 1;
-        _expandButton.BackColor = Color.FromArgb(52, 52, 58);
-        _expandButton.ForeColor = Color.FromArgb(228, 228, 232);
+        _expandButton.BackColor = OverlayPalette.SurfaceButton;
+        _expandButton.ForeColor = OverlayPalette.TextPrimary;
         _expandButton.Click += (_, _) => ExpandRequested?.Invoke();
         Controls.Add(_expandButton);
 

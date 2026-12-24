@@ -61,7 +61,7 @@ internal sealed class PortalOverlayForm : Form
         StartPosition = FormStartPosition.Manual;
         ShowInTaskbar = false;
         TopMost = true;
-        BackColor = Color.FromArgb(30, 30, 30);
+        BackColor = OverlayPalette.SurfacePanel;
         Opacity = PortalLayout.ClampOpacity(PortalLayout.DefaultOpacity);
         Bounds = new Rectangle(placement.X, placement.Y, placement.Width, placement.Height);
 
@@ -69,8 +69,8 @@ internal sealed class PortalOverlayForm : Form
         {
             Text = "×",
             Font = new Font("Segoe UI", 10f, FontStyle.Bold),
-            ForeColor = Color.White,
-            BackColor = Color.FromArgb(55, 55, 55),
+            ForeColor = OverlayPalette.TextBright,
+            BackColor = OverlayPalette.SurfaceControl,
             TextAlign = ContentAlignment.MiddleCenter,
             Cursor = Cursors.Hand,
         };

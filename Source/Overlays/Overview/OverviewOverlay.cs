@@ -51,7 +51,7 @@ internal sealed class OverviewOverlay : Form
         StartPosition = FormStartPosition.Manual;
         ShowInTaskbar = false;
         TopMost = true;
-        BackColor = Color.FromArgb(15, 15, 15);
+        BackColor = OverlayPalette.SurfaceBackdrop;
         DoubleBuffered = true;
         KeyPreview = true;
 

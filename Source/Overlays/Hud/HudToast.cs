@@ -35,8 +35,8 @@ internal sealed class HudToast : Form
         StartPosition = FormStartPosition.Manual;
         ShowInTaskbar = false;
         TopMost = true;
-        BackColor = Color.FromArgb(45, 45, 48);
-        ForeColor = Color.Gainsboro;
+        BackColor = OverlayPalette.SurfaceToast;
+        ForeColor = OverlayPalette.TextPrimary;
         Opacity = ToastOpacity;
 
         var label = new Label
