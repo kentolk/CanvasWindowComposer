@@ -147,6 +147,7 @@ public class AppConfigTests
         Assert.Equal(500, config.FocusPulseDurationMs);
         Assert.Equal(0.25, config.FocusPulseMaxAlpha);
         Assert.Equal("#8AB4F8", config.FocusPulseColor);
+        Assert.False(config.ReduceMotion);
         Assert.True(config.EnableTabStacks);
         Assert.True(config.EnableWindowShade);
         Assert.Equal(34, config.ShadeStripHeightPx);
@@ -198,6 +199,7 @@ public class AppConfigTests
             "FocusPulseDurationMs=800",
             "FocusPulseMaxAlpha=0.4",
             "FocusPulseColor=#FF0000",
+            "ReduceMotion=true",
             "EnableTabStacks=true",
             "EnableWindowShade=true",
             "ShadeStripHeightPx=48"));
@@ -240,6 +242,7 @@ public class AppConfigTests
         Assert.Equal(800, config.FocusPulseDurationMs);
         Assert.Equal(0.4, config.FocusPulseMaxAlpha);
         Assert.Equal("#FF0000", config.FocusPulseColor);
+        Assert.True(config.ReduceMotion);
         Assert.True(config.EnableTabStacks);
         Assert.True(config.EnableWindowShade);
         Assert.Equal(48, config.ShadeStripHeightPx);

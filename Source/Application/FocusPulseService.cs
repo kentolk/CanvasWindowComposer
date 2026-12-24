@@ -89,7 +89,7 @@ internal sealed class FocusPulseService : IDisposable
 
     private void OnWindowFocused(IntPtr hWnd)
     {
-        if (_disposed || _paused || !_config.EnableFocusPulse) return;
+        if (_disposed || _paused || !_config.EnableFocusPulse || _config.ReduceMotion) return;
         if (!_canvas.Windows.TryGetValue(hWnd, out var world))
         {
             // Untracked shell surface (Win+Space language flyout, IME popups):

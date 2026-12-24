@@ -547,9 +547,12 @@ internal sealed class CanvasNavigator : IDisposable
         (double destX, double destY) = CanvasNavigation.CameraToCenterOn(_canvas, _screens, world);
 
         _wm.SuspendReconcile = true;
-        _animator.AnimateTo(destX, destY);
+        _animator.AnimateTo(destX, destY, MotionDurationMs);
         _frameTimer.Start();
     }
+
+    /// <summary>Flight length, zero under ReduceMotion — CameraAnimator then snaps.</summary>
+    private long MotionDurationMs => _config.ReduceMotion ? 0 : CameraAnimator.DefaultDurationMs;
 
     /// <summary>
     /// Glide the camera origin to a saved canvas point (a tray anchor reached
@@ -559,7 +562,7 @@ internal sealed class CanvasNavigator : IDisposable
     private void FlyToPoint(double x, double y)
     {
         _wm.SuspendReconcile = true;
-        _animator.AnimateTo(x, y);
+        _animator.AnimateTo(x, y, MotionDurationMs);
         _frameTimer.Start();
     }
 

@@ -343,6 +343,24 @@ public class CanvasNavigatorTests
 
 
     [Fact]
+    public void FlyToWindow_UnderReduceMotion_SnapsWithoutAnyFrame()
+    {
+        using var h = new GestureHarness();
+        h.Config.ReduceMotion = true;
+        h.Canvas.SetWindow((IntPtr)1, 3000, 0, 800, 600);
+        h.Canvas.SetCamera(0, 0);
+
+        h.Navigator.FlyToWindow((IntPtr)1);
+
+        // Duration 0 makes CameraAnimator apply the target immediately, so the
+        // centring lands inside the call — the harness never ticks a frame
+        // (that is what distinguishes the glide tests above).
+        // camX = 3000 + 800/2 - 1920/2; camY = 0 + 600/2 - 1040/2.
+        Assert.Equal(2440, h.Canvas.CamX);
+        Assert.Equal(-220, h.Canvas.CamY);
+    }
+
+    [Fact]
     public void SnapStop_RightMovesFrontWindowToNextFivePixelGap()
     {
         using var h = new GestureHarness();

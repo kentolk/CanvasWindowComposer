@@ -1247,7 +1247,8 @@ internal sealed class OverviewManager : IDisposable, IOverviewController
 
         var (wx, wy) = _camera.WorldFromVirtual(vx, vy);
         _zoomAnchor.Start(_camera.Zoom, target, wx, wy, vx, vy,
-            OverviewCamera.ZoomMin, OverviewCamera.ZoomMax, WheelZoomDurationMs);
+            OverviewCamera.ZoomMin, OverviewCamera.ZoomMax,
+            _appConfig.ReduceMotion ? 0 : WheelZoomDurationMs);
         _zoomAnimTimer.Start();
     }
 
@@ -1794,7 +1795,8 @@ internal sealed class OverviewManager : IDisposable, IOverviewController
         _zoomWheelTarget = null;
         _zoomAnchor.Start(_camera.Zoom, targetZoom, anchorWorldX, anchorWorldY,
             pos.X, pos.Y,
-            OverviewCamera.ZoomMin, OverviewCamera.ZoomMax);
+            OverviewCamera.ZoomMin, OverviewCamera.ZoomMax,
+            _appConfig.ReduceMotion ? 0 : ZoomAnimationAnchor.DefaultDurationMs);
         _zoomAnimTimer.Start();
     }
 
@@ -1846,7 +1848,8 @@ internal sealed class OverviewManager : IDisposable, IOverviewController
             anchorWorldX, anchorWorldY,
             anchorScreenX, anchorScreenY,
             OverviewCamera.ZoomMin, OverviewCamera.ZoomMax,
-            EntryZoomOutBaseMs + extraSpaces * EntryZoomOutPerSpaceMs);
+            _appConfig.ReduceMotion ? 0
+                : EntryZoomOutBaseMs + extraSpaces * EntryZoomOutPerSpaceMs);
         _zoomAnimTimer.Start();
     }
 

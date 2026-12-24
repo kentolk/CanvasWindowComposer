@@ -235,6 +235,16 @@ internal interface IAppConfig
     string FocusPulseColor { get; }
 
     /// <summary>
+    /// Reduce motion: when on, camera flights snap instead of gliding
+    /// (fly-to-window, workspace teleport and peek, overview zoom and the
+    /// dive flight) and the focus pulse stays off — for vestibular comfort.
+    /// The system-wide Windows animation setting is a separate switch this
+    /// app does not read. Default false; persisted as ReduceMotion= in
+    /// config.ini. Hot reload applies.
+    /// </summary>
+    bool ReduceMotion { get; }
+
+    /// <summary>
     /// Tab stacks (step 13): while on, Ctrl-dropping one window onto another
     /// groups them into a stack — a strip above the active tab switches
     /// members (wheel / Ctrl+Alt+PageDown / detach button) and every member
@@ -437,6 +447,7 @@ internal sealed class AppConfig : IAppConfig, IDisposable
     public int FocusPulseDurationMs { get; private set; } = 500;
     public double FocusPulseMaxAlpha { get; private set; } = 0.25;
     public string FocusPulseColor { get; private set; } = "#8AB4F8";
+    public bool ReduceMotion { get; private set; }
     public bool EnableTabStacks { get; private set; } = true;
     public bool EnableWindowShade { get; private set; } = true;
     public int ShadeStripHeightPx { get; private set; } = 34;
@@ -526,6 +537,7 @@ internal sealed class AppConfig : IAppConfig, IDisposable
         FocusPulseMaxAlpha = Math.Clamp(GetDouble(values, "FocusPulseMaxAlpha", defaultValue: 0.25), 0.05, 1.0);
         FocusPulseColor = values.TryGetValue("FocusPulseColor", out string? pulseColor)
             ? pulseColor.Trim() : "#8AB4F8";
+        ReduceMotion = GetBool(values, "ReduceMotion", defaultValue: false);
         EnableTabStacks = GetBool(values, "EnableTabStacks", defaultValue: true);
         EnableWindowShade = GetBool(values, "EnableWindowShade", defaultValue: true);
         ShadeStripHeightPx = GetInt(values, "ShadeStripHeightPx",
@@ -863,6 +875,12 @@ EnableHoldAndDive=true
 ; Bookmarks: Alt+1..5 jumps to a saved bookmark, Alt+Shift+F1..F5 saves one.
 ;EnableHoldToPeek=true
 ;PeekHoldDelayMs=220
+
+; Reduce motion: camera flights (fly-to-window, workspace teleport and peek,
+; overview zoom and the dive flight) snap instead of gliding, and the focus
+; pulse stays off. Off by default. Windows' own 'show animations' setting is
+; separate — this app does not read it.
+;ReduceMotion=false
 
 ; Game-mode input pause: while on, a fullscreen game window in the foreground
 ; (borderless included — covering a whole monitor, taskbar area too) releases

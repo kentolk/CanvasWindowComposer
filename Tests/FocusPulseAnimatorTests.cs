@@ -172,6 +172,18 @@ public sealed class FocusPulseServiceTests : IDisposable
     }
 
     [Fact]
+    public void ReduceMotion_SuppressesThePulse()
+    {
+        _config.ReduceMotion = true;
+        IntPtr hWnd = AddWindow();
+
+        _input.RaiseWindowFocused(hWnd);
+
+        Assert.Empty(_renders);
+        Assert.False(_service.IsPulseActive);
+    }
+
+    [Fact]
     public void FocusOnTrackedWindow_RendersTheFrameAtItsScreenRect()
     {
         IntPtr hWnd = AddWindow();

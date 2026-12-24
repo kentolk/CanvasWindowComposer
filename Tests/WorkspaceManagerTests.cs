@@ -175,6 +175,28 @@ public class WorkspaceManagerTests
         Assert.Equal(targetX, h.Canvas.CamX);
     }
 
+    [Fact]
+    public void Teleport_UnderReduceMotion_LandsInstantlyAndResumesReconcile()
+    {
+        using var h = new Harness();
+        h.Config.ReduceMotion = true;
+        h.Canvas.SetCamera(-4000, 0);
+
+        var (zx, zy) = WorkingSpaces.DefaultPosition(2);
+        double targetX = zx + WorkingSpaces.ZoneW / 2 - 1920.0 / 2 - 1920;
+        double targetY = zy + WorkingSpaces.ZoneH / 2 - 1080.0 / 2;
+
+        h.Input.RaiseWorkspaceTeleport(2);
+
+        // No frame ticked, no clock advanced: the instant path lands in the
+        // call itself (the flight machinery would leave the camera at -4000).
+        Assert.Equal(targetX, h.Canvas.CamX);
+        Assert.Equal(targetY, h.Canvas.CamY);
+        // The landing block OnTeleportFrameTick would normally run has run
+        // here — reconcile is back to its pre-teleport state.
+        Assert.False(h.Wm.SuspendReconcile);
+    }
+
     // ============ Reassign ============
 
     [Fact]

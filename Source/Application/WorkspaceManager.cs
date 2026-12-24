@@ -54,6 +54,9 @@ internal sealed class WorkspaceManager : IDisposable
     public const long TeleportFlightMs = 100;
     private const int TeleportFrameIntervalMs = 16;
 
+    /// <summary>Peek flight length, zero under ReduceMotion — the animator snaps.</summary>
+    private long MotionDurationMs => _config.ReduceMotion ? 0 : CameraAnimator.DefaultDurationMs;
+
     private readonly CameraAnimator _teleportAnimator;
     private readonly System.Windows.Forms.Timer _teleportFrameTimer;
     // Placeholder until the first flight starts; never read while idle.
@@ -177,6 +180,19 @@ internal sealed class WorkspaceManager : IDisposable
         _wm.SuspendReconcile = true;
         var current = new CameraPoint("Current", _canvas.CamX, _canvas.CamY, _canvas.Zoom);
         _moveDraggedWindow?.Invoke(current, destination);
+
+        if (_config.ReduceMotion)
+        {
+            // No flight to tick, so OnTeleportFrameTick's landing block never
+            // runs — land here instead: exact position, layout, commit, resume.
+            // Skipping this would leave reconcile suspended after the teleport.
+            _canvas.SetView(destination.X, destination.Y, _canvas.Zoom);
+            _wm.ApplyLayout();
+            _canvas.Commit();
+            _wm.SuspendReconcile = _teleportResumeReconcile;
+            return;
+        }
+
         _teleportAnimator.AnimateTo(destination.X, destination.Y, TeleportFlightMs);
         _teleportFrameTimer.Start();
     }
@@ -346,7 +362,7 @@ internal sealed class WorkspaceManager : IDisposable
         // The animator only eases x/y, so the target zoom snaps up front — a
         // preview of a bookmark saved at a different zoom lands at its scale.
         _canvas.SetView(_canvas.CamX, _canvas.CamY, _peekTargetZoom);
-        _peekAnimator.AnimateTo(_peekTargetX, _peekTargetY);
+        _peekAnimator.AnimateTo(_peekTargetX, _peekTargetY, MotionDurationMs);
         _peekFrameTimer.Start();
     }
 
@@ -392,7 +408,7 @@ internal sealed class WorkspaceManager : IDisposable
 
     private void StartPeekReturn()
     {
-        _peekAnimator.AnimateTo(_peek.SavedCameraX, _peek.SavedCameraY);
+        _peekAnimator.AnimateTo(_peek.SavedCameraX, _peek.SavedCameraY, MotionDurationMs);
         _peekFrameTimer.Start();
     }
 
