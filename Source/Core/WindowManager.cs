@@ -841,9 +841,11 @@ internal sealed class WindowManager : IDisposable
 
     /// <summary>
     /// Records the ad-hoc pin in the position store so the next launch
-    /// re-pins the same window. Rule-driven pins never write here —
-    /// window_rules.json already survives restarts, and double-writing would
-    /// resurrect the pin after the rule is removed.
+    /// re-pins the same app. Identity is the process — the Alt+S checkbox
+    /// pins the app — so a window-title change between sessions keeps the
+    /// match. Rule-driven pins never write here — window_rules.json already
+    /// survives restarts, and double-writing would resurrect the pin after
+    /// the rule is removed.
     /// </summary>
     private void PersistPinIdentity(IntPtr hWnd, bool pinned)
     {
@@ -851,7 +853,7 @@ internal sealed class WindowManager : IDisposable
         uint pid = _win32.GetWindowProcessId(hWnd);
         if (pid == 0) return;
         var (procName, _) = _win32.GetProcessInfo(pid);
-        _positions.SetPinnedWindow(procName, _win32.GetWindowTitle(hWnd), pinned);
+        _positions.SetPinnedWindow(procName, pinned);
     }
 
     /// <summary>
@@ -985,10 +987,12 @@ internal sealed class WindowManager : IDisposable
     }
 
     /// <summary>
-    /// Re-applies an ad-hoc pin saved by a previous session. A rule that
-    /// declares Pinned owns the state in both directions, so it wins; only a
-    /// window no rule mentions gets the saved pin back. Runs after
-    /// <see cref="ApplyWindowRules"/> for that precedence.
+    /// Re-applies an ad-hoc pin saved by a previous session. The pin is
+    /// process-level, so every window of a pinned app comes back pinned
+    /// whatever its title. A rule that declares Pinned owns the state in both
+    /// directions, so it wins; only a window no rule mentions gets the saved
+    /// pin back. Runs after <see cref="ApplyWindowRules"/> for that
+    /// precedence.
     /// </summary>
     private void RestoreSavedPin(IntPtr hWnd)
     {
@@ -998,7 +1002,7 @@ internal sealed class WindowManager : IDisposable
         uint pid = _win32.GetWindowProcessId(hWnd);
         if (pid == 0) return;
         var (procName, _) = _win32.GetProcessInfo(pid);
-        if (!_positions.IsPinnedWindow(procName, _win32.GetWindowTitle(hWnd))) return;
+        if (!_positions.IsPinnedWindow(procName)) return;
 
         SetWindowPinnedToScreen(hWnd, true, persist: false);
     }

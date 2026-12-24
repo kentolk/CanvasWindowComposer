@@ -177,36 +177,30 @@ internal sealed class WindowPositionStore
     }
 
     /// <summary>
-    /// Ad-hoc pins survive restarts: identity is process + title. A title-free
-    /// entry pins every window of the process; with a title it pins just that
-    /// window (a title change after the pin loses the match — the user re-pins).
+    /// Ad-hoc pins survive restarts as process-level identities: the Alt+S
+    /// checkbox pins the app, so a window whose title changed between the pin
+    /// and the relaunch still matches (the title tier was dropped on user
+    /// request — the position store's process fallback works the same way).
+    /// One entry per process; a legacy title-bearing entry from an older
+    /// build matches on process and normalises away on the next toggle.
     /// </summary>
-    private static bool MatchesPin(PinnedWindowIdentity entry, string process, string title) =>
-        string.Equals(entry.Process, process, StringComparison.OrdinalIgnoreCase) &&
-        (string.IsNullOrEmpty(entry.Title) ||
-         string.Equals(entry.Title, title, StringComparison.OrdinalIgnoreCase));
-
-    public bool IsPinnedWindow(string process, string title)
+    public bool IsPinnedWindow(string process)
     {
         if (string.IsNullOrEmpty(process))
             return false;
-        return _pinnedWindows.Any(entry => MatchesPin(entry, process, title));
+        return _pinnedWindows.Any(entry =>
+            string.Equals(entry.Process, process, StringComparison.OrdinalIgnoreCase));
     }
 
-    public void SetPinnedWindow(string process, string title, bool pinned)
+    public void SetPinnedWindow(string process, bool pinned)
     {
         if (string.IsNullOrEmpty(process))
             return;
 
+        _pinnedWindows.RemoveAll(entry =>
+            string.Equals(entry.Process, process, StringComparison.OrdinalIgnoreCase));
         if (pinned)
-        {
-            if (!IsPinnedWindow(process, title))
-                _pinnedWindows.Add(new PinnedWindowIdentity(process, title));
-        }
-        else
-        {
-            _pinnedWindows.RemoveAll(entry => MatchesPin(entry, process, title));
-        }
+            _pinnedWindows.Add(new PinnedWindowIdentity(process));
         Save();
     }
 
@@ -288,4 +282,4 @@ internal sealed class WindowPositionStore
 
 internal sealed record CameraPoint(string Name, double X, double Y, double Zoom);
 internal sealed record CanvasAnchor(string Id, string Name, double X, double Y);
-internal sealed record PinnedWindowIdentity(string Process, string Title);
+internal sealed record PinnedWindowIdentity(string Process);

@@ -182,37 +182,45 @@ public class WindowPositionStoreTests : IDisposable
     {
         var store = new WindowPositionStore(NewTempDir());
 
-        store.SetPinnedWindow("chrome", "Inbox - Chrome", true);
-        Assert.True(store.IsPinnedWindow("chrome", "Inbox - Chrome"));
+        store.SetPinnedWindow("chrome", true);
+        Assert.True(store.IsPinnedWindow("chrome"));
         // Process match is case-insensitive, like the rule matcher.
-        Assert.True(store.IsPinnedWindow("CHROME", "Inbox - Chrome"));
+        Assert.True(store.IsPinnedWindow("CHROME"));
+        Assert.False(store.IsPinnedWindow("notepad"));
 
-        store.SetPinnedWindow("chrome", "Inbox - Chrome", false);
-        Assert.False(store.IsPinnedWindow("chrome", "Inbox - Chrome"));
+        store.SetPinnedWindow("chrome", false);
+        Assert.False(store.IsPinnedWindow("chrome"));
     }
 
     [Fact]
-    public void SetPinnedWindow_EmptyTitle_MatchesEveryWindowOfTheProcess()
+    public void SetPinnedWindow_KeepsOneEntryPerProcess()
     {
         var store = new WindowPositionStore(NewTempDir());
 
-        store.SetPinnedWindow("chrome", "", true);
+        store.SetPinnedWindow("chrome", true);
+        store.SetPinnedWindow("chrome", true);
+        store.SetPinnedWindow("chrome", false);
+        store.SetPinnedWindow("chrome", true);
 
-        Assert.True(store.IsPinnedWindow("chrome", "Anything"));
-        Assert.True(store.IsPinnedWindow("chrome", "Other Title"));
+        Assert.Single(store.PinnedWindows);
     }
 
     [Fact]
-    public void SetPinnedWindow_UnpinRemovesOnlyTheExactTitle()
+    public void Load_LegacyTitleBearingPin_MatchesOnProcess_AndNormalisesAway()
     {
-        var store = new WindowPositionStore(NewTempDir());
-        store.SetPinnedWindow("chrome", "Inbox", true);
-        store.SetPinnedWindow("chrome", "Docs", true);
+        string dir = NewTempDir();
+        File.WriteAllText(Path.Combine(dir, "window_positions.json"),
+            """{"Positions":{},"Bookmarks":{},"PinnedWindows":[{"Process":"chrome","Title":"Inbox"}]}""");
 
-        store.SetPinnedWindow("chrome", "Inbox", false);
+        var store = new WindowPositionStore(dir);
+        store.Load();
 
-        Assert.False(store.IsPinnedWindow("chrome", "Inbox"));
-        Assert.True(store.IsPinnedWindow("chrome", "Docs"));
+        // An older build wrote process+title; the title tier is gone now.
+        Assert.True(store.IsPinnedWindow("chrome"));
+
+        store.SetPinnedWindow("chrome", true);
+        Assert.Single(store.PinnedWindows);
+        Assert.True(store.IsPinnedWindow("chrome"));
     }
 
     [Fact]
@@ -220,10 +228,10 @@ public class WindowPositionStoreTests : IDisposable
     {
         var store = new WindowPositionStore(NewTempDir());
 
-        store.SetPinnedWindow("", "Title", true);
+        store.SetPinnedWindow("", true);
 
         Assert.Empty(store.PinnedWindows);
-        Assert.False(store.IsPinnedWindow("", "Title"));
+        Assert.False(store.IsPinnedWindow(""));
     }
 
     [Fact]
@@ -231,15 +239,15 @@ public class WindowPositionStoreTests : IDisposable
     {
         string dir = NewTempDir();
         var store = new WindowPositionStore(dir);
-        store.SetPinnedWindow("chrome", "Inbox - Chrome", true);
-        store.SetPinnedWindow("notepad", "", true);
+        store.SetPinnedWindow("chrome", true);
+        store.SetPinnedWindow("notepad", true);
 
         var reloaded = new WindowPositionStore(dir);
         reloaded.Load();
 
         Assert.Equal(2, reloaded.PinnedWindows.Count);
-        Assert.True(reloaded.IsPinnedWindow("chrome", "Inbox - Chrome"));
-        Assert.True(reloaded.IsPinnedWindow("notepad", "Whatever"));
+        Assert.True(reloaded.IsPinnedWindow("chrome"));
+        Assert.True(reloaded.IsPinnedWindow("notepad"));
     }
 
     [Fact]
@@ -323,13 +331,34 @@ public class WindowPositionStoreTests : IDisposable
     public void DiscoverNewWindows_RestoresSavedAdHocPin()
     {
         var (canvas, api, wm, store) = CreateWm();
-        store.SetPinnedWindow("chrome", "Inbox - Chrome", true);
+        store.SetPinnedWindow("chrome", true);
         api.AddWindow((IntPtr)1, 0, 0, 800, 600, pid: 7, title: "Inbox - Chrome");
         api.Processes[7] = ("chrome", "chrome.exe");
 
         wm.DiscoverNewWindows();
 
         Assert.True(canvas.IsPinnedToScreen((IntPtr)1));
+    }
+
+    [Fact]
+    public void DiscoverNewWindows_RestoresSavedAdHocPin_AfterTitleChange()
+    {
+        // The user-facing scenario: checkbox pin in session one, relaunch,
+        // the window comes back under a different title — still pinned.
+        string dir = NewTempDir();
+        var (canvas, api, wm, _) = CreateWm(dir);
+        api.AddWindow((IntPtr)1, 0, 0, 800, 600, pid: 7, title: "Inbox - Chrome");
+        api.Processes[7] = ("chrome", "chrome.exe");
+        wm.SetWindowPinnedToScreen((IntPtr)1, true);
+
+        var (canvas2, api2, wm2, store2) = CreateWm(dir);
+        store2.Load(); // the real app loads the store at startup (TrayApp)
+        api2.AddWindow((IntPtr)1, 0, 0, 800, 600, pid: 7, title: "Docs - Chrome");
+        api2.Processes[7] = ("chrome", "chrome.exe");
+
+        wm2.DiscoverNewWindows();
+
+        Assert.True(canvas2.IsPinnedToScreen((IntPtr)1));
     }
 
     [Fact]
@@ -341,14 +370,14 @@ public class WindowPositionStoreTests : IDisposable
         api.Processes[7] = ("chrome", "chrome.exe");
 
         wm.SetWindowPinnedToScreen((IntPtr)1, true);
-        Assert.True(store.IsPinnedWindow("chrome", "Inbox"));
+        Assert.True(store.IsPinnedWindow("chrome"));
 
         var reloaded = new WindowPositionStore(dir);
         reloaded.Load();
-        Assert.True(reloaded.IsPinnedWindow("chrome", "Inbox"));
+        Assert.True(reloaded.IsPinnedWindow("chrome"));
 
         wm.SetWindowPinnedToScreen((IntPtr)1, false);
-        Assert.False(store.IsPinnedWindow("chrome", "Inbox"));
+        Assert.False(store.IsPinnedWindow("chrome"));
     }
 
     [Fact]
@@ -372,7 +401,7 @@ public class WindowPositionStoreTests : IDisposable
         var rules = new WindowRulesStore();
         rules.SetRules(new[] { new WindowRule { ProcessName = "chrome", Pinned = false } });
         var (canvas, api, wm, store) = CreateWm(rules: rules);
-        store.SetPinnedWindow("chrome", "Inbox", true);
+        store.SetPinnedWindow("chrome", true);
         api.AddWindow((IntPtr)1, 0, 0, 800, 600, pid: 7, title: "Inbox");
         api.Processes[7] = ("chrome", "chrome.exe");
 
