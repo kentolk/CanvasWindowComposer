@@ -1,8 +1,8 @@
 # Canvas Window Composer
 
-> **Note:** This project is in very early development. Expect rough edges, bugs, and breaking changes.
+> **Note:** Actively developed — rough edges and behavior changes may still appear between builds.
 
-Turns your Windows desktop into an infinite, pannable, zoomable canvas. Middle-click drag to pan all windows, Alt+scroll to zoom.
+Turns your Windows desktop into an infinite, pannable canvas. Middle-click drag to pan all windows; Alt+Q opens a zoomable map overview.
 
 ![Panning](Docs/canvasdesktop-pan.gif)
 
@@ -12,7 +12,7 @@ Turns your Windows desktop into an infinite, pannable, zoomable canvas. Middle-c
 
 - **Pan** — Middle-click drag on desktop, or Alt+middle-click anywhere
 - **Inertia** — Fling to keep sliding, smooth deceleration
-- **Zoom** — Alt+scroll to zoom in/out around the cursor
+- **Overview zoom** — Alt+Q (or Alt+scroll over the desktop) opens the map view; the wheel zooms it around the cursor
 - **Fuzzy search** — Alt+S to find and jump to any window
 - **Minimap** — Canvas overview with app icons, fades after inactivity
 - **Virtual desktops** — Independent canvas per desktop
@@ -21,7 +21,7 @@ Turns your Windows desktop into an infinite, pannable, zoomable canvas. Middle-c
 - **Grid layout** — Arrange windows into screen-sized cells; jump between them with Ctrl+Alt+arrows
 - **Working Spaces** — Five 5760x1080 zones (a three-monitor span) in an X layout: center plus four diagonal corners; Shift+Alt+1-5 teleports the camera to one, Ctrl+Alt+1-5 moves the focused window into one, Shift+Ctrl+Alt+1-5 reassigns a zone to the current view. Outlined on the minimap and the overview zoomed map
 - **Edge navigation** — Optional: hold a drag against a screen edge to advance to the next window
-- **System tray** — Toggle, reset, exit
+- **System tray** — Enable toggle, arrange grid, scenes, clusters, anchors, window shade, input pause, exit
 
 ## Controls
 
@@ -32,7 +32,7 @@ Turns your Windows desktop into an infinite, pannable, zoomable canvas. Middle-c
 | Ctrl + Alt + middle-click | Centre the canvas on the window under the cursor, if it fills most of the screen |
 | Alt + Q | Toggle overview (map-view) |
 | Esc | Close the overview |
-| Alt + scroll | Zoom in/out around cursor (opens overview if closed) |
+| Alt + scroll over desktop | Opens the overview in zoom mode (again closes it); inside the overview the wheel zooms the map around the cursor |
 | Alt + S | Fuzzy window search |
 | Alt + S, then tap S | Cycle the highlighted result; release Alt to jump to it |
 | Alt + S, then Ctrl + Space | Pin/unpin the highlighted window to the screen |
