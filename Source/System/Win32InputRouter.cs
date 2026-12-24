@@ -769,8 +769,7 @@ internal sealed class Win32InputRouter : IInputRouter, IInputPauseTarget, IDispo
         return string.Join("+", parts);
     }
 
-    private static bool IsModifierDown(uint vk) =>
-        (PInvoke.GetAsyncKeyState((int)vk) & 0x8000) != 0;
+    private static bool IsModifierDown(uint vk) => KeyState.IsDown((int)vk);
 
     private readonly record struct WindowFacts(string? ProcessName, string? ExePath, string? Title);
 

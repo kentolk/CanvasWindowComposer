@@ -40,7 +40,6 @@ internal sealed class SearchOverlay : Form
     // gate matters: opening with Alt+S and releasing Alt is the ordinary
     // type-to-search flow, and must not commit a selection on release.
     private const int AltReleasePollMs = 40;
-    private const int KeyStateDownBit = 0x8000;
     private readonly Timer _altReleaseWatch;
 
     private const int WS_EX_TOOLWINDOW = 0x80;
@@ -302,7 +301,7 @@ internal sealed class SearchOverlay : Form
 
     private static bool IsAltDown()
     {
-        return (PInvoke.GetAsyncKeyState((int)VIRTUAL_KEY.VK_MENU) & KeyStateDownBit) != 0;
+        return KeyState.IsDown((int)VIRTUAL_KEY.VK_MENU);
     }
 
     /// <summary>Leave cycling mode. The timer running IS the cycling state.</summary>

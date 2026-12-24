@@ -83,7 +83,7 @@ internal sealed class ZoomAnimationAnchor
 
         long elapsed = _clock.TickCount64 - _startTick;
         double t = Math.Clamp(elapsed / (double)_durationMs, 0.0, 1.0);
-        double eased = EaseOutCubic(t);
+        double eased = Easing.EaseOutCubic(t);
 
         // Geometric interpolation: equal zoom ratios feel like equal wheel
         // deltas, so the run reads linear to the wheel.
@@ -104,6 +104,4 @@ internal sealed class ZoomAnimationAnchor
 
     /// <summary>Stop mid-flight; the camera keeps whatever it last reached.</summary>
     public void Cancel() => _animating = false;
-
-    private static double EaseOutCubic(double t) => 1.0 - Math.Pow(1.0 - t, 3.0);
 }

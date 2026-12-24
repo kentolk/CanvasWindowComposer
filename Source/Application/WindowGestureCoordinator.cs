@@ -56,8 +56,8 @@ internal sealed class WindowGestureCoordinator : IDisposable
         _win32 = win32;
         _screens = screens;
         _groups = groups;
-        _isShiftPressed = isShiftPressed ?? (() => (PInvoke.GetAsyncKeyState(0x10) & 0x8000) != 0);
-        _isCtrlPressed = isCtrlPressed ?? (() => (PInvoke.GetAsyncKeyState(0x11) & 0x8000) != 0);
+        _isShiftPressed = isShiftPressed ?? (() => KeyState.IsDown((int)VIRTUAL_KEY.VK_SHIFT));
+        _isCtrlPressed = isCtrlPressed ?? (() => KeyState.IsDown((int)VIRTUAL_KEY.VK_CONTROL));
 
         input.AltLeftDownFilter = OnAltLeftDown;
         input.AltRightDownFilter = OnAltRightDown;

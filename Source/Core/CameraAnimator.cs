@@ -70,7 +70,7 @@ internal sealed class CameraAnimator
 
         long elapsed = _clock.TickCount64 - _startTick;
         double t = Math.Clamp(elapsed / (double)_durationMs, 0.0, 1.0);
-        double eased = EaseOutCubic(t);
+        double eased = Easing.EaseOutCubic(t);
 
         _canvas.SetCamera(
             _startX + (_targetX - _startX) * eased,
@@ -85,12 +85,5 @@ internal sealed class CameraAnimator
     public void Cancel()
     {
         _animating = false;
-    }
-
-    /// <summary>Fast start, gentle settle — the standard feel for a UI camera move.</summary>
-    private static double EaseOutCubic(double t)
-    {
-        double inv = 1.0 - t;
-        return 1.0 - inv * inv * inv;
     }
 }

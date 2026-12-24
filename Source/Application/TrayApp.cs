@@ -564,7 +564,7 @@ internal sealed class TrayApp : ApplicationContext
         var point = new Point(x, y);
         if (_minimap.Visible && _minimap.IsOver(point))
         {
-            bool shift = (PInvoke.GetAsyncKeyState(0x10) & 0x8000) != 0;
+            bool shift = KeyState.IsDown((int)VIRTUAL_KEY.VK_SHIFT);
             if (shift)
             {
                 _minimap.BeginScreenDrag(point);

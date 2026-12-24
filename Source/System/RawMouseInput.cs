@@ -14,8 +14,6 @@ namespace CanvasDesktop;
 /// </summary>
 internal sealed class RawMouseInput : IDisposable
 {
-    private const int KeyStateDownBit = 0x8000;
-
     // Initial buffer size — grown on demand if a wake brings more events than fit.
     // Without growth, GetRawInputBuffer returns ERROR_INSUFFICIENT_BUFFER and we
     // can't drain. The OS then coalesces queued WM_INPUT messages, summing per-
@@ -504,20 +502,11 @@ internal sealed class RawMouseInput : IDisposable
         return new Point(pt.X, pt.Y);
     }
 
-    private static bool IsAltDown()
-    {
-        return (PInvoke.GetAsyncKeyState((int)VIRTUAL_KEY.VK_MENU) & KeyStateDownBit) != 0;
-    }
+    private static bool IsAltDown() => KeyState.IsDown((int)VIRTUAL_KEY.VK_MENU);
 
-    private static bool IsCtrlDown()
-    {
-        return (PInvoke.GetAsyncKeyState((int)VIRTUAL_KEY.VK_CONTROL) & KeyStateDownBit) != 0;
-    }
+    private static bool IsCtrlDown() => KeyState.IsDown((int)VIRTUAL_KEY.VK_CONTROL);
 
-    private static bool IsShiftDown()
-    {
-        return (PInvoke.GetAsyncKeyState((int)VIRTUAL_KEY.VK_SHIFT) & KeyStateDownBit) != 0;
-    }
+    private static bool IsShiftDown() => KeyState.IsDown((int)VIRTUAL_KEY.VK_SHIFT);
 
     private unsafe bool IsDesktopOrTaskbarAt(Point pt)
     {

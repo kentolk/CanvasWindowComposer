@@ -167,7 +167,6 @@ internal sealed class OverviewManager : IDisposable, IOverviewController
     // poll read Shift as "Alt still held", so every hold-and-dive gesture was
     // cancelled on the first 30ms tick and the camera churned.
     private const int HoldDiveVkMenu = 0x12;
-    private const int HoldDiveKeyStateDownBit = 0x8000;
     private const double HoldDiveBookmarkRadiusPx = 24;
 
     // Entry zoom-out: a full zoom-out flight of ~0.5s, extended by 0.25s for
@@ -1612,8 +1611,8 @@ internal sealed class OverviewManager : IDisposable, IOverviewController
         // order cancelled a hold that had already crossed the threshold and
         // the dive never committed. Alt-up while Q is still down is a broken
         // combo — that cancels (it also covers focus loss with Q held).
-        bool altHeld = (PInvoke.GetAsyncKeyState(HoldDiveVkMenu) & HoldDiveKeyStateDownBit) != 0;
-        bool qHeld = (PInvoke.GetAsyncKeyState(HoldDiveVkQ) & HoldDiveKeyStateDownBit) != 0;
+        bool altHeld = KeyState.IsDown(HoldDiveVkMenu);
+        bool qHeld = KeyState.IsDown(HoldDiveVkQ);
         if (qHeld && !altHeld)
             _holdDive.Cancel();
         else if (!qHeld)
