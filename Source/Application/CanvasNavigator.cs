@@ -35,7 +35,6 @@ internal sealed class CanvasNavigator : IDisposable
     /// <summary>Hold time before the first advance, and the gap between repeats.</summary>
     private const long EdgeDwellMs = 400;
     private const long EdgeRepeatMs = 700;
-    private const int KeyStateDownBit = 0x8000;
 
     /// <summary>Screen pixels one directional navigation press moves the camera.</summary>
     private const double NavigateStepPx = 40;
@@ -136,13 +135,18 @@ internal sealed class CanvasNavigator : IDisposable
         _animator.Cancel();
         _frameTimer.Stop();
         _wm.SuspendReconcile = true;
-        _canvas.SetCamera(camX, camY);
+        try
+        {
+            _canvas.SetCamera(camX, camY);
 
-
-        // ApplyLayout, not Commit: the grid is a layout change, so the cell sizes
-        // have to reach the real windows. Commit projects move-only.
-        _wm.ApplyLayout();
-        _wm.SuspendReconcile = false;
+            // ApplyLayout, not Commit: the grid is a layout change, so the cell sizes
+            // have to reach the real windows. Commit projects move-only.
+            _wm.ApplyLayout();
+        }
+        finally
+        {
+            _wm.SuspendReconcile = false;
+        }
     }
 
 
@@ -252,9 +256,15 @@ internal sealed class CanvasNavigator : IDisposable
             return;
 
         _wm.SuspendReconcile = true;
-        _canvas.SetWindowFromScreen(target, rect.X, rect.Y, rect.W, rect.H);
-        _wm.ReprojectWindow(target);
-        _wm.SuspendReconcile = false;
+        try
+        {
+            _canvas.SetWindowFromScreen(target, rect.X, rect.Y, rect.W, rect.H);
+            _wm.ReprojectWindow(target);
+        }
+        finally
+        {
+            _wm.SuspendReconcile = false;
+        }
     }
 
     /// <summary>
@@ -267,9 +277,15 @@ internal sealed class CanvasNavigator : IDisposable
     private void ApplyLayoutAction(Action action)
     {
         _wm.SuspendReconcile = true;
-        action();
-        _wm.ApplyLayout();
-        _wm.SuspendReconcile = false;
+        try
+        {
+            action();
+            _wm.ApplyLayout();
+        }
+        finally
+        {
+            _wm.SuspendReconcile = false;
+        }
     }
 
 
@@ -332,7 +348,7 @@ internal sealed class CanvasNavigator : IDisposable
         if (_animator.IsAnimating) return;
 
         NavDirection? edge = EdgeUnderCursor();
-        bool held = (PInvoke.GetAsyncKeyState((int)VIRTUAL_KEY.VK_LBUTTON) & KeyStateDownBit) != 0;
+        bool held = KeyState.IsDown((int)VIRTUAL_KEY.VK_LBUTTON);
 
         if (_edgeTrigger.Update(held, edge, _clock.TickCount64) && edge.HasValue)
             Navigate(edge.Value);
@@ -369,7 +385,7 @@ internal sealed class CanvasNavigator : IDisposable
             return;
         }
 
-        if ((PInvoke.GetAsyncKeyState(0x20) & KeyStateDownBit) != 0)
+        if (KeyState.IsDown((int)VIRTUAL_KEY.VK_SPACE))
         {
             PreviewMruSelection(_canvas.StepMruCycle(forward: true, _metadata));
             return;
@@ -445,15 +461,21 @@ internal sealed class CanvasNavigator : IDisposable
         var (cellX, cellY) = GridArranger.CameraForCell(cell, work.Width, work.Height);
 
         _wm.SuspendReconcile = true;
-        _canvas.SetWindow(hWnd, cellX, cellY, work.Width, work.Height);
+        try
+        {
+            _canvas.SetWindow(hWnd, cellX, cellY, work.Width, work.Height);
 
-        // Follow the newcomer. Windows gives a new window focus, and leaving the
-        // camera behind would park it in a cell the user cannot see — the
-        // opposite of what opening a window is supposed to do.
-        _canvas.SetCamera(cellX, cellY);
-        _canvas.Commit();
-        _wm.ApplyLayout(only: hWnd);
-        _wm.SuspendReconcile = false;
+            // Follow the newcomer. Windows gives a new window focus, and leaving the
+            // camera behind would park it in a cell the user cannot see — the
+            // opposite of what opening a window is supposed to do.
+            _canvas.SetCamera(cellX, cellY);
+            _canvas.Commit();
+            _wm.ApplyLayout(only: hWnd);
+        }
+        finally
+        {
+            _wm.SuspendReconcile = false;
+        }
     }
 
 
@@ -488,7 +510,7 @@ internal sealed class CanvasNavigator : IDisposable
         // tray are first-class navigation waypoints next to the windows.
         if (target is { IsAnchor: true } anchor)
         {
-            FlyToPoint(anchor.X, anchor.Y);
+            StartFlight(anchor.X, anchor.Y);
             return;
         }
 
@@ -524,12 +546,17 @@ internal sealed class CanvasNavigator : IDisposable
         // reprojection raises LOCATIONCHANGE, which feeds back through
         // ReconcileWindow and reads the worker's lag as a user drag.
         _wm.SuspendReconcile = true;
-        _canvas.SetCamera(_canvas.CamX + dx, _canvas.CamY + dy);
-        _canvas.Commit();
-
-        // Flipping this back runs a catch-up reconcile, so anything the user
-        // genuinely moved during the step is still picked up.
-        _wm.SuspendReconcile = false;
+        try
+        {
+            _canvas.SetCamera(_canvas.CamX + dx, _canvas.CamY + dy);
+            _canvas.Commit();
+        }
+        finally
+        {
+            // Flipping this back runs a catch-up reconcile, so anything the user
+            // genuinely moved during the step is still picked up.
+            _wm.SuspendReconcile = false;
+        }
     }
 
     /// <summary>
@@ -545,39 +572,33 @@ internal sealed class CanvasNavigator : IDisposable
         if (world.PinnedToScreen) return;
 
         (double destX, double destY) = CanvasNavigation.CameraToCenterOn(_canvas, _screens, world);
-
-        _wm.SuspendReconcile = true;
-        _animator.AnimateTo(destX, destY, MotionDurationMs);
-        _frameTimer.Start();
+        StartFlight(destX, destY);
     }
 
-    /// <summary>Flight length, zero under ReduceMotion — CameraAnimator then snaps.</summary>
+    /// <summary>Flight length, zero under ReduceMotion — the flight lands without ticking.</summary>
     private long MotionDurationMs => _config.ReduceMotion ? 0 : CameraAnimator.DefaultDurationMs;
 
     /// <summary>
-    /// Glide the camera origin to a saved canvas point (a tray anchor reached
-    /// through Ctrl+Alt+WASD). Same landing semantics as a launcher jump: the
-    /// point becomes the camera origin at the current zoom.
+    /// Start a camera glide to (x, y) — a window centring or a saved anchor
+    /// reached through Ctrl+Alt+WASD. Under ReduceMotion the camera snaps
+    /// inside this call and lands at once; there is no flight to tick.
     /// </summary>
-    private void FlyToPoint(double x, double y)
+    private void StartFlight(double x, double y)
     {
         _wm.SuspendReconcile = true;
+        if (MotionDurationMs <= 0)
+        {
+            _canvas.SetCamera(x, y);
+            LandFlight();
+            return;
+        }
+
         _animator.AnimateTo(x, y, MotionDurationMs);
         _frameTimer.Start();
     }
 
-    private void OnFrame(object? sender, EventArgs e)
+    private void LandFlight()
     {
-        bool running = _animator.Tick();
-
-        if (running)
-        {
-            // Async + transient: hand the batch to the projection worker rather
-            // than blocking the UI thread mid-animation.
-            _wm.Reproject(isAsync: true, isTransient: true);
-            return;
-        }
-
         _frameTimer.Stop();
         // One synchronous commit at the end so windows are at their final
         // positions before the next paint, matching how a pan ends.
@@ -586,6 +607,28 @@ internal sealed class CanvasNavigator : IDisposable
         // Flipping this back runs a catch-up reconcile, so anything the user
         // genuinely moved during the glide is still picked up.
         _wm.SuspendReconcile = false;
+    }
+
+    private void OnFrame(object? sender, EventArgs e)
+    {
+        // Stray tick (the timer stops one message late): nothing in flight.
+        // Landing from one would flip SuspendReconcile back under another
+        // component's flight (teleport/peek) and resume reconcile mid-air.
+        if (!_animator.IsAnimating)
+        {
+            _frameTimer.Stop();
+            return;
+        }
+
+        if (_animator.Tick())
+        {
+            // Async + transient: hand the batch to the projection worker rather
+            // than blocking the UI thread mid-animation.
+            _wm.Reproject(isAsync: true, isTransient: true);
+            return;
+        }
+
+        LandFlight();
     }
 
 
