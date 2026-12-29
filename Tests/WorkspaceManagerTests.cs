@@ -20,6 +20,7 @@ public class WorkspaceManagerTests
         public WorkspaceManager Workspaces;
         public IntPtr Foreground = IntPtr.Zero;
         public int ZonesChangedCount;
+        public List<int> MovedSlots = new();
 
         public Harness(WindowPositionStore? positions = null, ClusterGroupStore? groups = null)
         {
@@ -27,6 +28,7 @@ public class WorkspaceManagerTests
             Workspaces = new WorkspaceManager(
                 Canvas, Wm, Input, Screens, Config, () => Foreground, positions, groups: groups, clock: Clock);
             Workspaces.ZonesChanged += () => ZonesChangedCount++;
+            Workspaces.WindowMovedToZone += slot => MovedSlots.Add(slot);
         }
 
         /// <summary>
@@ -563,6 +565,52 @@ public class WorkspaceManagerTests
         // The group members did not follow an unrelated window.
         Assert.Equal(5000, h.Canvas.Windows[(IntPtr)7].X);
         Assert.Equal(6000, h.Canvas.Windows[(IntPtr)8].X);
+    }
+
+    // ============ Window-move notification (minimap refresh) ============
+
+    [Fact]
+    public void MoveFocusedWindow_FiresWindowMovedToZone_WithTheTargetSlot()
+    {
+        using var h = new Harness();
+        h.Canvas.SetWindow((IntPtr)7, 5000, 5000, 800, 600);
+        h.Foreground = (IntPtr)7;
+
+        h.Input.RaiseWorkspaceMoveWindow(3);
+
+        Assert.Equal(new[] { 3 }, h.MovedSlots);
+    }
+
+    [Fact]
+    public void MoveFocusedWindow_GroupMove_FiresWindowMovedToZoneOnce()
+    {
+        var groups = new ClusterGroupStore();
+        groups.CreateGroup(new[] { (IntPtr)7, (IntPtr)8 });
+        using var h = new Harness(groups: groups);
+        h.Canvas.SetWindow((IntPtr)7, 5000, 5000, 800, 600);
+        h.Canvas.SetWindow((IntPtr)8, 6000, 5000, 400, 300);
+        h.Foreground = (IntPtr)7;
+
+        h.Input.RaiseWorkspaceMoveWindow(2);
+
+        Assert.Equal(new[] { 2 }, h.MovedSlots);
+    }
+
+    [Fact]
+    public void MoveFocusedWindow_Refusals_DoNotFireWindowMovedToZone()
+    {
+        using var h = new Harness();
+        h.Canvas.SetWindow((IntPtr)7, 5000, 5000, 800, 600);
+        h.Canvas.SetPinnedToScreen((IntPtr)7, true);
+        h.Foreground = (IntPtr)7;
+
+        h.Input.RaiseWorkspaceMoveWindow(2);  // pinned: refused
+        h.Foreground = (IntPtr)99;            // untracked: refused
+        h.Input.RaiseWorkspaceMoveWindow(2);
+        h.Foreground = (IntPtr)7;
+        h.Input.RaiseWorkspaceMoveWindow(9);  // invalid slot: refused
+
+        Assert.Empty(h.MovedSlots);
     }
 
     // ============ Config parsing ============

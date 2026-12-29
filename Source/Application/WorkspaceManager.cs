@@ -66,6 +66,15 @@ internal sealed class WorkspaceManager : IDisposable
     /// <summary>Raised when a zone position changes, so the minimap redraws its borders.</summary>
     public event Action? ZonesChanged;
 
+    /// <summary>
+    /// Raised after a window (or its group) lands in zone <paramref name="slot"/>
+    /// via <see cref="MoveWindowToWorkspace"/>, with the target slot. The
+    /// minimap rebuilds its snapshot and widens its frame on this — a zone is
+    /// far outside the neighborhood frame, so without the widening the new
+    /// spot is clipped away and the jump is invisible on the map.
+    /// </summary>
+    public event Action<int>? WindowMovedToZone;
+
     public WorkspaceManager(
         Canvas canvas,
         WindowManager wm,
@@ -591,6 +600,7 @@ internal sealed class WorkspaceManager : IDisposable
                         _wm.ApplyLayout(only: member);
                     _wm.SuspendReconcile = false;
                 }
+                WindowMovedToZone?.Invoke(slot);
                 return true;
             }
         }
@@ -605,6 +615,7 @@ internal sealed class WorkspaceManager : IDisposable
             _wm.ApplyLayout(only: hWnd);
             _wm.SuspendReconcile = false;
         }
+        WindowMovedToZone?.Invoke(slot);
         return true;
     }
 

@@ -178,7 +178,10 @@ internal sealed class MinimapOverlay : Form
         _desktops.AfterStateLoaded += NotifyCanvasChanged;
         canvas.WindowRemoved      += OnCanvasWindowRemoved;
         if (workspaces != null)
+        {
             workspaces.ZonesChanged += NotifyCanvasChanged;
+            workspaces.WindowMovedToZone += OnWorkspaceWindowMoved;
+        }
         // Audio membership changes refresh highlights without waking a hidden
         // minimap, same policy as SnapVisualsChanged.
         if (audio != null)
@@ -192,6 +195,19 @@ internal sealed class MinimapOverlay : Form
     {
         _zoneHoldTimer.Stop();
         RefreshSnapshotIfVisible();
+    }
+
+    /// <summary>
+    /// A window teleported into a zone (Ctrl+Alt+1-5): rebuild the snapshot
+    /// and widen the frame to every zone — the same widening a space switch
+    /// gets — so the landing spot reads on the map instead of staying stale
+    /// (or clipped outside the neighborhood frame) until the next camera move.
+    /// </summary>
+    private void OnWorkspaceWindowMoved(int slot)
+    {
+        _zoneSwitchedAtUtc = DateTime.UtcNow;
+        _zoneHoldTimer?.Start();
+        NotifyCanvasChanged();
     }
 
     /// <summary>Called on canvas changes + by <see cref="DesktopStateCache"/> after restore.</summary>
@@ -631,7 +647,10 @@ internal sealed class MinimapOverlay : Form
         _input.DragStarted -= BringToFront;
         _desktops.AfterStateLoaded -= NotifyCanvasChanged;
         if (_workspaces != null)
+        {
             _workspaces.ZonesChanged -= NotifyCanvasChanged;
+            _workspaces.WindowMovedToZone -= OnWorkspaceWindowMoved;
+        }
         if (_audio != null)
             _audio.HighlightChanged -= OnAudioHighlightChanged;
     }
