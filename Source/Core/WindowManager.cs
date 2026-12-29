@@ -55,6 +55,20 @@ internal sealed class WindowManager : IDisposable
     // Track last projected screen positions to detect manual moves
     private readonly Dictionary<IntPtr, (int x, int y, int w, int h)> _lastScreen = new();
 
+    // Recent async projection targets per window. SWP_ASYNCWINDOWPOS queues
+    // moves into the target app's queue; a busy app (Chromium, CEF) can process
+    // them after a later sync landing move, and the late LOCATIONCHANGE would
+    // otherwise read as a user drag and rewrite the canvas world coords with a
+    // stale mid-flight position — the window then sits shifted until its app
+    // restarts. ReconcileWindow matches the actual position against this
+    // history and sends the window back instead of adopting it.
+    private readonly Dictionary<IntPtr, List<(long tick, int x, int y)>> _asyncTargets = new();
+
+    /// <summary>How long a posted async target stays attributable to us.</summary>
+    internal const long AsyncTargetMemoryMs = 750;
+
+    private const int AsyncTargetHistoryCap = 16;
+
     // Windows with clipped (empty) region to prevent them from fighting off-screen
     private readonly HashSet<IntPtr> _clippedWindows = new();
 
@@ -407,6 +421,9 @@ internal sealed class WindowManager : IDisposable
     {
         var batch = BuildReprojectBatch(out var returning);
 
+        if (isAsync)
+            RecordAsyncTargets(batch);
+
         if (_projection != null)
             _projection.Schedule(batch, isAsync: isAsync, isTransient: isTransient);
         else
@@ -671,8 +688,54 @@ internal sealed class WindowManager : IDisposable
         if (_clippedWindows.Contains(hWnd))
             return;
 
+        // A position-only mismatch that lands on a recently posted async target
+        // is our own queued move arriving late, not a user drag: send the window
+        // back to its canvas spot instead of adopting the stale position.
+        if (Math.Abs(aw - last.w) <= ReconcileTolerancePx &&
+            Math.Abs(ah - last.h) <= ReconcileTolerancePx &&
+            MatchesRecentAsyncTarget(hWnd, ax, ay))
+        {
+            ReprojectWindow(hWnd);
+            return;
+        }
+
         _canvas.SetWindowFromScreen(hWnd, ax, ay, aw, ah);
         _lastScreen[hWnd] = (ax, ay, aw, ah);
+    }
+
+    /// <summary>
+    /// Remember the positions an async batch posts, so a move the target app
+    /// processes late can still be told apart from a genuine user move.
+    /// </summary>
+    private void RecordAsyncTargets(List<BatchMoveItem> batch)
+    {
+        long now = _clock.TickCount64;
+        foreach (var item in batch)
+        {
+            if (!_asyncTargets.TryGetValue(item.HWnd, out var history))
+            {
+                history = new List<(long, int, int)>(AsyncTargetHistoryCap);
+                _asyncTargets[item.HWnd] = history;
+            }
+            history.Add((now, item.Rect.X, item.Rect.Y));
+            while (history.Count > AsyncTargetHistoryCap ||
+                   (history.Count > 0 && now - history[0].tick > AsyncTargetMemoryMs))
+                history.RemoveAt(0);
+        }
+    }
+
+    private bool MatchesRecentAsyncTarget(IntPtr hWnd, int x, int y)
+    {
+        if (!_asyncTargets.TryGetValue(hWnd, out var history) || history.Count == 0)
+            return false;
+        long now = _clock.TickCount64;
+        foreach (var (tick, tx, ty) in history)
+        {
+            if (now - tick > AsyncTargetMemoryMs) continue;
+            if (Math.Abs(x - tx) <= ReconcileTolerancePx && Math.Abs(y - ty) <= ReconcileTolerancePx)
+                return true;
+        }
+        return false;
     }
 
     /// <summary>Remove windows from canvas that no longer exist.</summary>
@@ -702,6 +765,7 @@ internal sealed class WindowManager : IDisposable
         _lastScreen.Remove(hWnd);
         _clippedWindows.Remove(hWnd);
         _offScreen.Remove(hWnd);
+        _asyncTargets.Remove(hWnd);
         _metadata?.Remove(hWnd);
         // Hand the window back its own style if we touched it: rule-opacity
         // windows used to be dropped from _opacityApplied without the 255
@@ -908,6 +972,7 @@ internal sealed class WindowManager : IDisposable
         _win32.BatchMove(batch, isAsync: false, isTransient: false);
         _canvas.ClearWindows();
         _lastScreen.Clear();
+        _asyncTargets.Clear();
         RestoreRuleOpacity();
         RestoreUnfocusedAlpha();
         RestoreBorderModes();

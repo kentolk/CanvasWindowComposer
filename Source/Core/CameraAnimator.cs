@@ -27,6 +27,7 @@ internal sealed class CameraAnimator
     private double _targetX, _targetY;
     private long _startTick;
     private long _durationMs;
+    private Func<double, double> _ease = Easing.EaseOutCubic;
     private bool _animating;
 
     public CameraAnimator(Canvas canvas, IClock? clock = null)
@@ -44,8 +45,12 @@ internal sealed class CameraAnimator
     /// Begin easing to (<paramref name="targetX"/>, <paramref name="targetY"/>).
     /// Retargets cleanly mid-flight: the new run starts from wherever the camera
     /// has actually reached, so holding an arrow key doesn't stutter.
+    /// <paramref name="ease"/> defaults to the standard cubic; short flights
+    /// pass <see cref="Easing.EaseOutQuad"/> so the distance spreads over the
+    /// frames instead of jumping in the first two.
     /// </summary>
-    public void AnimateTo(double targetX, double targetY, long durationMs = DefaultDurationMs)
+    public void AnimateTo(double targetX, double targetY, long durationMs = DefaultDurationMs,
+        Func<double, double>? ease = null)
     {
         if (durationMs <= 0)
         {
@@ -60,6 +65,7 @@ internal sealed class CameraAnimator
         _targetY = targetY;
         _startTick = _clock.TickCount64;
         _durationMs = durationMs;
+        _ease = ease ?? Easing.EaseOutCubic;
         _animating = true;
     }
 
@@ -70,7 +76,7 @@ internal sealed class CameraAnimator
 
         long elapsed = _clock.TickCount64 - _startTick;
         double t = Math.Clamp(elapsed / (double)_durationMs, 0.0, 1.0);
-        double eased = Easing.EaseOutCubic(t);
+        double eased = _ease(t);
 
         _canvas.SetCamera(
             _startX + (_targetX - _startX) * eased,

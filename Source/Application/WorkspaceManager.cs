@@ -50,8 +50,10 @@ internal sealed class WorkspaceManager : IDisposable
 
     // Workspace teleport flight: Shift+Alt+1-5 used to snap the camera; the
     // user asked for a very fast glide instead. Same passive-animator plus
-    // frame-timer pattern as the navigator's fly-to-window.
-    public const long TeleportFlightMs = 100;
+    // frame-timer pattern as the navigator's fly-to-window. 140ms with
+    // EaseOutQuad: at 100ms the cubic front-load moved ~40% of a zone-span in
+    // the first frame, which read as a jump rather than a glide.
+    public const long TeleportFlightMs = 140;
     private const int TeleportFrameIntervalMs = 16;
 
     /// <summary>Peek flight length, zero under ReduceMotion — the animator snaps.</summary>
@@ -199,7 +201,7 @@ internal sealed class WorkspaceManager : IDisposable
             return;
         }
 
-        _teleportAnimator.AnimateTo(destination.X, destination.Y, TeleportFlightMs);
+        _teleportAnimator.AnimateTo(destination.X, destination.Y, TeleportFlightMs, Easing.EaseOutQuad);
         _teleportFrameTimer.Start();
     }
 

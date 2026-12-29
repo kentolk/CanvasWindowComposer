@@ -829,6 +829,89 @@ public class WindowManagerTests
 
     }
 
+    // ==================== STALE ASYNC MOVE GUARD ====================
+
+    private static (Canvas canvas, FakeWindowApi api, WindowManager wm, FakeClock clock) CreateWithClock()
+    {
+        var canvas = new Canvas();
+        var api = new FakeWindowApi();
+        var clock = new FakeClock(start: 1000);
+        var wm = new WindowManager(canvas, api, new FakeAppConfig(), new FakeInputRouter(), clock);
+        return (canvas, api, wm, clock);
+    }
+
+    [Fact]
+    public void ReconcileWindow_StalePostedMove_MatchesRecentAsyncTarget_IsSentBackNotAdopted()
+    {
+        var (canvas, api, wm, clock) = CreateWithClock();
+        canvas.SetWindow((IntPtr)1, 0, 0, 800, 600);
+        api.AddWindow((IntPtr)1, 0, 0, 800, 600);
+
+        // Flight frame: Pan(-200) moves the camera to +200, so the async batch
+        // posts the window to its mid-flight spot (-200, 0). The fake applies
+        // it immediately; in production the move sits in the target app's queue.
+        canvas.Pan(-200, 0);
+        wm.Reproject(isAsync: true);
+
+        // Landing: the sync ApplyLayout puts the window at its final spot
+        // (screen -600) and _lastScreen reads it back.
+        canvas.SetCamera(600, 0);
+        wm.ApplyLayout();
+        Assert.Equal(-600, api.Windows[(IntPtr)1].X);
+
+        // The queued mid-flight move is processed late — the window physically
+        // snaps back to (-200, 0).
+        api.Windows[(IntPtr)1].X = -200;
+        wm.ReconcileWindow((IntPtr)1);
+
+        // Not adopted as a user drag: the canvas world position stays put and
+        // the window goes back to its projected spot.
+        Assert.Equal(0, canvas.Windows[(IntPtr)1].X);
+        Assert.Equal(-600, api.Windows[(IntPtr)1].X);
+    }
+
+    [Fact]
+    public void ReconcileWindow_RealUserMove_StillAdopted()
+    {
+        var (canvas, api, wm, clock) = CreateWithClock();
+        canvas.SetWindow((IntPtr)1, 0, 0, 800, 600);
+        api.AddWindow((IntPtr)1, 0, 0, 800, 600);
+
+        canvas.Pan(-200, 0);
+        wm.Reproject(isAsync: true);
+        canvas.SetCamera(600, 0);
+        wm.ApplyLayout();
+
+        // The user drags the window somewhere the camera never posted.
+        api.Windows[(IntPtr)1].X = 900;
+        wm.ReconcileWindow((IntPtr)1);
+
+        // Adopted: world = screen + camera = 900 + 600.
+        Assert.Equal(1500, canvas.Windows[(IntPtr)1].X);
+    }
+
+    [Fact]
+    public void ReconcileWindow_StaleMoveAfterMemoryWindow_ExpiresAndIsAdopted()
+    {
+        var (canvas, api, wm, clock) = CreateWithClock();
+        canvas.SetWindow((IntPtr)1, 0, 0, 800, 600);
+        api.AddWindow((IntPtr)1, 0, 0, 800, 600);
+
+        canvas.Pan(-200, 0);
+        wm.Reproject(isAsync: true);
+        canvas.SetCamera(600, 0);
+        wm.ApplyLayout();
+
+        // Past the guard's memory the late move can no longer be attributed to
+        // us, so it is adopted like any other mismatch — the documented boundary.
+        clock.Advance(WindowManager.AsyncTargetMemoryMs + 50);
+        api.Windows[(IntPtr)1].X = -200;
+        wm.ReconcileWindow((IntPtr)1);
+
+        // world = screen + camera = -200 + 600.
+        Assert.Equal(400, canvas.Windows[(IntPtr)1].X);
+    }
+
     // ==================== GRID ELIGIBILITY ====================
 
     private const int WsThickFrame = 0x00040000;
