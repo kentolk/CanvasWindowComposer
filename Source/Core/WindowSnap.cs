@@ -4,11 +4,19 @@ using System.Collections.Generic;
 namespace CanvasDesktop;
 
 /// <summary>
+/// The snapped resize rect plus the ruler guides for the edges that clicked
+/// (one per snapped axis; monitor-edge snaps carry no guide).
+/// </summary>
+internal readonly record struct ResizeSnapResult(WindowRect Rect, IReadOnlyList<SnapGuide> Guides);
+
+/// <summary>
 /// Pure snap geometry for the Alt+LMB drag and Alt+RMB resize gestures: the
 /// dragged rect's edges click to neighbouring windows with a fixed gap, snap
 /// to the screen edges with a top inset, and a mouse poke against a monitor's top edge
-/// maximizes to that monitor's working area. No Win32/WinForms — the caller
-/// supplies screen-space rects.
+/// maximizes to that monitor's working area. The resize edge additionally
+/// straightens like the move magnet's ruler: flush to the same-side neighbour
+/// edges and to the neighbour's size, with guide lines for every snapped edge.
+/// No Win32/WinForms — the caller supplies screen-space rects.
 /// </summary>
 internal static class WindowSnap
 {
@@ -36,13 +44,17 @@ internal static class WindowSnap
     /// <summary>
     /// AltSnap ResizeSnap, adapted: while an Alt+RMB resize drags one edge,
     /// that edge clicks to the facing neighbour edges (kept <paramref name="gapPx"/>
-    /// away) and snap to the monitor edges (with the top inset). An edge only snaps while the
-    /// dragged rect's perpendicular range overlaps the snap target's (within
+    /// away), snaps to the monitor edges (with the top inset), and straightens
+    /// like the move magnet's ruler: flush to the same-side neighbour edges and
+    /// to the neighbour's size when the dragged dimension comes within
+    /// <paramref name="thresholdPx"/>. All candidates compete by distance to
+    /// the moving edge; the closest wins. An edge only snaps while the dragged
+    /// rect's perpendicular range overlaps the snap target's (within
     /// <paramref name="thresholdPx"/>), so edges do not grab across a gap.
     /// A Centre axis never snaps — AltSnap leaves centre resizes unsnapped.
     /// A Pinned axis (edge grab) never snaps either: that side does not move.
     /// </summary>
-    public static WindowRect SnapResize(
+    public static ResizeSnapResult SnapResizeWithGuides(
         WindowRect resized,
         IReadOnlyList<WindowRect> neighbours,
         IScreens screens,
@@ -51,13 +63,25 @@ internal static class WindowSnap
         int gapPx = GapPx,
         int thresholdPx = ThresholdPx)
     {
+        var guides = new List<SnapGuide>();
         var r = resized;
         if (axisX != ResizeAxis.Center && axisX != ResizeAxis.Pinned && r.W > Canvas.MinWindowWidth)
-            SnapResizeX(ref r, neighbours, screens, axisX == ResizeAxis.Min, axisX == ResizeAxis.Max, gapPx, thresholdPx);
+            SnapResizeX(ref r, neighbours, screens, axisX == ResizeAxis.Min, axisX == ResizeAxis.Max, gapPx, thresholdPx, guides);
         if (axisY != ResizeAxis.Center && axisY != ResizeAxis.Pinned && r.H > Canvas.MinWindowHeight)
-            SnapResizeY(ref r, neighbours, screens, axisY == ResizeAxis.Min, axisY == ResizeAxis.Max, gapPx, thresholdPx);
-        return r;
+            SnapResizeY(ref r, neighbours, screens, axisY == ResizeAxis.Min, axisY == ResizeAxis.Max, gapPx, thresholdPx, guides);
+        return new ResizeSnapResult(r, guides);
     }
+
+    /// <summary><see cref="SnapResizeWithGuides"/> without the guides.</summary>
+    public static WindowRect SnapResize(
+        WindowRect resized,
+        IReadOnlyList<WindowRect> neighbours,
+        IScreens screens,
+        ResizeAxis axisX,
+        ResizeAxis axisY,
+        int gapPx = GapPx,
+        int thresholdPx = ThresholdPx)
+        => SnapResizeWithGuides(resized, neighbours, screens, axisX, axisY, gapPx, thresholdPx).Rect;
 
     /// <summary>
     /// Per axis, the dragged edge clicks to the nearest neighbour edge that is
@@ -142,109 +166,171 @@ internal static class WindowSnap
             r = new WindowRect(r.X, r.Y, m.Right - r.X, r.H);
     }
 
-    /// <summary>Snap the moving X edge(s) of a resize to neighbour and monitor edges.</summary>
+    /// <summary>
+    /// One place the moving resize edge can click to, with the distance from
+    /// its current position. Distances beyond the threshold never win; ties go
+    /// to the first candidate added.
+    /// </summary>
+    private readonly record struct EdgeCandidate(double Distance, double Target, SnapGuide? Guide);
+
+    private static bool PickBestEdge(IReadOnlyList<EdgeCandidate> candidates, int threshold,
+        out double target, out SnapGuide? guide)
+    {
+        target = double.NaN;
+        guide = null;
+        double best = double.MaxValue;
+        foreach (var c in candidates)
+        {
+            if (c.Distance > threshold || c.Distance >= best) continue;
+            best = c.Distance;
+            target = c.Target;
+            guide = c.Guide;
+        }
+        return !double.IsNaN(target);
+    }
+
+    /// <summary>Vertical ruler line at <paramref name="position"/>, spanning both rects.</summary>
+    private static SnapGuide VGuide(double position, WindowRect a, WindowRect b) =>
+        new(true, position, Math.Min(a.Y, b.Y), Math.Max(a.Y + a.H, b.Y + b.H));
+
+    /// <summary>Horizontal ruler line at <paramref name="position"/>, spanning both rects.</summary>
+    private static SnapGuide HGuide(double position, WindowRect a, WindowRect b) =>
+        new(false, position, Math.Min(a.X, b.X), Math.Max(a.X + a.W, b.X + b.W));
+
+    /// <summary>
+    /// Snap the moving X edge(s) of a resize. Every neighbour edge is a
+    /// candidate: the facing edge with the gap, the same-edge ruler (flush),
+    /// and the size magnet (the dragged edge lands so the rect's width equals
+    /// the neighbour's width). Monitor edges compete silently.
+    /// </summary>
     private static void SnapResizeX(
         ref WindowRect r, IReadOnlyList<WindowRect> neighbours, IScreens screens,
-        bool snapLeft, bool snapRight, int gap, int threshold)
+        bool snapLeft, bool snapRight, int gap, int threshold, List<SnapGuide> guides)
     {
         if (snapLeft)
         {
-            // The left edge clicks to neighbour right edges (gap away) and the
-            // monitor's left edge (flush).
-            double best = double.MaxValue, target = double.NaN;
+            var candidates = new List<EdgeCandidate>();
             foreach (var n in neighbours)
             {
                 if (!OverlapsTolerant(r.Y, r.Y + r.H, n.Y, n.Y + n.H, threshold)) continue;
-                double d = Math.Abs(r.X - (n.X + n.W + gap));
-                if (d <= threshold && d < best) { best = d; target = n.X + n.W + gap; }
+                candidates.Add(new EdgeCandidate(Math.Abs(r.X - (n.X + n.W + gap)),
+                    n.X + n.W + gap, VGuide(n.X + n.W + gap / 2.0, r, n)));
+                candidates.Add(new EdgeCandidate(Math.Abs(r.X - n.X),
+                    n.X, VGuide(n.X, r, n)));
+                candidates.Add(new EdgeCandidate(Math.Abs(r.W - n.W),
+                    r.X + r.W - n.W, VGuide(r.X + r.W - n.W, r, n)));
             }
             foreach (var m in screens.AllBounds)
             {
                 if (!OverlapsTolerant(r.Y, r.Y + r.H, m.Y, m.Bottom, threshold)) continue;
-                double d = Math.Abs(r.X - m.X);
-                if (d <= threshold && d < best) { best = d; target = m.X; }
+                candidates.Add(new EdgeCandidate(Math.Abs(r.X - m.X), m.X, null));
             }
-            if (!double.IsNaN(target))
+            if (PickBestEdge(candidates, threshold, out double target, out SnapGuide? guide))
             {
                 int width = r.X + r.W - (int)target;
                 if (width >= Canvas.MinWindowWidth)
+                {
                     r = new WindowRect((int)target, r.Y, width, r.H);
+                    if (guide is SnapGuide g) guides.Add(g);
+                }
             }
         }
         if (snapRight)
         {
             // The right edge moves: the origin stays, the width changes.
-            double best = double.MaxValue, targetEdge = double.NaN;
+            var candidates = new List<EdgeCandidate>();
             foreach (var n in neighbours)
             {
                 if (!OverlapsTolerant(r.Y, r.Y + r.H, n.Y, n.Y + n.H, threshold)) continue;
-                double d = Math.Abs((r.X + r.W) - (n.X - gap));
-                if (d <= threshold && d < best) { best = d; targetEdge = n.X - gap; }
+                candidates.Add(new EdgeCandidate(Math.Abs((r.X + r.W) - (n.X - gap)),
+                    n.X - gap, VGuide(n.X - gap / 2.0, r, n)));
+                candidates.Add(new EdgeCandidate(Math.Abs((r.X + r.W) - (n.X + n.W)),
+                    n.X + n.W, VGuide(n.X + n.W, r, n)));
+                candidates.Add(new EdgeCandidate(Math.Abs(r.W - n.W),
+                    r.X + n.W, VGuide(r.X + n.W, r, n)));
             }
             foreach (var m in screens.AllBounds)
             {
                 if (!OverlapsTolerant(r.Y, r.Y + r.H, m.Y, m.Bottom, threshold)) continue;
-                double d = Math.Abs((r.X + r.W) - m.Right);
-                if (d <= threshold && d < best) { best = d; targetEdge = m.Right; }
+                candidates.Add(new EdgeCandidate(Math.Abs((r.X + r.W) - m.Right), m.Right, null));
             }
-            if (!double.IsNaN(targetEdge))
+            if (PickBestEdge(candidates, threshold, out double targetEdge, out SnapGuide? guide))
             {
                 int width = (int)(targetEdge - r.X);
                 if (width >= Canvas.MinWindowWidth)
+                {
                     r = new WindowRect(r.X, r.Y, width, r.H);
+                    if (guide is SnapGuide g) guides.Add(g);
+                }
             }
         }
     }
 
-    /// <summary>Snap the moving Y edge(s) of a resize to neighbour and monitor edges.</summary>
+    /// <summary>
+    /// Snap the moving Y edge(s) of a resize. Same candidate families as the
+    /// X axis: facing edge with the gap, same-edge ruler, size magnet; monitor
+    /// edges compete silently.
+    /// </summary>
     private static void SnapResizeY(
         ref WindowRect r, IReadOnlyList<WindowRect> neighbours, IScreens screens,
-        bool snapTop, bool snapBottom, int gap, int threshold)
+        bool snapTop, bool snapBottom, int gap, int threshold, List<SnapGuide> guides)
     {
         if (snapTop)
         {
-            double best = double.MaxValue, target = double.NaN;
+            var candidates = new List<EdgeCandidate>();
             foreach (var n in neighbours)
             {
                 if (!OverlapsTolerant(r.X, r.X + r.W, n.X, n.X + n.W, threshold)) continue;
-                double d = Math.Abs(r.Y - (n.Y + n.H + gap));
-                if (d <= threshold && d < best) { best = d; target = n.Y + n.H + gap; }
+                candidates.Add(new EdgeCandidate(Math.Abs(r.Y - (n.Y + n.H + gap)),
+                    n.Y + n.H + gap, HGuide(n.Y + n.H + gap / 2.0, r, n)));
+                candidates.Add(new EdgeCandidate(Math.Abs(r.Y - n.Y),
+                    n.Y, HGuide(n.Y, r, n)));
+                candidates.Add(new EdgeCandidate(Math.Abs(r.H - n.H),
+                    r.Y + r.H - n.H, HGuide(r.Y + r.H - n.H, r, n)));
             }
             foreach (var m in screens.AllBounds)
             {
                 if (!OverlapsTolerant(r.X, r.X + r.W, m.X, m.Right, threshold)) continue;
                 double monitorTopWithGap = m.Y + gap;
-                double d = Math.Abs(r.Y - monitorTopWithGap);
-                if (d <= threshold && d < best) { best = d; target = monitorTopWithGap; }
+                candidates.Add(new EdgeCandidate(Math.Abs(r.Y - monitorTopWithGap), monitorTopWithGap, null));
             }
-            if (!double.IsNaN(target))
+            if (PickBestEdge(candidates, threshold, out double target, out SnapGuide? guide))
             {
                 int height = r.Y + r.H - (int)target;
                 if (height >= Canvas.MinWindowHeight)
+                {
                     r = new WindowRect(r.X, (int)target, r.W, height);
+                    if (guide is SnapGuide g) guides.Add(g);
+                }
             }
         }
         if (snapBottom)
         {
             // The bottom edge moves: the origin stays, the height changes.
-            double best = double.MaxValue, targetEdge = double.NaN;
+            var candidates = new List<EdgeCandidate>();
             foreach (var n in neighbours)
             {
                 if (!OverlapsTolerant(r.X, r.X + r.W, n.X, n.X + n.W, threshold)) continue;
-                double d = Math.Abs((r.Y + r.H) - (n.Y - gap));
-                if (d <= threshold && d < best) { best = d; targetEdge = n.Y - gap; }
+                candidates.Add(new EdgeCandidate(Math.Abs((r.Y + r.H) - (n.Y - gap)),
+                    n.Y - gap, HGuide(n.Y - gap / 2.0, r, n)));
+                candidates.Add(new EdgeCandidate(Math.Abs((r.Y + r.H) - (n.Y + n.H)),
+                    n.Y + n.H, HGuide(n.Y + n.H, r, n)));
+                candidates.Add(new EdgeCandidate(Math.Abs(r.H - n.H),
+                    r.Y + n.H, HGuide(r.Y + n.H, r, n)));
             }
             foreach (var m in screens.AllBounds)
             {
                 if (!OverlapsTolerant(r.X, r.X + r.W, m.X, m.Right, threshold)) continue;
-                double d = Math.Abs((r.Y + r.H) - m.Bottom);
-                if (d <= threshold && d < best) { best = d; targetEdge = m.Bottom; }
+                candidates.Add(new EdgeCandidate(Math.Abs((r.Y + r.H) - m.Bottom), m.Bottom, null));
             }
-            if (!double.IsNaN(targetEdge))
+            if (PickBestEdge(candidates, threshold, out double targetEdge, out SnapGuide? guide))
             {
                 int height = (int)(targetEdge - r.Y);
                 if (height >= Canvas.MinWindowHeight)
+                {
                     r = new WindowRect(r.X, r.Y, r.W, height);
+                    if (guide is SnapGuide g) guides.Add(g);
+                }
             }
         }
     }

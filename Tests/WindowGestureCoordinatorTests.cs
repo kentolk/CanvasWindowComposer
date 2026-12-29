@@ -516,6 +516,28 @@ public class WindowGestureCoordinatorTests : IDisposable
     }
 
     [Fact]
+    public void AltRightResize_RightEdgeOntoNeighbourRight_StraightensTheRowAndShowsTheGuide()
+    {
+        IntPtr hWnd = AddTrackedWindow();                                  // (100,100,400,300)
+        _api.AddWindow((IntPtr)43, 35, 100, 370, 100, 1, ThickFrame);     // right edge 405
+        _wm.RegisterWindow((IntPtr)43);
+
+        // Grab the middle of the right edge; drag to 402 — 3px from the
+        // neighbour's right edge (405): the flush ruler snaps the width to 305.
+        Assert.True(_input.AltRightDownFilter!(500, 250));
+        _input.RaiseWindowGestureMoved(402, 250);
+
+        Assert.Equal(100, _api.Windows[hWnd].X);
+        Assert.Equal(305, _api.Windows[hWnd].W);
+        // The guide reaches the canvas as a world-space vertical line.
+        var guide = Assert.Single(_canvas.ActiveSnapGuides);
+        Assert.True(guide.IsVertical);
+        Assert.Equal(405.0, guide.Position);
+
+        _input.RaiseWindowGestureEnded();
+    }
+
+    [Fact]
     public void AltRightResize_ReleaseDoesNotReapplyRawRectOrSnap()
     {
         IntPtr hWnd = AddTrackedWindow();

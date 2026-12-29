@@ -220,9 +220,10 @@ internal sealed class WindowGestureCoordinator : IDisposable
         List<WindowRect> neighbours = NeighbourRects(_target);
         if (_resizing)
         {
-            rect = WindowSnap.SnapResize(rect.Value, neighbours, _screens,
+            var snap = WindowSnap.SnapResizeWithGuides(rect.Value, neighbours, _screens,
                 _controller.AxisX, _controller.AxisY);
-            SetActiveVisuals(Array.Empty<SnapGuide>());
+            rect = snap.Rect;
+            SetActiveVisuals(snap.Guides);
         }
         else
         {
@@ -322,12 +323,13 @@ internal sealed class WindowGestureCoordinator : IDisposable
 
     private void ApplyClusterResize(WindowRect resizedRoot)
     {
-        resizedRoot = WindowSnap.SnapResize(
+        var rootSnap = WindowSnap.SnapResizeWithGuides(
             resizedRoot,
             NeighbourRects(_target),
             _screens,
             _controller.AxisX,
             _controller.AxisY);
+        resizedRoot = rootSnap.Rect;
         var resized = SnapCluster.ResizeClusterProportional(
             _clusterOriginalRects,
             _target,
@@ -343,7 +345,7 @@ internal sealed class WindowGestureCoordinator : IDisposable
             CommitRealWindow(hWnd, resize: true);
         }
         _lastApplied = resizedRoot;
-        PublishClusterVisuals(Array.Empty<SnapGuide>());
+        PublishClusterVisuals(rootSnap.Guides);
     }
 
     private void ApplyClusterTranslation(int dx, int dy)

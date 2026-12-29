@@ -219,4 +219,97 @@ public class WindowSnapTests
 
         Assert.Equal(resized, r);
     }
+
+    // ============ RESIZE MAGNET: ruler alignment + size matching ============
+
+    [Fact]
+    public void SnapResize_RightEdgeFlushOntoNeighbourRight_StraightensTheRow()
+    {
+        var resized = new WindowRect(0, 100, 400, 300);
+        // The neighbour's right edge sits 5px right of the dragged edge (400).
+        var neighbour = new WindowRect(35, 100, 370, 100);
+
+        var snap = WindowSnap.SnapResizeWithGuides(resized, Rects(neighbour), Screens,
+            ResizeAxis.Max, ResizeAxis.Center);
+
+        Assert.Equal(405, snap.Rect.X + snap.Rect.W);
+        var guide = Assert.Single(snap.Guides);
+        Assert.True(guide.IsVertical);
+        Assert.Equal(405, guide.Position);
+    }
+
+    [Fact]
+    public void SnapResize_BottomEdgeFlushOntoNeighbourBottom_MatchesHeight()
+    {
+        var resized = new WindowRect(100, 100, 400, 300);       // bottom 400
+        var neighbour = new WindowRect(150, 150, 200, 235);     // bottom 385, 15px away
+
+        var snap = WindowSnap.SnapResizeWithGuides(resized, Rects(neighbour), Screens,
+            ResizeAxis.Center, ResizeAxis.Max);
+
+        Assert.Equal(385, snap.Rect.Y + snap.Rect.H);
+        var guide = Assert.Single(snap.Guides);
+        Assert.False(guide.IsVertical);
+        Assert.Equal(385, guide.Position);
+    }
+
+    [Fact]
+    public void SnapResize_RightEdge_SizeMagnet_MatchesNeighbourWidth()
+    {
+        var resized = new WindowRect(100, 100, 210, 300);       // W=210, right edge 310
+        var neighbour = new WindowRect(800, 120, 225, 100);    // W=225: size distance 15
+
+        var snap = WindowSnap.SnapResizeWithGuides(resized, Rects(neighbour), Screens,
+            ResizeAxis.Max, ResizeAxis.Center);
+
+        // The width clicks to the neighbour's 225: the right edge lands at 325.
+        Assert.Equal(225, snap.Rect.W);
+        Assert.Equal(325, snap.Rect.X + snap.Rect.W);
+        var guide = Assert.Single(snap.Guides);
+        Assert.Equal(325, guide.Position);
+    }
+
+    [Fact]
+    public void SnapResize_LeftEdge_SizeMagnet_KeepsTheFixedRightEdge()
+    {
+        var resized = new WindowRect(300, 100, 250, 300);      // W=250, right edge 550
+        var neighbour = new WindowRect(800, 120, 225, 100);    // W=225: size distance 25 > 20
+
+        var snap = WindowSnap.SnapResizeWithGuides(resized, Rects(neighbour), Screens,
+            ResizeAxis.Min, ResizeAxis.Center);
+
+        Assert.Equal(resized, snap.Rect);
+        Assert.Empty(snap.Guides);
+    }
+
+    [Fact]
+    public void SnapResize_SizeMagnet_RequiresPerpendicularOverlap()
+    {
+        var resized = new WindowRect(100, 100, 210, 300);
+        // Close width, but the neighbour sits far below: no vertical overlap.
+        var neighbour = new WindowRect(800, 900, 225, 100);
+
+        var snap = WindowSnap.SnapResizeWithGuides(resized, Rects(neighbour), Screens,
+            ResizeAxis.Max, ResizeAxis.Center);
+
+        Assert.Equal(resized, snap.Rect);
+        Assert.Empty(snap.Guides);
+    }
+
+    [Fact]
+    public void SnapResize_CornerDrag_ProducesOneGuidePerSnappedAxis()
+    {
+        var resized = new WindowRect(100, 100, 210, 300);   // right 310, bottom 400
+        var rightN = new WindowRect(245, 100, 70, 100);     // right edge 315: flush distance 5
+        var bottomN = new WindowRect(100, 330, 100, 60);    // bottom edge 390: flush distance 10
+
+        var snap = WindowSnap.SnapResizeWithGuides(resized, Rects(rightN, bottomN), Screens,
+            ResizeAxis.Max, ResizeAxis.Max);
+
+        Assert.Equal(315, snap.Rect.X + snap.Rect.W);
+        Assert.Equal(390, snap.Rect.Y + snap.Rect.H);
+        Assert.Equal(2, snap.Guides.Count);
+        Assert.Contains(snap.Guides, g => g.IsVertical && g.Position == 315);
+        Assert.Contains(snap.Guides, g => !g.IsVertical && g.Position == 390);
+    }
 }
