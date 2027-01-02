@@ -113,9 +113,16 @@ internal sealed class FakeWindowApi : IWindowApi
     /// <summary>Test hook: minimum window height a fake app clamps resizes to.</summary>
     public int MinResizeHeightPx = 0;
 
+    /// <summary>
+    /// Ordered record of moves and repaint requests, so a test can assert the
+    /// repaint nudge arrives after the move that brought the window back.
+    /// </summary>
+    public readonly List<string> Order = new();
+
     public void SetWindowPosition(IntPtr hWnd, int x, int y, int w, int h, uint flags)
     {
         SetPositionCalls.Add((hWnd, x, y, w, h, flags));
+        Order.Add($"setpos:{hWnd}");
         if (Windows.TryGetValue(hWnd, out var win))
         {
             // Honour SWP_NOMOVE / SWP_NOSIZE the way Win32 does, so callers that
@@ -133,7 +140,11 @@ internal sealed class FakeWindowApi : IWindowApi
 
     public readonly List<IntPtr> InvalidatedWindows = new();
 
-    public void InvalidateWindow(IntPtr hWnd) => InvalidatedWindows.Add(hWnd);
+    public void InvalidateWindow(IntPtr hWnd)
+    {
+        InvalidatedWindows.Add(hWnd);
+        Order.Add($"invalidate:{hWnd}");
+    }
 
     /// <summary>hWnds passed to <see cref="CloseWindow"/>, in call order.</summary>
     public readonly List<IntPtr> ClosedWindows = new();
@@ -232,6 +243,7 @@ internal sealed class FakeWindowApi : IWindowApi
                     if (!item.PosOnly) { win.W = r.W; win.H = r.H; }
                 }
             }
+            Order.Add($"move:{item.HWnd}");
         }
     }
 }

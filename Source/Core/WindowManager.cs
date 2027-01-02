@@ -82,6 +82,13 @@ internal sealed class WindowManager : IDisposable
     // something invalidates it. Nothing else in the pipeline does.
     private readonly HashSet<IntPtr> _offScreen = new();
 
+    // Windows whose return-on-screen nudge was recorded but has not landed yet.
+    // The batch carrying a nudge can be replaced or cancelled before the worker
+    // applies it; the nudge has to survive that, or the window comes back with
+    // the stale surface of a suspended renderer and nothing ever repaints it.
+    private readonly object _nudgeLock = new();
+    private readonly HashSet<IntPtr> _nudgePending = new();
+
     private long _lastReprojectTick;
 
     // The last tracked window the system handed focus to. A window opened off
@@ -150,6 +157,8 @@ internal sealed class WindowManager : IDisposable
         _clock = clock ?? SystemClock.Instance;
         _vds = vds;
         _projection = useAsyncProjection ? new ProjectionWorker(win32) : null;
+        if (_projection != null)
+            _projection.BatchApplied = OnNudgeBatchApplied;
         _rules = rules;
         _metadata = metadata;
         _positions = positions;
@@ -431,13 +440,18 @@ internal sealed class WindowManager : IDisposable
             RecordAsyncTargets(batch);
 
         if (_projection != null)
-            _projection.Schedule(batch, isAsync: isAsync, isTransient: isTransient);
+        {
+            // The nudge rides with the batch: the worker invalidates once the
+            // move has actually landed. Invalidating here would fire while the
+            // window is still off screen, where a suspended renderer ignores it.
+            _projection.Schedule(batch, isAsync: isAsync, isTransient: isTransient, invalidateAfter: returning);
+        }
         else
+        {
             _win32.BatchMove(batch, isAsync: isAsync, isTransient: isTransient);
-
-        // After the move, so the repaint lands at the new position rather than
-        // the off-screen one the window is leaving.
-        InvalidateAll(returning);
+            InvalidateAll(returning);
+            ClearNudgePending(returning);
+        }
     }
 
     /// <summary>
@@ -459,7 +473,7 @@ internal sealed class WindowManager : IDisposable
         var batch = BuildReprojectBatch(out var returning, force: interrupted);
         _win32.BatchMove(batch, isAsync: isAsync, isTransient: isTransient);
         InvalidateAll(returning);
-
+        ClearNudgePending(returning);
     }
 
     private List<BatchMoveItem> BuildReprojectBatch()
@@ -475,6 +489,11 @@ internal sealed class WindowManager : IDisposable
     {
         var batch = new List<BatchMoveItem>();
         returning = new List<IntPtr>();
+
+        // A batch the worker has not applied yet invalidates the "already at the
+        // target position" bookkeeping below: the move that wrote _lastScreen
+        // may never reach the windows, so skipping on it would strand one.
+        bool forceAll = force || (_projection?.HasUnapplied ?? false);
 
         // Monitor layout can't change mid-batch, and every lookup goes through
         // Screen.AllScreens -> EnumDisplayMonitors plus two array allocations.
@@ -493,10 +512,20 @@ internal sealed class WindowManager : IDisposable
             if (!onScreen)
             {
                 _offScreen.Add(hWnd);
+                lock (_nudgeLock) _nudgePending.Remove(hWnd);
             }
-            else if (_offScreen.Remove(hWnd))
+            else
             {
-                returning.Add(hWnd);
+                bool fresh = _offScreen.Remove(hWnd);
+                bool pending;
+                lock (_nudgeLock)
+                {
+                    pending = _nudgePending.Contains(hWnd);
+                    if (fresh || pending)
+                        _nudgePending.Add(hWnd);
+                }
+                if (fresh || pending)
+                    returning.Add(hWnd);
             }
 
             bool wasClipped = _clippedWindows.Contains(hWnd);
@@ -528,7 +557,7 @@ internal sealed class WindowManager : IDisposable
             // round trip per window, and a busy app stalled the whole canvas.
             // The navigation glide ends with exactly such a commit, since the
             // projection worker already applied those positions.
-            if (!force && _lastScreen.TryGetValue(hWnd, out var prev) && prev.x == r.X && prev.y == r.Y)
+            if (!forceAll && _lastScreen.TryGetValue(hWnd, out var prev) && prev.x == r.X && prev.y == r.Y)
                 continue;
 
             batch.Add(new BatchMoveItem(hWnd, r, PosOnly: true));
@@ -598,6 +627,9 @@ internal sealed class WindowManager : IDisposable
             _win32.InvalidateWindow(item.HWnd);
         }
 
+        // Every window just got a real move and a repaint request; no nudge is
+        // waiting on a batch that may never run anymore.
+        lock (_nudgeLock) _nudgePending.Clear();
     }
 
     /// <summary>
@@ -631,11 +663,31 @@ internal sealed class WindowManager : IDisposable
         // the real size so Reconcile doesn't read the floor as a user resize.
         var (_, _, actualW, actualH) = _win32.GetWindowRect(hWnd);
 
+        // This single sync move is the whole projection, so it owns the
+        // off-screen bookkeeping and the return nudge the batch path gets.
+        bool nudge = false;
+        if (!IsOnAnyScreen(_win32.GetScreenWorkingAreas(), r.X, r.Y, r.W, r.H))
+        {
+            _offScreen.Add(hWnd);
+            lock (_nudgeLock) _nudgePending.Remove(hWnd);
+        }
+        else
+        {
+            bool fresh = _offScreen.Remove(hWnd);
+            lock (_nudgeLock)
+            {
+                nudge = fresh || _nudgePending.Contains(hWnd);
+                if (nudge) _nudgePending.Remove(hWnd);
+            }
+        }
+
         _win32.SetWindowPosition(hWnd, r.X, r.Y, actualW, actualH,
             (uint)(SET_WINDOW_POS_FLAGS.SWP_NOZORDER | SET_WINDOW_POS_FLAGS.SWP_NOACTIVATE |
                    SET_WINDOW_POS_FLAGS.SWP_NOSIZE));
 
         _lastScreen[hWnd] = (r.X, r.Y, actualW, actualH);
+        if (nudge)
+            _win32.InvalidateWindow(hWnd);
         return true;
     }
 
@@ -761,6 +813,22 @@ internal sealed class WindowManager : IDisposable
     {
         foreach (var hWnd in windows)
             _win32.InvalidateWindow(hWnd);
+    }
+
+    private void ClearNudgePending(List<IntPtr> windows)
+    {
+        if (windows.Count == 0) return;
+        lock (_nudgeLock)
+            foreach (var hWnd in windows)
+                _nudgePending.Remove(hWnd);
+    }
+
+    // Worker thread, once a batch's nudge has landed with the move.
+    private void OnNudgeBatchApplied(List<IntPtr> invalidated)
+    {
+        lock (_nudgeLock)
+            foreach (var hWnd in invalidated)
+                _nudgePending.Remove(hWnd);
     }
 
     /// <summary>Drop a single window from canvas and internal tracking.</summary>

@@ -44,7 +44,17 @@ internal sealed class ProjectionWorker : IDisposable
         public long Seq;
         public bool IsTransient;
         public bool IsAsync;
+        public List<IntPtr>? InvalidateAfter;
     }
+
+    /// <summary>
+    /// Invoked on the worker thread once a batch has run to completion, with the
+    /// windows the caller asked to be nudged afterwards. Invalidating after the
+    /// move is the whole point: a window the canvas just brought back on screen
+    /// comes off a suspended renderer with a stale surface unless something
+    /// repaints it at the new position.
+    /// </summary>
+    public Action<List<IntPtr>>? BatchApplied;
 
     public ProjectionWorker(IWindowApi win32)
     {
@@ -61,12 +71,20 @@ internal sealed class ProjectionWorker : IDisposable
     public void Schedule(
         List<BatchMoveItem> items,
         bool isAsync,
-        bool isTransient)
+        bool isTransient,
+        List<IntPtr>? invalidateAfter = null)
     {
         long seq = Interlocked.Increment(ref _scheduled);
-        Volatile.Write(ref _pending, new Job { Items = items, Seq = seq, IsAsync = isAsync, IsTransient = isTransient });
+        Volatile.Write(ref _pending, new Job { Items = items, Seq = seq, IsAsync = isAsync, IsTransient = isTransient, InvalidateAfter = invalidateAfter });
         _signal.Set();
     }
+
+    /// <summary>
+    /// True while a handed-over batch has not run to completion. Batch builds
+    /// must not trust their "already at the target position" bookkeeping in
+    /// that window — the move it records may never reach the windows.
+    /// </summary>
+    public bool HasUnapplied => Volatile.Read(ref _scheduled) != Volatile.Read(ref _applied);
 
     /// <summary>
     /// Drop any queued batch and cancel the in-flight one if any. The
@@ -116,6 +134,7 @@ internal sealed class ProjectionWorker : IDisposable
             }
             _signal.Reset();
             if (_disposed) break;
+            List<IntPtr>? invalidate = null;
             lock (_processLock)
             {
                 Job? job = Interlocked.Exchange(ref _pending, null);
@@ -128,8 +147,20 @@ internal sealed class ProjectionWorker : IDisposable
                     // and some did not — indistinguishable from none, as far as
                     // the caller's bookkeeping goes.
                     if (!cts.IsCancellationRequested)
+                    {
                         Volatile.Write(ref _applied, job.Seq);
+                        invalidate = job.InvalidateAfter;
+                    }
                 }
+            }
+            // Outside the lock: the nudge only has to follow the move, and
+            // holding _processLock across cross-process RedrawWindow calls
+            // would stall ClearPending for no ordering gain.
+            if (invalidate != null && invalidate.Count > 0)
+            {
+                foreach (var hWnd in invalidate)
+                    _win32.InvalidateWindow(hWnd);
+                BatchApplied?.Invoke(invalidate);
             }
         }
     }

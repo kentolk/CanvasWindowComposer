@@ -1147,6 +1147,105 @@ public class WindowManagerTests
         Assert.Equal((300, 300, 400, 300), api.GetWindowRect((IntPtr)1));
     }
 
+    private static bool WaitOrderEntry(FakeWindowApi api, string entry, TimeSpan timeout)
+    {
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        while (sw.Elapsed < timeout)
+        {
+            if (api.Order.Contains(entry)) return true;
+            System.Threading.Thread.Sleep(10);
+        }
+        return false;
+    }
+
+    [Fact]
+    public void Reproject_Async_ReturningWindowIsNudgedAfterTheWorkerAppliesTheBatch()
+    {
+        // A window coming back on screen wakes a suspended renderer with a
+        // repaint request. Firing that request while the batch is still queued
+        // means the window is still off screen — the renderer ignores it and
+        // comes back with the stale surface.
+        var canvas = new Canvas();
+        var api = new FakeWindowApi();
+        var clock = new FakeClock();
+        using var wm = new WindowManager(canvas, api, new FakeAppConfig(), new FakeInputRouter(),
+            clock, vds: null, useAsyncProjection: true);
+
+        canvas.SetWindow((IntPtr)1, 5000, 5000, 400, 300);
+        api.AddWindow((IntPtr)1, 0, 0, 400, 300);
+        canvas.Commit(); // sync: window moves off screen, off-screen bookkeeping set
+        api.Order.Clear();
+
+        clock.Now = 10_000;
+        canvas.SetCamera(4900, 4900); // async batch carries the window back on screen
+
+        Assert.True(WaitOrderEntry(api, "invalidate:1", TimeSpan.FromSeconds(5)),
+            "returning window was never nudged");
+        Assert.True(api.Order.IndexOf("move:1") < api.Order.IndexOf("invalidate:1"),
+            $"nudge landed before the move that brought the window back: {string.Join(", ", api.Order)}");
+    }
+
+    [Fact]
+    public void DroppedAsyncBatch_KeepsTheReturnNudgeForTheNextAppliedBatch()
+    {
+        // Flight-tail drop: the batch recording a return is queued behind a
+        // parked worker and gets replaced by a newer one, so the nudge recorded
+        // with it must survive to the batch that actually moves the window.
+        var canvas = new Canvas();
+        var api = new FakeWindowApi();
+        var clock = new FakeClock();
+        using var wm = new WindowManager(canvas, api, new FakeAppConfig(), new FakeInputRouter(),
+            clock, vds: null, useAsyncProjection: true);
+
+        canvas.SetWindow((IntPtr)1, 5000, 5000, 400, 300);
+        api.AddWindow((IntPtr)1, 0, 0, 400, 300);
+        canvas.Commit(); // sync: window moves off screen
+
+        api.BlockCancellableBatches = true;
+        clock.Now = 10_000;
+        wm.Reproject(isAsync: true); // parks the worker holding nothing useful
+        Assert.True(api.BatchEntered.Wait(TimeSpan.FromSeconds(5)), "worker never parked");
+
+        canvas.SetCamera(4900, 4900); // batch A: window returns, nudge recorded
+        wm.Reproject(isAsync: true);  // batch B replaces A before either is applied
+
+        canvas.Commit(); // cancels the parked batch and drops the queue
+
+        Assert.Equal((100, 100, 400, 300), api.GetWindowRect((IntPtr)1));
+        Assert.True(api.Order.Contains("invalidate:1"),
+            $"nudge lost with the dropped batch: {string.Join(", ", api.Order)}");
+        Assert.True(api.Order.IndexOf("move:1") < api.Order.LastIndexOf("invalidate:1"),
+            $"nudge landed before the move: {string.Join(", ", api.Order)}");
+    }
+
+    [Fact]
+    public void ReprojectWindow_ReturningOnScreen_InvalidatesAfterTheMove()
+    {
+        // The single-window path (reconcile send-back, restore from minimize)
+        // moves a window back on screen just like the batch path, so it owes
+        // the same repaint nudge.
+        var canvas = new Canvas();
+        var api = new FakeWindowApi();
+        var clock = new FakeClock(start: 0); // throttle keeps camera events out of the way
+        using var wm = new WindowManager(canvas, api, new FakeAppConfig(), new FakeInputRouter(),
+            clock, vds: null, useAsyncProjection: true);
+
+        canvas.SetWindow((IntPtr)1, 5000, 5000, 400, 300);
+        api.AddWindow((IntPtr)1, 0, 0, 400, 300);
+        canvas.Commit(); // sync: window moves off screen
+
+        canvas.SetCamera(4900, 4900); // throttled: nothing moves until ReprojectWindow
+        Assert.True(wm.ReprojectWindow((IntPtr)1));
+        Assert.Equal((100, 100, 400, 300), api.GetWindowRect((IntPtr)1));
+        Assert.True(api.Order.IndexOf("invalidate:1") > api.Order.IndexOf("setpos:1"),
+            $"nudge missing or misordered: {string.Join(", ", api.Order)}");
+
+        int before = api.Order.Count(o => o == "invalidate:1");
+        canvas.SetCamera(4901, 4900);
+        wm.ReprojectWindow((IntPtr)1); // already on screen: no nudge owed
+        Assert.Equal(before, api.Order.Count(o => o == "invalidate:1"));
+    }
+
     [Fact]
     public void WindowAt_ReturnsTheTopLevelWindowUnderThePoint()
     {
