@@ -533,8 +533,9 @@ internal sealed class WorkspaceManager : IDisposable
 
     /// <summary>
     /// Moves one specific tracked window to the next free spot in zone
-    /// <paramref name="slot"/>. The step-23 automation "move-workspace"
-    /// action funnels through here; the workspace hotkeys use
+    /// <paramref name="slot"/>; a window that would spill past the zone's
+    /// right edge lands on a new row below instead. The step-23 automation
+    /// "move-workspace" action funnels through here; the workspace hotkeys use
     /// <see cref="MoveFocusedWindow"/>. Pinned windows and unknown handles
     /// are refused. A manually grouped window (step 11) drags its whole
     /// group along, preserving the mutual offsets.
@@ -548,14 +549,27 @@ internal sealed class WorkspaceManager : IDisposable
         var zone = Zone(slot);
 
         // The next free slot in the row: past the right edge of every window
-        // already in the zone, kept DefaultGapPx away.
+        // already in the zone, kept DefaultGapPx away. `bottom` tracks how far
+        // down the zone's windows reach — the row wrap below builds on it.
         double x = zone.X;
+        double bottom = zone.Y;
         foreach (var (other, r) in _canvas.Windows)
         {
             if (other == hWnd) continue;
             if (!IntersectsZone(r, zone)) continue;
             x = Math.Max(x, r.X + r.W + WindowPlacementSolver.DefaultGapPx);
+            bottom = Math.Max(bottom, r.Y + r.H);
         }
+
+        // The zone is finite: a rect that would spill past the zone's right
+        // edge starts a new row below the zone's windows instead. One taller
+        // than the zone cannot fit in any row, so it keeps the top-aligned
+        // spot. `x > zone.X` skips the wrap when the zone is empty — there is
+        // no occupied row to wrap around.
+        (double X, double Y) SpotFor(double w, double h) =>
+            h <= zone.H && x > zone.X && x + w > zone.X + zone.W
+                ? (zone.X, bottom + WindowPlacementSolver.DefaultGapPx)
+                : (x, zone.Y);
 
         // A manually grouped window drags its whole group into the zone
         // (step 11): the group's top-left lands on the computed spot, every
@@ -567,6 +581,7 @@ internal sealed class WorkspaceManager : IDisposable
         {
             var members = new List<IntPtr>();
             double left = double.MaxValue, top = double.MaxValue;
+            double right = double.MinValue, groupBottom = double.MinValue;
             foreach (IntPtr member in group.Members)
             {
                 if (member == hWnd)
@@ -574,6 +589,8 @@ internal sealed class WorkspaceManager : IDisposable
                     members.Add(member);
                     left = Math.Min(left, world.X);
                     top = Math.Min(top, world.Y);
+                    right = Math.Max(right, world.X + world.W);
+                    groupBottom = Math.Max(groupBottom, world.Y + world.H);
                     continue;
                 }
                 if (!_canvas.Windows.TryGetValue(member, out var rect)) continue;
@@ -581,12 +598,15 @@ internal sealed class WorkspaceManager : IDisposable
                 members.Add(member);
                 left = Math.Min(left, rect.X);
                 top = Math.Min(top, rect.Y);
+                right = Math.Max(right, rect.X + rect.W);
+                groupBottom = Math.Max(groupBottom, rect.Y + rect.H);
             }
 
             if (members.Count >= 2)
             {
-                double dx = x - left;
-                double dy = zone.Y - top;
+                var (gx, gy) = SpotFor(right - left, groupBottom - top);
+                double dx = gx - left;
+                double dy = gy - top;
                 _wm.SuspendReconcile = true;
                 try
                 {
@@ -607,10 +627,12 @@ internal sealed class WorkspaceManager : IDisposable
             }
         }
 
+        var (px, py) = SpotFor(world.W, world.H);
+
         _wm.SuspendReconcile = true;
         try
         {
-            _canvas.SetWindow(hWnd, x, zone.Y, world.W, world.H);
+            _canvas.SetWindow(hWnd, px, py, world.W, world.H);
         }
         finally
         {

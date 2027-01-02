@@ -474,6 +474,60 @@ public class WorkspaceManagerTests
         Assert.Equal(zy, w.Y);
     }
 
+    [Fact]
+    public void MoveFocusedWindow_WrapsToANewRowWhenTheRowWouldOverflow()
+    {
+        using var h = new Harness();
+        var (zx, zy) = WorkingSpaces.DefaultPosition(2);
+        // A 5000-wide window leaves only 755px before the zone's right edge.
+        h.Canvas.SetWindow((IntPtr)7, zx, zy, 5000, 600);
+        h.Canvas.SetWindow((IntPtr)9, 5000, 5000, 1000, 600);
+        h.Foreground = (IntPtr)9;
+
+        h.Input.RaiseWorkspaceMoveWindow(2);
+
+        var w = h.Canvas.Windows[(IntPtr)9];
+        // Right of the wide window would spill past the zone, so the new one
+        // starts a fresh row 5px below the occupied row.
+        Assert.Equal(zx, w.X);
+        Assert.Equal(zy + 605, w.Y);
+    }
+
+    [Fact]
+    public void MoveFocusedWindow_TallerThanTheZone_KeepsTheTopAlignedSpot()
+    {
+        using var h = new Harness();
+        var (zx, zy) = WorkingSpaces.DefaultPosition(2);
+        h.Canvas.SetWindow((IntPtr)7, zx, zy, 5000, 600);
+        h.Canvas.SetWindow((IntPtr)9, 5000, 5000, 1000, 1440);
+        h.Foreground = (IntPtr)9;
+
+        h.Input.RaiseWorkspaceMoveWindow(2);
+
+        var w = h.Canvas.Windows[(IntPtr)9];
+        // Taller than the 1080-high zone, so no row can hold it: it lands
+        // right of the wide window at the zone top, as before.
+        Assert.Equal(zx + 5005, w.X);
+        Assert.Equal(zy, w.Y);
+    }
+
+    [Fact]
+    public void MoveFocusedWindow_WiderThanTheZone_LandsAtTheZoneTopLeft()
+    {
+        using var h = new Harness();
+        var (zx, zy) = WorkingSpaces.DefaultPosition(2);
+        h.Canvas.SetWindow((IntPtr)9, 5000, 5000, 6000, 600);
+        h.Foreground = (IntPtr)9;
+
+        h.Input.RaiseWorkspaceMoveWindow(2);
+
+        var w = h.Canvas.Windows[(IntPtr)9];
+        // Nothing to wrap around: the zone is empty, so the oversized window
+        // keeps the top-left spot even though it cannot fit horizontally.
+        Assert.Equal(zx, w.X);
+        Assert.Equal(zy, w.Y);
+    }
+
     // ============ Manual cluster groups (step 11) ============
 
     [Fact]
@@ -501,6 +555,32 @@ public class WorkspaceManagerTests
         Assert.Equal(600, a.H);
         Assert.Equal(400, b.W);
         Assert.Equal(300, b.H);
+    }
+
+    [Fact]
+    public void MoveFocusedWindow_GroupSpillingPastTheRow_WrapsBelow()
+    {
+        var groups = new ClusterGroupStore();
+        groups.CreateGroup(new[] { (IntPtr)7, (IntPtr)8 });
+        using var h = new Harness(groups: groups);
+        var (zx, zy) = WorkingSpaces.DefaultPosition(2);
+        // The pair spans 4000px side by side; an unrelated window in zone 2
+        // pushes the landing spot right of itself.
+        h.Canvas.SetWindow((IntPtr)7, 5000, 5000, 2000, 600);
+        h.Canvas.SetWindow((IntPtr)8, 7000, 5000, 2000, 600);
+        h.Canvas.SetWindow((IntPtr)10, zx + 2000, zy, 2000, 600);
+        h.Foreground = (IntPtr)7;
+
+        h.Input.RaiseWorkspaceMoveWindow(2);
+
+        var a = h.Canvas.Windows[(IntPtr)7];
+        var b = h.Canvas.Windows[(IntPtr)8];
+        // The group would spill past the zone's right edge at that spot, so
+        // the pair lands in a fresh row below the zone's window.
+        Assert.Equal(zx, a.X);
+        Assert.Equal(zy + 605, a.Y);
+        Assert.Equal(zx + 2000, b.X);
+        Assert.Equal(zy + 605, b.Y);
     }
 
     [Fact]
