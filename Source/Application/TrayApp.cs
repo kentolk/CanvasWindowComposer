@@ -181,7 +181,9 @@ internal sealed class TrayApp : ApplicationContext
         // Game-mode input pause (user report: mouse lag / "capture" in EAC
         // games, occasionally outside them too): the auto half releases the
         // global input chain while a borderless-fullscreen game holds the
-        // foreground; the manual half is Ctrl+Alt+I / the tray item.
+        // foreground, or whenever an EasyAntiCheat process is alive (user
+        // directive: process alone triggers); the manual half is Ctrl+Alt+I /
+        // the tray item.
         _inputPause = new InputSuspensionCoordinator(
             _input,
             new FullscreenDetector(
@@ -192,6 +194,7 @@ internal sealed class TrayApp : ApplicationContext
                 getPrimaryBounds: () => _screens.PrimaryBounds,
                 ownProcessId: (uint)Environment.ProcessId),
             autoEnabled: () => _config.EnableFullscreenInputPause,
+            anticheat: new EasyAntiCheatDetector(),
             log: Log);
         _input.ToggleCursorPanHotkey += OnToggleCursorPan;
         _input.PortalHotkey += OnPortalHotkey;
@@ -295,7 +298,7 @@ internal sealed class TrayApp : ApplicationContext
         var pauseInputItem = new ToolStripMenuItem(
             "Pause Input for Games (Ctrl+Alt+I)", null, (_, _) => OnToggleInputPause());
         var autoPauseInputItem = new ToolStripMenuItem(
-            "Auto-Pause Input in Fullscreen Games", null, OnToggleAutoPauseInput)
+            "Auto-Pause Input (Fullscreen Games / EasyAntiCheat)", null, OnToggleAutoPauseInput)
         {
             Checked = _config.EnableFullscreenInputPause
         };

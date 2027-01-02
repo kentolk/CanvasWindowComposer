@@ -123,6 +123,47 @@ public class InputSuspensionTests
         Assert.False(detector.IsFullscreenCandidate(GameHwnd));
     }
 
+    // ==================== EasyAntiCheatDetector ====================
+
+    private static EasyAntiCheatDetector MakeEacDetector(params string[] names) =>
+        new(() => names);
+
+    [Fact]
+    public void EacHelperProcess_Running()
+    {
+        Assert.True(MakeEacDetector("explorer", "EasyAntiCheat").IsRunning());
+    }
+
+    [Fact]
+    public void EacSandboxProcess_Running()
+    {
+        Assert.True(MakeEacDetector("chrome", "EasyAntiCheat_Sandbox").IsRunning());
+    }
+
+    [Fact]
+    public void EacProcessName_MatchIsCaseInsensitive()
+    {
+        Assert.True(MakeEacDetector("easyanticheat_eos").IsRunning());
+    }
+
+    [Fact]
+    public void NoEacProcess_NotRunning()
+    {
+        Assert.False(MakeEacDetector("explorer", "chrome", "steam").IsRunning());
+    }
+
+    [Fact]
+    public void NoProcesses_NotRunning()
+    {
+        Assert.False(MakeEacDetector().IsRunning());
+    }
+
+    [Fact]
+    public void SimilarButNotEacName_NotRunning()
+    {
+        Assert.False(MakeEacDetector("EasyCheat", "EasyAnti").IsRunning());
+    }
+
     // ==================== InputSuspensionCoordinator ====================
 
     private sealed class FakePauseTarget : IInputPauseTarget
@@ -293,6 +334,78 @@ public class InputSuspensionTests
         coord.Tick();
         Assert.False(target.InputSuspended);
         Assert.Equal(new[] { true, false }, changes);
+    }
+
+    // ==================== EAC auto trigger ====================
+
+    private static InputSuspensionCoordinator MakeEacCoordinator(
+        FakePauseTarget target,
+        EasyAntiCheatDetector anticheat,
+        Func<bool>? autoEnabled = null) =>
+        new(target, MakeDetector(rect: WindowedRect), autoEnabled ?? (() => true), () => GameHwnd, anticheat);
+
+    [Fact]
+    public void EacProcess_PausesOnFirstTick_NoStreak()
+    {
+        var target = new FakePauseTarget();
+        var running = true;
+        var coord = MakeEacCoordinator(target, new EasyAntiCheatDetector(() =>
+            running ? new[] { "EasyAntiCheat_Sandbox" } : Array.Empty<string>()));
+
+        coord.Tick();
+        Assert.True(target.InputSuspended);
+        Assert.True(coord.AutoPause);
+
+        running = false;
+        coord.Tick();
+        Assert.False(target.InputSuspended);
+    }
+
+    [Fact]
+    public void NoEacProcess_NoFullscreen_NoPause()
+    {
+        var target = new FakePauseTarget();
+        var coord = MakeEacCoordinator(target, MakeEacDetector("explorer"));
+
+        coord.Tick();
+        coord.Tick();
+        coord.Tick();
+
+        Assert.False(target.InputSuspended);
+    }
+
+    [Fact]
+    public void AutoDisabled_EacProcessDoesNotPause()
+    {
+        var target = new FakePauseTarget();
+        var coord = MakeEacCoordinator(target, MakeEacDetector("EasyAntiCheat"), autoEnabled: () => false);
+
+        coord.Tick();
+        coord.Tick();
+
+        Assert.False(target.InputSuspended);
+    }
+
+    [Fact]
+    public void ManualOffWhileEacOn_StaysSuspended_UntilProcessGone()
+    {
+        var running = true;
+        var target = new FakePauseTarget();
+        var coord = MakeEacCoordinator(target, new EasyAntiCheatDetector(() =>
+            running ? new[] { "EasyAntiCheat" } : Array.Empty<string>()));
+
+        coord.Tick();
+        Assert.True(target.InputSuspended);
+
+        coord.ToggleManual();
+        Assert.Equal(1, target.SetCalls);
+        coord.ToggleManual();
+        Assert.True(target.InputSuspended);
+        Assert.Equal(1, target.SetCalls);
+
+        running = false;
+        coord.Tick();
+        Assert.False(target.InputSuspended);
     }
 
     [Fact]
