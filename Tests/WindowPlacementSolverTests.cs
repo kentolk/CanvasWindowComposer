@@ -212,6 +212,67 @@ public class WindowPlacementSolverTests
         Assert.Equal((42, 43), WindowPlacementSolver.ResolvePosition("banana", monitor, (400, 300), 42, 43));
     }
 
+    // ==================== PlaceNextTo ====================
+
+    [Fact]
+    public void PlaceNextTo_PlacesRightOfGivenNearest_WithDefaultGap()
+    {
+        var nearest = new WindowRect(100, 100, 400, 300);
+        var result = WindowPlacementSolver.PlaceNextTo(
+            nearest, new WindowRect(0, 0, 400, 300), Primary, new[] { nearest });
+
+        Assert.Equal(505, result.X); // 100 + 400 + 5
+        Assert.Equal(100, result.Y);
+    }
+
+    [Fact]
+    public void PlaceNextTo_UsesGivenNearest_NotTheClosestOccupied()
+    {
+        // The neighbour is given, not searched: a closer occupied rect must
+        // not steal the slot from the one the caller pointed at.
+        var result = WindowPlacementSolver.PlaceNextTo(
+            new WindowRect(700, 700, 100, 100), new WindowRect(0, 0, 400, 300), Primary,
+            new[] { new WindowRect(0, 0, 100, 100), new WindowRect(700, 700, 100, 100) });
+
+        Assert.Equal(805, result.X); // 700 + 100 + 5 — right of the GIVEN nearest
+        Assert.Equal(700, result.Y);
+    }
+
+    [Fact]
+    public void PlaceNextTo_SkipsSlotsOverlappingAnyOccupied()
+    {
+        // Right slot collides with an unrelated window; below is free.
+        var nearest = new WindowRect(100, 100, 400, 300);
+        var result = WindowPlacementSolver.PlaceNextTo(
+            nearest, new WindowRect(0, 0, 400, 300), Primary,
+            new[] { nearest, new WindowRect(490, 120, 40, 40) });
+
+        Assert.Equal(100, result.X);
+        Assert.Equal(405, result.Y); // 100 + 300 + 5
+    }
+
+    [Fact]
+    public void PlaceNextTo_FallsToBelow_WhenRightSlotClampsOntoNearest()
+    {
+        var nearest = new WindowRect(1500, 100, 400, 300);
+        var result = WindowPlacementSolver.PlaceNextTo(
+            nearest, new WindowRect(0, 0, 400, 300), Primary, new[] { nearest });
+
+        Assert.Equal(1500, result.X);
+        Assert.Equal(405, result.Y); // 100 + 300 + 5
+    }
+
+    [Fact]
+    public void PlaceNextTo_NegativeGap_TreatedAsZero()
+    {
+        var nearest = new WindowRect(100, 100, 400, 300);
+        var result = WindowPlacementSolver.PlaceNextTo(
+            nearest, new WindowRect(0, 0, 400, 300), Primary, new[] { nearest }, gap: -50);
+
+        Assert.Equal(500, result.X);
+        Assert.Equal(100, result.Y);
+    }
+
     // ==================== SelectMonitorIndex ====================
 
     [Fact]

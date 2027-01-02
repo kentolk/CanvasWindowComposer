@@ -51,6 +51,28 @@ internal static class WindowPlacementSolver
             }
         }
 
+        return PlaceNextTo(nearest, newRect, monitor, onMonitor, gap);
+    }
+
+    /// <summary>
+    /// Places <paramref name="newRect"/> in the first slot around the given
+    /// <paramref name="nearest"/> rect that fits inside <paramref name="monitor"/>
+    /// without overlapping <paramref name="occupied"/> — right, below, left,
+    /// above, separated by <paramref name="gap"/>. Unlike <see cref="PlaceAuto"/>
+    /// the neighbour is given, not searched for, so the caller decides what the
+    /// new rect sits beside. Same fallback when the monitor is too full for a
+    /// clean slot: clamp and push away from overlaps.
+    /// </summary>
+    public static WindowRect PlaceNextTo(
+        WindowRect nearest,
+        WindowRect newRect,
+        (int x, int y, int w, int h) monitor,
+        IReadOnlyList<WindowRect> occupied,
+        int gap = DefaultGapPx)
+    {
+        if (gap < 0) gap = 0;
+        if (monitor.w <= 0 || monitor.h <= 0) return newRect;
+
         var candidates = new[]
         {
             new WindowRect(nearest.X + nearest.W + gap, nearest.Y, newRect.W, newRect.H),
@@ -62,12 +84,12 @@ internal static class WindowPlacementSolver
         foreach (var candidate in candidates)
         {
             var clamped = ClampInto(monitor, candidate);
-            if (!OverlapsAny(clamped, onMonitor))
+            if (!OverlapsAny(clamped, occupied))
                 return clamped;
         }
 
         // Monitor is too full for a clean slot: clamp and push away from overlaps.
-        return ResolveOverlaps(ClampInto(monitor, candidates[0]), monitor, onMonitor, gap);
+        return ResolveOverlaps(ClampInto(monitor, candidates[0]), monitor, occupied, gap);
     }
 
     /// <summary>

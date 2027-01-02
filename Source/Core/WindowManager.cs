@@ -84,6 +84,10 @@ internal sealed class WindowManager : IDisposable
 
     private long _lastReprojectTick;
 
+    // The last tracked window the system handed focus to. A window opened off
+    // the monitors lands beside it instead of wherever the app remembered.
+    private IntPtr _lastFocusedTracked;
+
     // Temporarily suspends greedy draw (SetWindowRgn clipping)
     public bool SuspendGreedyDraw { get; set; }
 
@@ -400,6 +404,8 @@ internal sealed class WindowManager : IDisposable
     {
         _canvas.BringToForeground(hWnd);
         ApplyUnfocusedAlpha();
+        if (_canvas.HasWindow(hWnd))
+            _lastFocusedTracked = hWnd;
     }
 
     private void OnAltTabStarted()
@@ -930,6 +936,85 @@ internal sealed class WindowManager : IDisposable
         if (_canvas.HasWindow(hWnd)) return;
         if (_vds != null && !_vds.IsOnCurrentDesktop(hWnd)) return;
         RegisterWindow(hWnd);
+        EnsureOpenedWindowInView(hWnd);
+    }
+
+    /// <summary>
+    /// A window the app opened away from the monitors — typically at a position
+    /// it remembers from a previous session when a sibling sat in a zone, i.e.
+    /// physically off-screen — would register invisible. Pull it into the
+    /// camera's current view beside the last focused window instead, so opening
+    /// something always lands where the user is looking. The camera itself does
+    /// not move.
+    ///
+    /// Only windows opened while the app runs take this path; the discovery
+    /// sweep keeps restoring saved positions, which may deliberately sit in a
+    /// zone outside the current view.
+    /// </summary>
+    private void EnsureOpenedWindowInView(IntPtr hWnd)
+    {
+        if (!_canvas.Windows.TryGetValue(hWnd, out var world)) return;
+        if (world.State != WindowState.Normal || world.PinnedToScreen) return;
+
+        IReadOnlyList<(int x, int y, int w, int h)> screens = _win32.GetScreenWorkingAreas();
+        if (screens.Count == 0) return;
+
+        var projected = _canvas.WorldToScreen(world);
+        if (IsOnAnyScreen(screens, projected.X, projected.Y, projected.W, projected.H))
+            return;
+
+        // The view is the bounding box of the monitor working areas, expressed
+        // in world coordinates — the region the camera currently shows.
+        int left = int.MaxValue, top = int.MaxValue, right = int.MinValue, bottom = int.MinValue;
+        foreach (var (x, y, w, h) in screens)
+        {
+            left = Math.Min(left, x);
+            top = Math.Min(top, y);
+            right = Math.Max(right, x + w);
+            bottom = Math.Max(bottom, y + h);
+        }
+        var (viewX, viewY) = _canvas.ScreenToWorld(left, top);
+        var (viewW, viewH) = _canvas.ScreenToWorldSize(right - left, bottom - top);
+        var view = (x: (int)Math.Round(viewX), y: (int)Math.Round(viewY),
+                    w: (int)Math.Round(viewW), h: (int)Math.Round(viewH));
+
+        // Obstacles and anchor in world coordinates: the other Normal,
+        // non-pinned windows currently on the monitors.
+        var occupied = new List<WindowRect>();
+        WindowRect anchor = default;
+        bool hasAnchor = false;
+        foreach (var (other, r) in _canvas.Windows)
+        {
+            if (other == hWnd) continue;
+            if (r.State != WindowState.Normal || r.PinnedToScreen) continue;
+            var p = _canvas.WorldToScreen(r);
+            if (!IsOnAnyScreen(screens, p.X, p.Y, p.W, p.H)) continue;
+            var onView = new WindowRect((int)r.X, (int)r.Y, (int)r.W, (int)r.H);
+            occupied.Add(onView);
+            if (other == _lastFocusedTracked)
+            {
+                anchor = onView;
+                hasAnchor = true;
+            }
+        }
+
+        // Nothing focused on the monitors: aim beside the middle of the view.
+        if (!hasAnchor)
+            anchor = new WindowRect(view.x + view.w / 2, view.y + view.h / 2, 1, 1);
+
+        var target = WindowPlacementSolver.PlaceNextTo(
+            anchor, new WindowRect(0, 0, (int)world.W, (int)world.H), view, occupied);
+
+        SuspendReconcile = true;
+        try
+        {
+            _canvas.SetWindow(hWnd, target.X, target.Y, target.W, target.H);
+        }
+        finally
+        {
+            ApplyLayout(only: hWnd);
+            SuspendReconcile = false;
+        }
     }
 
     /// <summary>Reset: restore all windows to world positions, clear canvas.</summary>

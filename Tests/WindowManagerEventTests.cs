@@ -158,4 +158,71 @@ public class WindowManagerEventTests
 
         Assert.Single(h.Api.LastBatch);
     }
+
+    // ==================== WINDOW OPENED OFF THE MONITORS ====================
+
+    [Fact]
+    public void WindowShown_OffTheMonitors_LandsBesideTheLastFocusedWindow()
+    {
+        var h = new Harness();
+        h.Api.AddWindow((IntPtr)1, 100, 100, 800, 600);
+        h.Input.RaiseWindowShown((IntPtr)1);
+        h.Input.RaiseWindowFocused((IntPtr)1);
+
+        // A window the app opens at a position remembered from a zone: the
+        // spot is physically off the monitors, so it would register invisible.
+        h.Api.AddWindow((IntPtr)2, -5960, -1280, 400, 300);
+        h.Input.RaiseWindowShown((IntPtr)2);
+
+        var world = h.Canvas.Windows[(IntPtr)2];
+        Assert.Equal(905, world.X); // 100 + 800 + 5 — right of the anchor
+        Assert.Equal(100, world.Y);
+        Assert.Equal(0, h.Canvas.CamX); // the camera does not travel
+        Assert.Equal(0, h.Canvas.CamY);
+    }
+
+    [Fact]
+    public void WindowShown_OnTheMonitors_StaysWhereTheAppPutIt()
+    {
+        var h = new Harness();
+        h.Api.AddWindow((IntPtr)1, 300, 200, 400, 300);
+
+        h.Input.RaiseWindowShown((IntPtr)1);
+
+        var world = h.Canvas.Windows[(IntPtr)1];
+        Assert.Equal(300, world.X);
+        Assert.Equal(200, world.Y);
+    }
+
+    [Fact]
+    public void WindowShown_OffTheMonitors_WithoutAFocusedWindow_AimsAtTheViewCentre()
+    {
+        var h = new Harness();
+        h.Api.AddWindow((IntPtr)2, -5960, -1280, 400, 300);
+
+        h.Input.RaiseWindowShown((IntPtr)2);
+
+        var world = h.Canvas.Windows[(IntPtr)2];
+        // No focused window: the 1x1 anchor at the view centre (960, 540)
+        // gives the right slot at 960 + 1 + 5.
+        Assert.Equal(966, world.X);
+        Assert.Equal(540, world.Y);
+    }
+
+    [Fact]
+    public void WindowShown_OffTheMonitors_FocusOnUntrackedWindow_AimsAtTheViewCentre()
+    {
+        var h = new Harness();
+        // Focus lands on a window the canvas never tracked (a shell surface):
+        // it must not become the anchor.
+        h.Api.AddWindow((IntPtr)9, 50, 50, 100, 100);
+        h.Input.RaiseWindowFocused((IntPtr)9);
+
+        h.Api.AddWindow((IntPtr)2, -5960, -1280, 400, 300);
+        h.Input.RaiseWindowShown((IntPtr)2);
+
+        var world = h.Canvas.Windows[(IntPtr)2];
+        Assert.Equal(966, world.X);
+        Assert.Equal(540, world.Y);
+    }
 }
